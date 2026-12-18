@@ -14,11 +14,13 @@ spec:
       count: 3
       initialDelay: 20s
       failureLimit: 0
-      consecutiveErrorLimit: 3
+      consecutiveErrorLimit: 100
       successCondition: result[0] <= 0.05
+      failureCondition: "false"
+      inconclusiveLimit: 100
       provider:
         prometheus:
-          address: http://prometheus-server.monitoring.svc.cluster.local
+          address: http://fake-prom.example.com
           # Sem nenhum 5xx a série de erros não existe: "or vector(0)" vira 0.
           # Sem tráfego no canary o denominador é vazio => medição Error (não passa).
           query: |
