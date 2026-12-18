@@ -72,8 +72,14 @@ permissions:
   packages: read      # imagePullSecret do GHCR
   actions: read
 
+# Um grupo POR RUN (no workflow_call o run_id é o do release que chamou): runs
+# do e2e não fazem fila entre si. Um grupo único (e2e-cluster) guardava só UM
+# pendente e o GitHub cancela o pendente anterior quando chega outro, então um
+# dispatch manual podia cancelar o canary chamado pelo release. Quem escreve em
+# env/sandbox se coordena pelo grupo env-sandbox do job (abaixo). Ver
+# docs/gates.md, "Concorrência entre o e2e e o promote".
 concurrency:
-  group: e2e-cluster
+  group: e2e-cluster-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -83,7 +89,11 @@ jobs:
     timeout-minutes: 30
     # unsigned (push em env/sandbox) e incident (parte do topo de env/sandbox) entram
     # no MESMO grupo do job promote do release.yml, sem cancelar o que já roda: um
-    # espera o outro. Os demais cenários usam um grupo próprio do run (sem fila).
+    # espera o outro. Os demais cenários (inclusive o canary chamado pelo release)
+    # usam um grupo próprio do run: nunca ficam pendentes atrás de outro e2e, então
+    # nenhum e2e na fila pode cancelá-los. O lock vale para o job inteiro (o kind
+    # vive no job, não dá para pegar o lock só depois do bootstrap): um promote que
+    # coincida com um unsigned espera o run todo (~10 min).
     concurrency:
       group: ${{ contains(fromJSON('["unsigned","incident"]'), inputs.scenario) && 'env-sandbox' || format('e2e-{0}', github.run_id) }}
       cancel-in-progress: false
