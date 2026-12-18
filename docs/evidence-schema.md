@@ -1,4 +1,4 @@
-# Schema da evidência dos gates (v1.0)
+# Schema da evidência dos gates (v1.1)
 
 Cada gate grava `gates-report/<gate>.json`. O formato é **estável**: é a entrada da IA na Entrega 2.
 Mudanças incompatíveis exigem subir `schema_version` (`1.x` só adiciona campos).
@@ -10,7 +10,7 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
 
 | Campo | Tipo | Descrição |
 |---|---|---|
-| `schema_version` | string | `"1.0"` |
+| `schema_version` | string | `"1.1"` (1.1 adicionou `context.source_commit` e `context.deploy_commit`; relatórios 1.0 não têm esses campos) |
 | `gate` | string | `G1`…`G9`, `W1`…`W3` |
 | `name` | string | nome curto do gate |
 | `stage` | string | `pr`, `release`, `deploy` ou `local` |
@@ -26,7 +26,9 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
 | `log_url` | string \| null | link do log: URL do job no Actions (ou do run, se a API não responder) |
 | `log_file` | string | caminho do log bruto dentro do artifact (`gates-report/G1.log`) |
 | `context.repository` | string | `dono/repo` |
-| `context.commit` | string | SHA avaliado (no PR, o head do PR) |
+| `context.commit` | string | SHA avaliado (no PR, o head do PR; no G9, o código implantado) |
+| `context.source_commit` | string | o código: commit da `main` (ou do PR) avaliado. Igual a `commit` |
+| `context.deploy_commit` | string \| null | commit de promoção em `env/sandbox` que o Argo CD aplicou (só no G9; nos gates de PR e release é `null`, a promoção ainda não existe) |
 | `context.pr` | number \| null | número do PR |
 | `context.ref` | string | ref do evento |
 | `context.workflow` | string | nome do workflow |
@@ -40,7 +42,7 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "gate": "G6",
   "name": "Segredos",
   "stage": "pr",
@@ -53,7 +55,7 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
   "error_signature": "5f0c6a1e9b2d7c44",
   "log_url": "https://github.com/thallesdaniell/esteira-agentica/actions/runs/123/job/456",
   "log_file": "gates-report/G6.log",
-  "context": { "repository": "thallesdaniell/esteira-agentica", "commit": "…", "pr": 3, "ref": "refs/pull/3/merge", "workflow": "pr", "run_id": 123, "run_attempt": 1, "image": null },
+  "context": { "repository": "thallesdaniell/esteira-agentica", "commit": "…", "source_commit": "…", "deploy_commit": null, "pr": 3, "ref": "refs/pull/3/merge", "workflow": "pr", "run_id": 123, "run_attempt": 1, "image": null },
   "started_at": "2026-12-17T12:00:00.000Z",
   "finished_at": "2026-12-17T12:00:01.200Z",
   "duration_ms": 1200
@@ -66,3 +68,19 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
 - `summary.md`: a tabela publicada no job summary e no comentário do PR.
 - `gitleaks-git.json`, `gitleaks-dir.json` (redigidos), `sbom.spdx.json` (W1).
 - No deploy: `analysisruns.json`, `rollout-final.yaml`.
+- No teste `unsigned`: `unsigned.json` (resultado `blocked`/`fail`, commit não assinado, topo assinado,
+  mensagem de erro do Argo CD, `limits` vivos no cluster) e `unsigned-application-status.yaml`.
+- No cenário `incident`: `incident-ephemeral-key.asc` (pública da chave efêmera do teste).
+
+## `promotion.json` (raiz de cada commit em `env/sandbox`)
+
+Escrito pelo job promote ([`scripts/lib/promote.js`](../scripts/lib/promote.js), `promotionRecord`):
+
+| Campo | Descrição |
+|---|---|
+| `source_commit` | commit da `main` aprovado em G1-G8 de onde `deploy/` foi copiado |
+| `image`, `digest` | `ghcr.io/thallesdaniell/esteira-agentica@sha256:…` publicado pelo mesmo run |
+| `gates` | status de cada gate (`G1`…`G8`, `W1`…`W3`) conferido antes de assinar |
+| `run_id`, `run_url` | run do release que promoveu |
+| `previous_deploy_commit` | promoção assinada anterior (a versão estável do canary) |
+| `promoted_at` | ISO-8601 |

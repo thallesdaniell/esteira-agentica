@@ -4,9 +4,12 @@
 /**
  * Grava resultados de gates e desfechos de deploy no branch learning-data.
  *
- *   node scripts/learning-append.js gates [--dir gates-report] [--dry-run]
+ *   node scripts/learning-append.js gates [--dir gates-report] [--source-commit sha] [--deploy-commit sha] [--dry-run]
  *   node scripts/learning-append.js deploy --status success|failure|rollback \
- *        --commit <sha> [--value 0.02] [--message "..."] [--deployment-id N] [--image ref] [--dry-run]
+ *        --commit <sha> [--source-commit sha] [--deploy-commit sha] [--value 0.02] [--message "..."]
+ *        [--deployment-id N] [--image ref] [--started-at iso] [--aborted-at iso] [--restored-at iso] [--dry-run]
+ *
+ * source_commit = código (main); deploy_commit = commit de promoção em env/sandbox.
  *
  * Variáveis: LEARNING_BRANCH (padrão learning-data), LEARNING_REMOTE (origin).
  */
@@ -31,6 +34,11 @@ function parseArgs(argv) {
     } else args._.push(argv[i]);
   }
   return args;
+}
+
+/** valor de flag: `--x ""` ou `--x` sem valor viram undefined */
+function str(v) {
+  return typeof v === 'string' && v !== '' ? v : undefined;
 }
 
 function git(cwd, args, { allowFail = false } = {}) {
@@ -104,13 +112,23 @@ async function main() {
       .readdirSync(dir)
       .filter((f) => /^[GW]\d+\.json$/.test(f))
       .sort()
-      .map((f) => gateRecord(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))));
+      .map((f) =>
+        gateRecord(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')), new Date(), {
+          sourceCommit: str(args['source-commit']),
+          deployCommit: str(args['deploy-commit']),
+        }),
+      );
   } else if (command === 'deploy') {
     const ctx = runContext();
     records = [
       deployRecord({
         status: args.status,
         commit: args.commit || ctx.commit,
+        sourceCommit: str(args['source-commit']),
+        deployCommit: str(args['deploy-commit']),
+        startedAt: str(args['started-at']),
+        abortedAt: str(args['aborted-at']),
+        restoredAt: str(args['restored-at']),
         pr: args.pr || ctx.pr,
         value: args.value,
         message: args.message,

@@ -1,25 +1,28 @@
-# E2E no kind com o MESMO scripts/bootstrap.sh do ambiente local.
-# Para poupar minutos (repo privado, 2.000 min/mês) roda só:
-#  - manualmente (workflow_dispatch): canary, incident (FAULT_RATE alto) ou smoke;
-#  - chamado pelo release.yml depois do commit do novo tag (o push feito com
+# E2E num kind EFÊMERO com o MESMO scripts/bootstrap.sh do ambiente local.
+# O Argo CD segue o branch env/sandbox e só sincroniza commits assinados pelo
+# release; o e2e simula o auto-sync (ver scripts/e2e.sh). Para poupar minutos
+# (repo privado, 2.000 min/mês) roda só:
+#  - manualmente (workflow_dispatch): canary, incident (FAULT_RATE alto), smoke
+#    ou unsigned (prova que push direto sem assinatura em env/sandbox não sincroniza);
+#  - chamado pelo release.yml depois do promote (o push feito com
 #    GITHUB_TOKEN não dispara outros workflows, por isso a chamada direta);
-#  - em push na main que mude a infraestrutura do sandbox (smoke).
+#  - em push na main que mude a infraestrutura do sandbox (smoke de env/sandbox).
 name: e2e-cluster
 
 on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: canary (base -> alvo), incident (FAULT_RATE alto, espera rollback) ou smoke
+        description: canary (base -> alvo), incident (FAULT_RATE alto, espera rollback), smoke ou unsigned (commit sem assinatura em env/sandbox)
         type: choice
-        options: [canary, incident, smoke]
+        options: [canary, incident, smoke, unsigned]
         default: canary
       target_ref:
-        description: commit/branch alvo
+        description: commit/branch alvo (padrão env/sandbox; outro ref sem a assinatura do release é recusado pelo Argo CD)
         type: string
-        default: main
+        default: env/sandbox
       base_ref:
-        description: versão estável (canary); vazio = alvo^
+        description: versão estável (canary); vazio = promoção assinada anterior ao alvo
         type: string
         default: ''
       fault_rate:
@@ -54,7 +57,7 @@ on:
       - .github/workflows/e2e-cluster.yml
 
 permissions:
-  contents: write     # branch incident/<run> e learning-data
+  contents: write     # branch incident/<run>, teste unsigned em env/sandbox e learning-data
   deployments: write  # registro do deploy (DORA)
   packages: read      # imagePullSecret do GHCR
   actions: read
@@ -85,10 +88,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GHCR_USER: ${{ github.actor }}
           SCENARIO: ${{ inputs.scenario || 'smoke' }}
-          TARGET_REF: ${{ inputs.target_ref || github.sha }}
+          TARGET_REF: ${{ inputs.target_ref || 'env/sandbox' }}
           BASE_REF: ${{ inputs.base_ref }}
           FAULT_RATE: ${{ inputs.fault_rate || '0.6' }}
-          RECORD: ${{ (inputs.record && (inputs.scenario || 'smoke') != 'smoke') && '1' || '0' }}
+          RECORD: ${{ (inputs.record && contains(fromJSON('["canary","incident"]'), inputs.scenario || 'smoke')) && '1' || '0' }}
         run: scripts/e2e.sh
       - uses: actions/upload-artifact@v7
         if: always()

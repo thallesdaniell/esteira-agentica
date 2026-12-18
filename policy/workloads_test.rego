@@ -7,7 +7,7 @@ base := {
 		"securityContext": {"runAsNonRoot": true},
 		"containers": [{
 			"name": "c",
-			"image": "repo/img:1.2.3",
+			"image": "ghcr.io/thallesdaniell/esteira-agentica@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 			"resources": {"limits": {"cpu": "100m", "memory": "64Mi"}},
 		}],
 	}}},
@@ -49,43 +49,68 @@ test_container_override_to_root_denied if {
 }
 
 test_latest_denied if {
-	inp := with_container({"image": "repo/img:latest"})
+	inp := with_container({"image": "ghcr.io/thallesdaniell/esteira-agentica:latest"})
 	some msg in deny with input as inp
-	contains(msg, "latest")
+	contains(msg, "@sha256")
 }
 
-test_untagged_denied if {
-	inp := with_container({"image": "repo/img"})
-	some msg in deny with input as inp
-	contains(msg, "sem tag")
-}
-
-test_registry_port_is_not_a_tag if {
-	inp := with_container({"image": "localhost:5000/img"})
-	some msg in deny with input as inp
-	contains(msg, "sem tag")
-}
-
-test_digest_allowed if {
-	inp := with_container({"image": "repo/img@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"})
-	count(deny) == 0 with input as inp
-}
-
-test_app_image_requires_sha_tag if {
-	inp := with_container({"image": "ghcr.io/thallesdaniell/esteira-agentica:v1"})
-	some msg in deny with input as inp
-	contains(msg, "SHA completo")
-}
-
-test_app_image_with_sha_allowed if {
+test_sha_tag_denied if {
 	inp := with_container({"image": "ghcr.io/thallesdaniell/esteira-agentica:0123456789abcdef0123456789abcdef01234567"})
-	count(deny) == 0 with input as inp
+	some msg in deny with input as inp
+	contains(msg, "@sha256")
+}
+
+test_tag_plus_digest_denied if {
+	inp := with_container({"image": "ghcr.io/thallesdaniell/esteira-agentica:v1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"})
+	some msg in deny with input as inp
+	contains(msg, "@sha256")
+}
+
+test_other_repo_by_digest_denied if {
+	inp := with_container({"image": "curlimages/curl@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"})
+	some msg in deny with input as inp
+	contains(msg, "curlimages/curl")
+}
+
+test_short_digest_denied if {
+	inp := with_container({"image": "ghcr.io/thallesdaniell/esteira-agentica@sha256:0123"})
+	some msg in deny with input as inp
+	contains(msg, "@sha256")
+}
+
+test_app_digest_allowed if {
+	count(deny) == 0 with input as base
+}
+
+test_init_container_checked if {
+	inp := object.union(base, {"spec": {"template": {"spec": {"initContainers": [{
+		"name": "init",
+		"image": "busybox:1.36",
+		"securityContext": {"runAsNonRoot": true},
+		"resources": {"limits": {"cpu": "10m", "memory": "8Mi"}},
+	}]}}}})
+	some msg in deny with input as inp
+	contains(msg, "busybox")
 }
 
 test_rollout_is_checked if {
 	inp := object.union(json.remove(base, ["spec/template/spec/securityContext"]), {"kind": "Rollout"})
 	some msg in deny with input as inp
 	contains(msg, "Rollout/x")
+}
+
+test_bare_pod_checked if {
+	inp := {"kind": "Pod", "metadata": {"name": "p"}, "spec": {"containers": [{"name": "c", "image": "nginx:1.27"}]}}
+	some msg in deny with input as inp
+	contains(msg, "Pod/p")
+}
+
+test_cronjob_checked if {
+	inp := {"kind": "CronJob", "metadata": {"name": "cj"}, "spec": {"jobTemplate": {"spec": {"template": base.spec.template}}}}
+	count(deny) == 0 with input as inp
+	inp2 := json.remove(inp, ["spec/jobTemplate/spec/template/spec/securityContext"])
+	some msg in deny with input as inp2
+	contains(msg, "CronJob/cj")
 }
 
 test_services_ignored if {

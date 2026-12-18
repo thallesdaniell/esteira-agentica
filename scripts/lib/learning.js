@@ -8,11 +8,22 @@ const { errorSignature } = require('./signature');
  * Schema documentado em docs/learning-data.md.
  */
 
-const LEARNING_SCHEMA_VERSION = '1.0';
+const LEARNING_SCHEMA_VERSION = '1.1'; // 1.1: source_commit, deploy_commit, started_at/aborted_at/restored_at
 const FILES = { gate: 'data/gates.jsonl', deploy: 'data/deploys.jsonl' };
 const DEPLOY_STATUSES = new Set(['success', 'failure', 'rollback']);
 
-function gateRecord(report, now = new Date()) {
+/** ISO-8601 ou null (string vazia / "?" viram null). */
+function isoOrNull(v) {
+  if (!v || !Number.isFinite(Date.parse(v))) return null;
+  return new Date(Date.parse(v)).toISOString();
+}
+
+/**
+ * source_commit: o código (commit da main avaliado pelos gates).
+ * deploy_commit: o commit de promoção em env/sandbox (o que o Argo CD aplica);
+ * null quando o evento não chegou a ser promovido (ex.: gate reprovado).
+ */
+function gateRecord(report, now = new Date(), { sourceCommit, deployCommit } = {}) {
   const c = report.context || {};
   return {
     schema_version: LEARNING_SCHEMA_VERSION,
@@ -20,6 +31,8 @@ function gateRecord(report, now = new Date()) {
     date: now.toISOString(),
     repository: c.repository,
     commit: c.commit,
+    source_commit: sourceCommit || c.source_commit || c.commit || null,
+    deploy_commit: deployCommit || c.deploy_commit || null,
     pr: c.pr,
     workflow: c.workflow,
     stage: report.stage,
@@ -44,7 +57,9 @@ function deployRecord(opts, now = new Date()) {
     kind: 'deploy',
     date: now.toISOString(),
     repository: opts.repository || null,
-    commit: opts.commit || null,
+    commit: opts.commit || opts.sourceCommit || null,
+    source_commit: opts.sourceCommit || opts.commit || null,
+    deploy_commit: opts.deployCommit || null,
     pr: opts.pr ? Number(opts.pr) : null,
     workflow: opts.workflow || null,
     stage: 'deploy',
@@ -56,6 +71,11 @@ function deployRecord(opts, now = new Date()) {
     measured_value: opts.value === undefined || opts.value === null || opts.value === '' ? null : Number(opts.value),
     error_signature: opts.status === 'success' ? null : errorSignature(message || `deploy ${opts.status}`),
     deployment_id: opts.deploymentId ? Number(opts.deploymentId) : null,
+    // tempo de restauração (DORA): de started_at (a versão ruim começou a receber
+    // tráfego) até restored_at (Argo Rollouts concluiu o rollback para a estável)
+    started_at: isoOrNull(opts.startedAt),
+    aborted_at: isoOrNull(opts.abortedAt),
+    restored_at: isoOrNull(opts.restoredAt),
     image: opts.image || null,
     log_url: opts.logUrl || null,
   };
@@ -95,4 +115,4 @@ async function publishWithRetry(ops, groups, { attempts = 6, baseDelayMs = 500, 
   throw new Error(`não consegui publicar em learning-data após ${attempts} tentativas`);
 }
 
-module.exports = { LEARNING_SCHEMA_VERSION, FILES, gateRecord, deployRecord, toJsonl, groupByFile, publishWithRetry };
+module.exports = { LEARNING_SCHEMA_VERSION, FILES, isoOrNull, gateRecord, deployRecord, toJsonl, groupByFile, publishWithRetry };

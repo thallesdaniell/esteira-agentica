@@ -1,0 +1,26 @@
+# AppProject do ambiente sandbox. signatureKeys: o Argo CD só sincroniza uma
+# revisão cujo commit esteja assinado por uma destas chaves GPG. A única é a
+# chave do job promote do release (pública em argocd/release-signing-key.asc,
+# privada só no secret RELEASE_GPG_PRIVATE_KEY do repositório). O
+# scripts/bootstrap.sh carrega a pública no argocd-gpg-keys-cm (repo server).
+# Este arquivo NÃO é sincronizado pelo Argo CD (não fica em deploy/): mudar a
+# confiança exige rodar o bootstrap de novo, com acesso de admin ao cluster.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: sandbox
+  namespace: argocd
+spec:
+  description: sandbox (kind); só aceita commits assinados pelo release
+  sourceRepos:
+    - https://github.com/thallesdaniell/esteira-agentica.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: sandbox
+  # nada com escopo de cluster (Namespace, CRD, ClusterRole...) vem do Git
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: '*'
+      kind: '*'
+  signatureKeys:
+    - keyID: 8DEEEB6F97019A48

@@ -6,3 +6,6 @@
 /deploy/   @thallesdaniell
 /.github/  @thallesdaniell
 /policy/   @thallesdaniell
+/argocd/   @thallesdaniell
+/scripts/promote.sh   @thallesdaniell
+/scripts/bootstrap.sh @thallesdaniell

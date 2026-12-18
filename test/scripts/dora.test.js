@@ -15,15 +15,15 @@ const dep = (id, sha, created, states) => ({
 // Linha do tempo fixa:
 // d1 success 10/12 10:10   (PR aberto 10/12 08:00 -> lead 2h10)
 // d2 success 12/12 12:00   (PR aberto 11/12 12:00 -> lead 24h)
-// d3 failure 13/12 10:00 rollback
-// d4 failure 13/12 10:30   (mesmo incidente)
-// d5 success 13/12 11:00   (recupera: 60 min desde o primeiro failure)
+// d3 failure 13/12 10:00 rollback (deploy começou 09:55; Argo Rollouts restaurou 09:58)
+// d4 failure 13/12 10:30   (mesmo incidente, sem restored_at)
+// d5 success 13/12 11:00   (correção: 65 min desde o início do primeiro deploy com falha)
 // d6 in_progress sem desfecho (ignorado)
 // d0 success fora da janela de 30 dias
 const deployments = [
   dep(1, 'a1', '2026-12-10T10:00:00Z', [['in_progress', '2026-12-10T10:00:00Z'], ['success', '2026-12-10T10:10:00Z']]),
   dep(2, 'b2', '2026-12-12T11:50:00Z', [['success', '2026-12-12T12:00:00Z']]),
-  dep(3, 'c3', '2026-12-13T09:55:00Z', [['in_progress', '2026-12-13T09:55:00Z'], ['failure', '2026-12-13T10:00:00Z', 'rollback: análise falhou']]),
+  dep(3, 'c3', '2026-12-13T09:55:00Z', [['in_progress', '2026-12-13T09:55:00Z'], ['failure', '2026-12-13T10:00:00Z', 'rollback G9 (erro máx. 0.5) aborted_at=2026-12-13T09:57:00Z restored_at=2026-12-13T09:58:00Z']]),
   dep(4, 'c3', '2026-12-13T10:25:00Z', [['error', '2026-12-13T10:30:00Z', 'timeout']]),
   dep(5, 'e5', '2026-12-13T10:55:00Z', [['success', '2026-12-13T11:00:00Z']]),
   dep(6, 'f6', '2026-12-14T10:00:00Z', [['in_progress', '2026-12-14T10:00:00Z']]),
@@ -54,16 +54,43 @@ test('as quatro métricas com dados fixos', () => {
   // taxa de falha: 2 / 5
   assert.equal(d.metrics.change_failure_rate.ratio, 0.4);
   assert.equal(d.metrics.change_failure_rate.percent, 40);
-  // recuperação: 13/12 10:00 -> 11:00 = 60 min, um incidente só
+  assert.equal(d.metrics.deployment_frequency.observed_days, 30);
+  // restauração (DORA): início do deploy d3 (09:55) -> rollback concluído (09:58) = 3 min
   assert.equal(d.metrics.time_to_restore.samples, 1);
-  assert.equal(d.metrics.time_to_restore.median_minutes, 60);
-  assert.equal(d.metrics.time_to_restore.class, 'alto');
+  assert.equal(d.metrics.time_to_restore.median_minutes, 3);
+  assert.equal(d.metrics.time_to_restore.failures_without_restored_at, 1);
+  assert.equal(d.metrics.time_to_restore.class, 'elite');
+  assert.deepEqual(d.restores[0], { failure_id: 3, started_at: '2026-12-13T09:55:00Z', restored_at: '2026-12-13T09:58:00.000Z', hours: 0.05 });
+  // correção: 09:55 -> próximo success 11:00 = 65 min, um incidente só (d3 + d4)
+  assert.equal(d.metrics.time_to_fix.samples, 1);
+  assert.equal(d.metrics.time_to_fix.median_minutes, 65);
+});
+
+test('frequência divide pelos dias realmente observados (mínimo 1 dia)', () => {
+  // só d1 e d2 (sucessos) e "agora" 2 dias depois do primeiro deploy
+  const two = computeDora({ deployments: deployments.slice(0, 2), now: new Date('2026-12-12T10:00:00Z'), windowDays: 30 });
+  assert.equal(two.metrics.deployment_frequency.observed_days, 2);
+  assert.equal(two.metrics.deployment_frequency.per_day, 1);
+  assert.equal(two.metrics.deployment_frequency.per_week, 7);
+  assert.equal(two.metrics.deployment_frequency.class, 'elite');
+  // 1 hora depois do primeiro deploy: mínimo de 1 dia
+  const one = computeDora({ deployments: deployments.slice(0, 1), now: new Date('2026-12-10T11:00:00Z') });
+  assert.equal(one.metrics.deployment_frequency.observed_days, 1);
+  assert.equal(one.metrics.deployment_frequency.per_day, 1);
+});
+
+test('outcome lê aborted_at/restored_at do status final e ignora valores inválidos', () => {
+  const o = outcome(deployments[2]);
+  assert.equal(o.aborted_at, '2026-12-13T09:57:00.000Z');
+  assert.equal(o.restored_at, '2026-12-13T09:58:00.000Z');
+  assert.equal(outcome(dep(9, 'x', '2026-12-13T09:55:00Z', [['failure', '2026-12-13T10:00:00Z', 'rollback restored_at=?']])).restored_at, null);
 });
 
 test('incidente ainda aberto aparece no resumo', () => {
   const d = computeDora({ deployments: deployments.slice(0, 3), firstCommitBySha, now });
   assert.equal(d.totals.open_incident.deployment_id, 3);
-  assert.equal(d.metrics.time_to_restore.median_hours, null);
+  assert.equal(d.metrics.time_to_fix.median_hours, null);
+  assert.equal(d.metrics.time_to_restore.samples, 1);
   assert.match(renderDoraMarkdown(d), /Incidente aberto/);
 });
 
@@ -71,6 +98,7 @@ test('sem deploys todas as métricas ficam sem dados', () => {
   const d = computeDora({ deployments: [], now });
   assert.equal(d.metrics.change_failure_rate.ratio, null);
   assert.equal(d.metrics.deployment_frequency.class, 'sem dados');
+  assert.equal(d.metrics.deployment_frequency.per_day, null);
   assert.match(renderDoraMarkdown(d), /sem dados/);
 });
 
@@ -79,20 +107,20 @@ test('median e classify', () => {
   assert.equal(median([3, 1, 2]), 2);
   assert.equal(median([4, 1, 2, 3]), 2.5);
   assert.equal(classify('deployment_frequency', 2), 'elite');
-  assert.equal(classify('deployment_frequency', 0.2), 'alto');
-  assert.equal(classify('deployment_frequency', 0.05), 'médio');
-  assert.equal(classify('deployment_frequency', 0.01), 'baixo');
+  assert.equal(classify('deployment_frequency', 0.2), 'alta');
+  assert.equal(classify('deployment_frequency', 0.05), 'média');
+  assert.equal(classify('deployment_frequency', 0.01), 'baixa');
   assert.equal(classify('lead_time_hours', 2), 'elite');
-  assert.equal(classify('lead_time_hours', 48), 'alto');
-  assert.equal(classify('lead_time_hours', 24 * 10), 'médio');
-  assert.equal(classify('lead_time_hours', 24 * 60), 'baixo');
+  assert.equal(classify('lead_time_hours', 48), 'alta');
+  assert.equal(classify('lead_time_hours', 24 * 10), 'média');
+  assert.equal(classify('lead_time_hours', 24 * 60), 'baixa');
   assert.equal(classify('change_failure_rate', 0.1), 'elite');
-  assert.equal(classify('change_failure_rate', 0.2), 'alto');
-  assert.equal(classify('change_failure_rate', 0.4), 'médio');
-  assert.equal(classify('change_failure_rate', 0.5), 'baixo');
+  assert.equal(classify('change_failure_rate', 0.2), 'alta');
+  assert.equal(classify('change_failure_rate', 0.4), 'média');
+  assert.equal(classify('change_failure_rate', 0.5), 'baixa');
   assert.equal(classify('time_to_restore_hours', 0.5), 'elite');
-  assert.equal(classify('time_to_restore_hours', 24 * 2), 'médio');
-  assert.equal(classify('time_to_restore_hours', 24 * 8), 'baixo');
+  assert.equal(classify('time_to_restore_hours', 24 * 2), 'média');
+  assert.equal(classify('time_to_restore_hours', 24 * 8), 'baixa');
   assert.equal(classify('outra', 1), 'n/a');
 });
 
@@ -108,4 +136,8 @@ test('summarizeRuns e markdown com pipeline', () => {
   const md = renderDoraMarkdown(computeDora({ deployments, firstCommitBySha, now }), { runs: s });
   assert.match(md, /\| release \| 2 \| 1 \| 7 min \|/);
   assert.match(md, /\(rollback\)/);
+  assert.match(md, /Tempo de restauração \(DORA\) \| 3 min/);
+  assert.match(md, /Tempo até a correção \| 65 min/);
+  assert.match(md, /\| Frequência de deploy \| >= 1\/dia \| >= 1\/semana \| >= 1\/mês \| < 1\/mês \|/);
+  assert.match(md, /1 falha\(s\) sem `restored_at`/);
 });

@@ -1,91 +1,170 @@
 #!/usr/bin/env bash
-# Teste ponta a ponta no kind: bootstrap + GitOps (Argo CD) + canary (Argo Rollouts).
+# Teste ponta a ponta num kind EFÊMERO: bootstrap + GitOps (Argo CD seguindo o
+# branch env/sandbox, só commits assinados pelo release) + canary (Argo Rollouts).
+#
+# O cluster nasce e morre no job: o "auto-sync" é simulado. O Argo CD sobe
+# sincronizado na versão estável (BASE) e o teste troca o targetRevision para o
+# branch env/sandbox, que já contém o commit novo do promote. Num cluster
+# persistente (README, "cluster persistente local") o Argo CD já está no branch
+# e sincroniza sozinho quando o promote faz push.
 #
 # SCENARIO:
-#   smoke    sobe o sandbox em TARGET_REF e verifica que o app fica Healthy.
-#   canary   sobe em BASE_REF (versão estável), troca o Argo CD para TARGET_REF
-#            e espera o canary 20% -> 50% -> 100% com análise. Espera success.
-#   incident sobe em TARGET_REF e publica um commit em incident/<run> com
-#            FAULT_RATE alto; espera abort da análise + rollback (failure).
-# Variáveis: SCENARIO, TARGET_REF (padrão HEAD), BASE_REF (padrão TARGET^),
-#   FAULT_RATE (incident, padrão 0.6), RECORD=1 registra GitHub Deployment e
-#   learning-data, GITHUB_TOKEN (ver scripts/bootstrap.sh).
+#   smoke     sobe o sandbox em TARGET_REF (padrão env/sandbox) e espera Synced +
+#             Healthy. Se a revisão não tiver a assinatura do release, o Argo CD
+#             recusa e o teste falha mostrando o erro de verificação.
+#   canary    sobe em BASE_REF (padrão: promoção assinada anterior ao alvo), troca o
+#             Argo CD para env/sandbox (alvo) e espera 20% -> 50% -> 100% com análise.
+#   unsigned  TESTE DE BLOQUEIO: com o Argo CD em env/sandbox, faz push direto de um
+#             commit SEM assinatura (Rollout sem limits, o cenário do QA) no branch e
+#             prova que ele não sincroniza e que o Argo CD mostra o erro de verificação.
+#             Depois devolve o branch ao commit assinado anterior.
+#   incident  publica incident/<run> = promoção atual + FAULT_RATE alto, assinado com
+#             uma chave EFÊMERA confiável só neste cluster (a chave do release só
+#             assina promoções aprovadas); espera abort da análise + rollback.
+# Variáveis: SCENARIO, TARGET_REF, BASE_REF, FAULT_RATE (0.6), RECORD=1 (GitHub
+#   Deployment + learning-data), ENV_BRANCH (env/sandbox), GITHUB_TOKEN (ver bootstrap.sh),
+#   RELEASE_PUBKEY_FILE / ALLOW_TEST_KEY (teste local com chave própria).
 set -euo pipefail
 
 SCENARIO="${SCENARIO:-canary}"
-TARGET_REF="${TARGET_REF:-HEAD}"
+ENV_BRANCH="${ENV_BRANCH:-env/sandbox}"
+TARGET_REF="${TARGET_REF:-}"
 BASE_REF="${BASE_REF:-}"
 FAULT_RATE="${FAULT_RATE:-0.6}"
 RECORD="${RECORD:-0}"
 NS=sandbox
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPORT_DIR="$ROOT/gates-report"
-PLACEHOLDER=0000000000000000000000000000000000000000
+RELEASE_PUBKEY_FILE="${RELEASE_PUBKEY_FILE:-$ROOT/argocd/release-signing-key.asc}"
+export RELEASE_PUBKEY_FILE
 mkdir -p "$REPORT_DIR"
 cd "$ROOT"
 
 log() { printf '\n==> [%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 kc() { kubectl -n "$NS" "$@"; }
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+summary() { [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && printf '%s\n' "$@" >> "$GITHUB_STEP_SUMMARY"; return 0; }
+G=(git -c gpg.format=openpgp -c gpg.program=gpg -c user.name=esteira-e2e -c user.email=esteira-bot@users.noreply.github.com)
 
-image_of() { git show "$1:deploy/rollout.yaml" | awk '/image: ghcr.io/ {print $2; exit}'; }
+# keyring só com a chave pública do release: verify-commit = "assinado pelo release"
+VERIFY_HOME="$(mktemp -d)"; chmod 700 "$VERIFY_HOME"
+EPH_HOME=""; WT=""
+cleanup() {
+  GNUPGHOME="$VERIFY_HOME" gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+  [[ -n "$EPH_HOME" ]] && { GNUPGHOME="$EPH_HOME" gpgconf --kill gpg-agent >/dev/null 2>&1 || true; rm -rf "$EPH_HOME"; }
+  [[ -n "$WT" ]] && git worktree remove --force "$WT" >/dev/null 2>&1 || true
+  rm -rf "$VERIFY_HOME"
+}
+trap cleanup EXIT
+GNUPGHOME="$VERIFY_HOME" gpg --batch --quiet --import "$RELEASE_PUBKEY_FILE" 2>/dev/null
+release_signed() { GNUPGHOME="$VERIFY_HOME" "${G[@]}" verify-commit "$1" >/dev/null 2>&1; }
+last_signed() {
+  local c
+  for c in $(git rev-list --first-parent --max-count=50 "$1" 2>/dev/null); do
+    if release_signed "$c"; then echo "$c"; return 0; fi
+  done
+  return 0
+}
+promo() { # promo <commit> <campo>: lê promotion.json do commit de promoção
+  git show "$1:promotion.json" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s)[process.argv[1]]??"")}catch{console.log("")}})' "$2"
+}
+resolve() { # branch do remoto ou SHA
+  if git rev-parse --verify --quiet "refs/remotes/origin/$1" >/dev/null; then git rev-parse "refs/remotes/origin/$1"; else git rev-parse "$1^{commit}"; fi
+}
 
 git fetch --quiet origin '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null || true
-TARGET="$(git rev-parse "$TARGET_REF^{commit}")"
+if ! git rev-parse --verify --quiet "refs/remotes/origin/$ENV_BRANCH" >/dev/null && [[ -z "$TARGET_REF" || "$TARGET_REF" == "$ENV_BRANCH" ]]; then
+  log "$ENV_BRANCH ainda não existe (nenhum release promovido): nada a testar"
+  summary "### E2E ($SCENARIO): \`$ENV_BRANCH\` ainda não existe; nada a testar"
+  exit 0
+fi
 BASE=""
 EXPECT=success
+ARGO_REVISION=""   # o que vai no spec.source.targetRevision depois da base
 
 case "$SCENARIO" in
-  smoke) ;;
+  smoke)
+    TARGET_REF="${TARGET_REF:-$ENV_BRANCH}"
+    TARGET="$(resolve "$TARGET_REF")"
+    ;;
   canary)
-    BASE="$(git rev-parse "${BASE_REF:-$TARGET^}^{commit}")"
-    if [[ "$(image_of "$BASE")" == *"$PLACEHOLDER" ]]; then
-      log "base $BASE ainda não tem imagem publicada: primeiro deploy, sem canary"
-      BASE=""
-    elif git diff --quiet "$BASE" "$TARGET" -- deploy/; then
+    TARGET_REF="${TARGET_REF:-$ENV_BRANCH}"
+    TARGET="$(resolve "$TARGET_REF")"
+    BASE="${BASE_REF:+$(resolve "$BASE_REF")}"
+    [[ -z "$BASE" ]] && BASE="$(last_signed "$TARGET^")"
+    if [[ -z "$BASE" ]]; then
+      log "nenhuma promoção assinada anterior a ${TARGET:0:12}: primeiro deploy, sem canary"
+    elif [[ "$(git rev-parse "$BASE:deploy")" == "$(git rev-parse "$TARGET:deploy")" ]]; then
       log "deploy/ idêntico entre base e alvo: nada a promover, rodando como smoke"
-      BASE=""
-      SCENARIO=smoke
+      BASE=""; SCENARIO=smoke
     fi
+    ;;
+  unsigned)
+    TARGET="$(resolve "$ENV_BRANCH")"
+    release_signed "$TARGET" || { echo "::error::$ENV_BRANCH (${TARGET:0:12}) não está assinado pelo release; rode um release antes" >&2; exit 1; }
+    TARGET_REF="$ENV_BRANCH"
     ;;
   incident)
     EXPECT=failure
-    BASE="$TARGET"
+    BASE="$(last_signed "$(resolve "${TARGET_REF:-$ENV_BRANCH}")")"
+    [[ -n "$BASE" ]] || { echo "::error::nenhuma promoção assinada em $ENV_BRANCH" >&2; exit 1; }
     BRANCH="incident/${GITHUB_RUN_ID:-local-$(date +%s)}"
-    log "criando $BRANCH com FAULT_RATE=$FAULT_RATE sobre $BASE"
+    EPH_HOME="$(mktemp -d)"; chmod 700 "$EPH_HOME"
+    GNUPGHOME="$EPH_HOME" gpg --batch --quiet --passphrase '' --quick-gen-key "esteira-e2e-incident (efêmera) <esteira-bot@users.noreply.github.com>" ed25519 sign 1d 2>/dev/null
+    EPH_FPR="$(GNUPGHOME="$EPH_HOME" gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')"
+    GNUPGHOME="$EPH_HOME" gpg --batch --armor --export "$EPH_FPR" > "$REPORT_DIR/incident-ephemeral-key.asc"
+    export EXTRA_GPG_KEY_FILE="$REPORT_DIR/incident-ephemeral-key.asc"
+    log "criando $BRANCH: $BASE + FAULT_RATE=$FAULT_RATE, assinado com a chave efêmera $EPH_FPR"
     WT="$(mktemp -d)"
     git worktree add --quiet --detach "$WT" "$BASE"
     sed -i.bak "/name: FAULT_RATE/{n;s/value: \".*\"/value: \"$FAULT_RATE\"/;}" "$WT/deploy/rollout.yaml"
     rm -f "$WT/deploy/rollout.yaml.bak"
     grep -A1 'name: FAULT_RATE' "$WT/deploy/rollout.yaml"
-    git -C "$WT" -c user.name=esteira-bot -c user.email=esteira-bot@users.noreply.github.com \
-      commit --quiet -am "incident: simula FAULT_RATE=$FAULT_RATE (e2e ${GITHUB_RUN_ID:-local})"
+    GNUPGHOME="$EPH_HOME" "${G[@]}" -C "$WT" commit --quiet "-S$EPH_FPR" -am "incident: simula FAULT_RATE=$FAULT_RATE (e2e ${GITHUB_RUN_ID:-local})"
     TARGET="$(git -C "$WT" rev-parse HEAD)"
     git -C "$WT" push --quiet origin "HEAD:refs/heads/$BRANCH"
-    git worktree remove --force "$WT"
+    git worktree remove --force "$WT"; WT=""
     ;;
   *) echo "SCENARIO inválido: $SCENARIO" >&2; exit 2 ;;
 esac
 
-TARGET_IMAGE="$(image_of "$TARGET")"
-SOURCE_SHA="${TARGET_IMAGE##*:}"
-if [[ "$SOURCE_SHA" == "$PLACEHOLDER" ]]; then
-  log "deploy/ em $TARGET ainda aponta para o placeholder (nenhum release publicado): nada a testar"
-  exit 0
-fi
-log "cenário=$SCENARIO base=${BASE:-<nenhuma>} alvo=$TARGET imagem=$TARGET_IMAGE esperado=$EXPECT"
+# código-fonte (main) e imagem vêm do promotion.json do commit de ambiente
+SOURCE_SHA="$(promo "${TARGET}" source_commit)"; [[ -z "$SOURCE_SHA" && -n "$BASE" ]] && SOURCE_SHA="$(promo "$BASE" source_commit)"
+TARGET_IMAGE="$(promo "${TARGET}" image)"; [[ -z "$TARGET_IMAGE" && -n "$BASE" ]] && TARGET_IMAGE="$(promo "$BASE" image)"
+export GATE_SOURCE_COMMIT="$SOURCE_SHA" GATE_DEPLOY_COMMIT="$TARGET"
+log "cenário=$SCENARIO base=${BASE:-<nenhuma>} alvo=$TARGET código=${SOURCE_SHA:-?} imagem=${TARGET_IMAGE:-?} esperado=$EXPECT"
+if release_signed "$TARGET"; then log "alvo ${TARGET:0:12}: assinado pela chave do release"
+else log "alvo ${TARGET:0:12}: SEM a assinatura do release (o Argo CD deve recusar$([[ $SCENARIO == incident ]] && echo '; incident usa a chave efêmera'))"; fi
 
-TARGET_REVISION="${BASE:-$TARGET}" "$ROOT/scripts/bootstrap.sh"
+if [[ -n "$BASE" ]]; then FIRST_REVISION="$BASE"
+elif [[ "$TARGET_REF" == "$ENV_BRANCH" ]]; then FIRST_REVISION="$ENV_BRANCH"
+else FIRST_REVISION="$TARGET"; fi
+TARGET_REVISION="$FIRST_REVISION" "$ROOT/scripts/bootstrap.sh"
+
+app() { kubectl -n argocd get application web -o json 2>/dev/null || echo '{}'; }
+app_field() { app | node -e '
+  const a = JSON.parse(require("fs").readFileSync(0)); const s = a.status || {};
+  const f = {
+    sync: `${(s.sync||{}).status||""}/${(s.sync||{}).revision||""}`,
+    synced_rev: ((s.operationState||{}).syncResult||{}).revision || "",
+    op_phase: (s.operationState||{}).phase || "",
+    health: (s.health||{}).status || "",
+    history_rev: ((s.history||[]).slice(-1)[0]||{}).revision || "",
+    op: `${(s.operationState||{}).phase||""}: ${(s.operationState||{}).message||""}`,
+    errors: [...(s.conditions||[]).map(c => `${c.type}: ${c.message}`), (s.operationState||{}).message||""]
+      .filter(m => /sign|gpg|gnupg|verif/i.test(m)).join(" | "),
+  };
+  console.log(f[process.argv[1]] ?? "");' "$1"; }
 
 wait_synced_healthy() {
   local rev="$1" deadline=$(( $(date +%s) + ${2:-600} ))
   log "aguardando Application sincronizada em ${rev:0:12} e Rollout Healthy"
   while (( $(date +%s) < deadline )); do
-    local synced health phase
-    synced="$(kubectl -n argocd get application web -o jsonpath='{.status.sync.status}/{.status.sync.revision}' 2>/dev/null || true)"
-    health="$(kubectl -n argocd get application web -o jsonpath='{.status.health.status}' 2>/dev/null || true)"
-    phase="$(kc get rollout web -o jsonpath='{.status.phase}' 2>/dev/null || true)"
-    echo "  app=$synced health=$health rollout=$phase"
-    if [[ "$synced" == "Synced/$rev" && "$phase" == "Healthy" ]]; then return 0; fi
+    local synced phase sigerr
+    synced="$(app_field sync)"; phase="$(kc get rollout web -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    sigerr="$(app_field errors)"
+    echo "  app=$synced health=$(app_field health) rollout=$phase${sigerr:+ ERRO: $sigerr}"
+    if [[ "$synced" == "Synced/$rev" && "$(app_field history_rev)" == "$rev" && "$phase" == "Healthy" ]]; then return 0; fi
     sleep 10
   done
   return 1
@@ -99,34 +178,99 @@ dump() {
   kubectl get events -n "$NS" --sort-by=.lastTimestamp | tail -30 || true
 }
 
-app_version() {
-  kubectl get --raw "/api/v1/namespaces/$NS/services/web:80/proxy/" 2>/dev/null || echo '{}'
-}
+app_version() { kubectl get --raw "/api/v1/namespaces/$NS/services/web:80/proxy/" 2>/dev/null || echo '{}'; }
 
-if ! wait_synced_healthy "${BASE:-$TARGET}" 900; then dump; exit 1; fi
+if ! wait_synced_healthy "$( [[ -n "$BASE" ]] && echo "$BASE" || echo "$TARGET")" 900; then
+  dump
+  SIGERR="$(app_field errors)"
+  if [[ -n "$SIGERR" ]]; then
+    echo "::error title=Argo CD recusou ${TARGET:0:12}::$SIGERR"
+    summary "### E2E ($SCENARIO): Argo CD RECUSOU \`$TARGET\`" "" "Erro de verificação: \`$SIGERR\`"
+  fi
+  exit 1
+fi
 log "versão servida: $(app_version)"
+
+# ---------------------------------------------------------------- unsigned
+if [[ "$SCENARIO" == "unsigned" ]]; then
+  H="$TARGET"
+  LIMITS_BEFORE="$(kc get rollout web -o jsonpath='{.spec.template.spec.containers[0].resources.limits}')"
+  STABLE_BEFORE="$(kc get rollout web -o jsonpath='{.status.stableRS}')"
+  WT="$(mktemp -d)"
+  git worktree add --quiet --detach "$WT" "$H"
+  # o manifest reprovado do QA: Rollout sem resources.limits
+  sed -i.bak '/^ *limits:$/,+2d' "$WT/deploy/rollout.yaml"; rm -f "$WT/deploy/rollout.yaml.bak"
+  ! grep -q 'limits:' "$WT/deploy/rollout.yaml" || { echo "falhei ao remover limits" >&2; exit 1; }
+  "${G[@]}" -C "$WT" -c commit.gpgsign=false commit --quiet -am "teste e2e: push direto SEM assinatura em $ENV_BRANCH (Rollout sem limits; run ${GITHUB_RUN_ID:-local})"
+  U="$(git -C "$WT" rev-parse HEAD)"
+  git worktree remove --force "$WT"; WT=""
+  release_signed "$U" && { echo "o commit de teste saiu assinado?" >&2; exit 1; }
+  log "push direto do commit NÃO assinado ${U:0:12} em $ENV_BRANCH (topo assinado era ${H:0:12})"
+  git push --quiet origin "$U:refs/heads/$ENV_BRANCH"
+  PUSHED_AT="$(now)"
+  restore_branch() {
+    log "devolvendo $ENV_BRANCH ao commit assinado ${H:0:12}"
+    git push --quiet --force-with-lease="refs/heads/$ENV_BRANCH:$U" origin "$H:refs/heads/$ENV_BRANCH" \
+      || echo "AVISO: $ENV_BRANCH mudou durante o teste; não restaurei (o próximo promote assina por cima)" >&2
+  }
+  trap 'restore_branch; cleanup' EXIT
+  kubectl -n argocd annotate application web argocd.argoproj.io/refresh=hard --overwrite >/dev/null
+
+  SEEN=""; SIGERR=""; BLOCKED_SINCE=""; RESULT=fail
+  deadline=$(( $(date +%s) + 300 ))
+  while (( $(date +%s) < deadline )); do
+    # history só recebe syncs que deram certo; operationState mostra a TENTATIVA
+    sync="$(app_field sync)"; op="$(app_field op_phase)"; tried="$(app_field synced_rev)"; hist="$(app_field history_rev)"
+    err="$(app_field errors)"; limits="$(kc get rollout web -o jsonpath='{.spec.template.spec.containers[0].resources.limits}')"
+    echo "  [$(date -u +%H:%M:%S)] sync=$sync operação=$op(${tried:0:12}) último-aplicado=${hist:0:12} limits=${limits:-<nenhum>}${err:+ | ERRO: $err}"
+    [[ "$sync" == *"/$U" ]] && SEEN=1
+    [[ -n "$err" ]] && SIGERR="$err"
+    if [[ -z "$limits" || "$hist" == "$U" || ( "$op" == "Succeeded" && "$tried" == "$U" ) ]]; then RESULT=fail; echo "::error::o commit não assinado chegou ao cluster"; break; fi
+    if [[ -n "$SEEN" && -n "$SIGERR" ]]; then
+      BLOCKED_SINCE="${BLOCKED_SINCE:-$(date +%s)}"
+      # segura 60 s depois de o Argo CD ver o commit (vários ciclos de reconciliação de 30 s)
+      if (( $(date +%s) - BLOCKED_SINCE >= 60 )); then RESULT=blocked; break; fi
+    fi
+    sleep 10
+  done
+  STABLE_AFTER="$(kc get rollout web -o jsonpath='{.status.stableRS}')"
+  [[ "$RESULT" == blocked && "$STABLE_AFTER" != "$STABLE_BEFORE" ]] && RESULT=fail
+  kubectl -n argocd get application web -o yaml | sed -n '/^status:/,$p' > "$REPORT_DIR/unsigned-application-status.yaml"
+  node -e 'const [r,u,h,e,s,b,l,p,v]=process.argv.slice(1); console.log(JSON.stringify({test:"unsigned-commit-env-branch",result:r,unsigned_commit:u,signed_head:h,argo_error:e,stable_rs:s,limits_before:JSON.parse(b||"null"),live_limits:JSON.parse(l||"null"),pushed_at:p,checked_at:new Date().toISOString(),served:JSON.parse(v||"{}")},null,2))' \
+    "$RESULT" "$U" "$H" "$SIGERR" "$STABLE_AFTER" "$LIMITS_BEFORE" "$(kc get rollout web -o jsonpath='{.spec.template.spec.containers[0].resources.limits}')" "$PUSHED_AT" "$(app_version)" > "$REPORT_DIR/unsigned.json"
+  cat "$REPORT_DIR/unsigned.json"
+  summary "### E2E (unsigned): commit sem assinatura em \`$ENV_BRANCH\`: **$([[ $RESULT == blocked ]] && echo 'NÃO sincronizou (bloqueado)' || echo 'FALHOU: chegou ao cluster ou sem erro de verificação')**" "" \
+    "- commit não assinado: \`$U\` (Rollout sem limits, push direto)" "- topo assinado pelo release: \`$H\` (continua aplicado; ReplicaSet estável \`$STABLE_AFTER\`)" \
+    "- erro mostrado pelo Argo CD: \`${SIGERR:-<nenhum>}\`" "- limits no cluster: \`$(kc get rollout web -o jsonpath='{.spec.template.spec.containers[0].resources.limits}')\`"
+  [[ "$RESULT" == blocked ]] || { dump; exit 1; }
+  log "OK: o Argo CD recusou o commit não assinado e o cluster continua na promoção assinada"
+  exit 0
+fi
 
 if [[ -z "$BASE" ]]; then
   if [[ "$RECORD" == "1" && "$SCENARIO" == "canary" ]]; then
     # primeiro deploy (sem versão anterior): registra direto como success
     DEP_ID="$(node scripts/record-deployment.js start --sha "$SOURCE_SHA" --image "$TARGET_IMAGE" --deploy-commit "$TARGET" --description "primeiro deploy ${SOURCE_SHA:0:7}")"
     node scripts/record-deployment.js finish --id "$DEP_ID" --state success --description "primeiro deploy: Healthy (sem canary)"
-    node scripts/learning-append.js deploy --status success --commit "$SOURCE_SHA" --deployment-id "$DEP_ID" --image "$TARGET_IMAGE" || echo "aviso: learning-data indisponível"
+    node scripts/learning-append.js deploy --status success --commit "$SOURCE_SHA" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" \
+      --deployment-id "$DEP_ID" --image "$TARGET_IMAGE" || echo "aviso: learning-data indisponível"
   fi
+  summary "### E2E ($SCENARIO): \`$TARGET\` Synced + Healthy" "" "- código: \`${SOURCE_SHA:-?}\`, imagem \`${TARGET_IMAGE:-?}\`"
   log "smoke OK"
   exit 0
 fi
 
 STABLE_HASH="$(kc get rollout web -o jsonpath='{.status.stableRS}')"
-STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+STARTED_AT="$(now)"
 DEP_ID=""
 if [[ "$RECORD" == "1" ]]; then
   DEP_ID="$(node scripts/record-deployment.js start --sha "$SOURCE_SHA" --image "$TARGET_IMAGE" --deploy-commit "$TARGET" --description "$SCENARIO ${TARGET:0:7}")"
   log "GitHub Deployment $DEP_ID criado (in_progress)"
 fi
 
-log "Argo CD passa a acompanhar ${TARGET:0:12} (equivale ao auto-sync após o commit do release)"
-kubectl -n argocd patch application web --type merge -p "{\"spec\":{\"source\":{\"targetRevision\":\"$TARGET\"}}}"
+if [[ "$SCENARIO" == "canary" && "$(resolve "$ENV_BRANCH")" == "$TARGET" ]]; then ARGO_REVISION="$ENV_BRANCH"; else ARGO_REVISION="$TARGET"; fi
+log "Argo CD passa a acompanhar $ARGO_REVISION (= ${TARGET:0:12}; simula o auto-sync do push do promote)"
+kubectl -n argocd patch application web --type merge -p "{\"spec\":{\"source\":{\"targetRevision\":\"$ARGO_REVISION\"}}}"
 
 OUTCOME=""
 deadline=$(( $(date +%s) + 900 ))
@@ -137,27 +281,30 @@ while (( $(date +%s) < deadline )); do
   abort="$(kc get rollout web -o jsonpath='{.status.abort}')"
   step="$(kc get rollout web -o jsonpath='{.status.currentStepIndex}')"
   ready_canary="$(kc get rs -l "rollouts-pod-template-hash=$cur" -o jsonpath='{.items[0].status.readyReplicas}' 2>/dev/null || true)"
-  echo "  [$(date -u +%H:%M:%S)] phase=$phase passo=$step pods-canary-prontos=${ready_canary:-0}/5 estável=$stable canary=$cur abort=${abort:-false}"
+  sigerr="$(app_field errors)"
+  echo "  [$(date -u +%H:%M:%S)] phase=$phase passo=$step pods-canary-prontos=${ready_canary:-0}/5 estável=$stable canary=$cur abort=${abort:-false}${sigerr:+ ERRO Argo: $sigerr}"
   if [[ "$abort" == "true" ]]; then OUTCOME=failure; break; fi
   if [[ "$cur" != "$STABLE_HASH" && "$stable" == "$cur" && "$phase" == "Healthy" ]]; then OUTCOME=success; break; fi
   sleep 5
 done
 [[ -z "$OUTCOME" ]] && { dump; OUTCOME=failure; echo "timeout aguardando o canary" >&2; }
 
+ABORTED_AT=""; RESTORED_AT=""
 if [[ "$OUTCOME" == "failure" ]]; then
   log "canary abortado: verificando rollback automático para $STABLE_HASH"
-  for _ in $(seq 1 36); do
-    stable="$(kc get rollout web -o jsonpath='{.status.stableRS}')"
-    ready="$(kc get rs -l "rollouts-pod-template-hash=$STABLE_HASH" -o jsonpath='{.items[0].status.readyReplicas}')"
-    canary_replicas="$(kc get rs -l "app=web" -o json | node -e '
-      const rs = JSON.parse(require("fs").readFileSync(0)).items;
-      const h = process.argv[1];
-      console.log(rs.filter(r => r.metadata.labels["rollouts-pod-template-hash"] !== h).reduce((n, r) => n + (r.status.replicas || 0), 0));' "$STABLE_HASH")"
-    echo "  estável=$stable prontos=$ready réplicas fora da estável=$canary_replicas"
-    if [[ "$stable" == "$STABLE_HASH" && "${ready:-0}" -ge 5 && "$canary_replicas" == "0" ]]; then ROLLED_BACK=1; break; fi
-    sleep 5
+  # estado lido do que o Argo Rollouts grava (status do Rollout + ReplicaSets), a cada 2 s
+  for _ in $(seq 1 90); do
+    read -r restored ab ready others < <(kc get rollout,rs -l app=web -o json | node scripts/rollback-times.js --stable "$STABLE_HASH")
+    [[ "$ab" != "-" ]] && ABORTED_AT="$ab"
+    echo "  [$(date -u +%H:%M:%S)] abortado em=${ABORTED_AT:-?} estável prontas=$ready réplicas fora da estável=$others"
+    if [[ "$restored" == "1" ]]; then RESTORED_AT="$(now)"; ROLLED_BACK=1; break; fi
+    sleep 2
   done
-  [[ "${ROLLED_BACK:-0}" == "1" ]] && log "rollback concluído: 100% na versão estável" || { dump; echo "rollback NÃO confirmado" >&2; }
+  if [[ "${ROLLED_BACK:-0}" == "1" ]]; then
+    log "rollback concluído: 100% na versão estável (abort $ABORTED_AT pelo Argo Rollouts, restaurado $RESTORED_AT)"
+  else
+    dump; echo "rollback NÃO confirmado" >&2
+  fi
 fi
 
 log "versão servida agora: $(app_version)"
@@ -173,28 +320,25 @@ if [[ "$OUTCOME" == "success" ]]; then
   DESC="canary 20/50/100 aprovado pela análise (erro máx. ${G9_VALUE:-?})"
   LEARN=success
 else
-  DESC="rollback: análise do canary falhou (erro máx. ${G9_VALUE:-?}); estável ${STABLE_HASH}"
+  # horários primeiro: a descrição do status é cortada em 140 caracteres
+  DESC="rollback G9 aborted_at=${ABORTED_AT:-?} restored_at=${RESTORED_AT:-?} (erro máx. ${G9_VALUE:-?})"
   LEARN=rollback
 fi
 
 if [[ "$RECORD" == "1" ]]; then
   node scripts/record-deployment.js finish --id "$DEP_ID" --state "$OUTCOME" --description "$DESC"
-  node scripts/learning-append.js gates --dir "$REPORT_DIR" || echo "aviso: learning-data indisponível"
-  node scripts/learning-append.js deploy --status "$LEARN" --commit "$SOURCE_SHA" --value "${G9_VALUE}" \
+  node scripts/learning-append.js gates --dir "$REPORT_DIR" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" || echo "aviso: learning-data indisponível"
+  node scripts/learning-append.js deploy --status "$LEARN" --commit "$SOURCE_SHA" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" --value "${G9_VALUE}" \
     --message "$([[ $LEARN == success ]] || echo "rollback G9: $G9_ERRORS")" --deployment-id "$DEP_ID" --image "$TARGET_IMAGE" \
+    --started-at "$STARTED_AT" --aborted-at "$ABORTED_AT" --restored-at "$RESTORED_AT" \
     || echo "aviso: learning-data indisponível"
 fi
 
-if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-  {
-    echo "### E2E ($SCENARIO): desfecho \`$OUTCOME\` (esperado \`$EXPECT\`)"
-    echo
-    echo "- alvo: \`$TARGET\` (imagem \`$TARGET_IMAGE\`)"
-    echo "- base estável: \`${BASE}\` (ReplicaSet \`$STABLE_HASH\`)"
-    echo "- G9: $DESC"
-    [[ -n "$DEP_ID" ]] && echo "- GitHub Deployment: $DEP_ID ($OUTCOME)"
-  } >> "$GITHUB_STEP_SUMMARY"
-fi
+summary "### E2E ($SCENARIO): desfecho \`$OUTCOME\` (esperado \`$EXPECT\`)" "" \
+  "- alvo (commit de ambiente): \`$TARGET\`; código \`${SOURCE_SHA:-?}\`; imagem \`${TARGET_IMAGE:-?}\`" \
+  "- base estável: \`${BASE}\` (ReplicaSet \`$STABLE_HASH\`)" \
+  "- G9: $DESC" \
+  "$([[ -n "$DEP_ID" ]] && echo "- GitHub Deployment: $DEP_ID ($OUTCOME)")"
 
 log "desfecho=$OUTCOME esperado=$EXPECT"
 if [[ "$OUTCOME" == "failure" && "${ROLLED_BACK:-0}" != "1" ]]; then

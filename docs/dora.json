@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-18T09:47:08.490Z",
+  "generated_at": "2026-12-18T10:29:53.241Z",
   "window_days": 30,
   "totals": {
     "deployments": 6,
@@ -13,9 +13,10 @@
   },
   "metrics": {
     "deployment_frequency": {
-      "per_day": 0.133,
-      "per_week": 0.93,
-      "class": "médio"
+      "per_day": 4,
+      "per_week": 28,
+      "observed_days": 1,
+      "class": "elite"
     },
     "lead_time_for_changes": {
       "median_hours": 0.14,
@@ -25,13 +26,19 @@
     "change_failure_rate": {
       "ratio": 0.333,
       "percent": 33.3,
-      "class": "médio"
+      "class": "média"
     },
     "time_to_restore": {
-      "median_hours": 0.171,
-      "median_minutes": 10.3,
-      "samples": 1,
-      "class": "elite"
+      "median_hours": null,
+      "median_minutes": null,
+      "samples": 0,
+      "failures_without_restored_at": 2,
+      "class": "sem dados"
+    },
+    "time_to_fix": {
+      "median_hours": 0.182,
+      "median_minutes": 10.9,
+      "samples": 1
     }
   },
   "events": [
@@ -41,7 +48,9 @@
       "state": "success",
       "rollback": false,
       "at": "2026-12-18T01:33:55Z",
-      "started_at": "2026-12-18T01:33:54Z"
+      "started_at": "2026-12-18T01:33:54Z",
+      "aborted_at": null,
+      "restored_at": null
     },
     {
       "id": 8651136518,
@@ -49,7 +58,9 @@
       "state": "success",
       "rollback": false,
       "at": "2026-12-18T01:46:17Z",
-      "started_at": "2026-12-18T01:43:43Z"
+      "started_at": "2026-12-18T01:43:43Z",
+      "aborted_at": null,
+      "restored_at": null
     },
     {
       "id": 8651228361,
@@ -57,7 +68,9 @@
       "state": "failure",
       "rollback": true,
       "at": "2026-12-18T01:50:01Z",
-      "started_at": "2026-12-18T01:49:20Z"
+      "started_at": "2026-12-18T01:49:20Z",
+      "aborted_at": null,
+      "restored_at": null
     },
     {
       "id": 8651361608,
@@ -65,7 +78,9 @@
       "state": "success",
       "rollback": false,
       "at": "2026-12-18T02:00:16Z",
-      "started_at": "2026-12-18T01:57:45Z"
+      "started_at": "2026-12-18T01:57:45Z",
+      "aborted_at": null,
+      "restored_at": null
     },
     {
       "id": 8659245410,
@@ -73,7 +88,9 @@
       "state": "success",
       "rollback": false,
       "at": "2026-12-18T09:42:44Z",
-      "started_at": "2026-12-18T09:40:10Z"
+      "started_at": "2026-12-18T09:40:10Z",
+      "aborted_at": null,
+      "restored_at": null
     },
     {
       "id": 8659358494,
@@ -81,7 +98,9 @@
       "state": "failure",
       "rollback": true,
       "at": "2026-12-18T09:46:27Z",
-      "started_at": "2026-12-18T09:45:42Z"
+      "started_at": "2026-12-18T09:45:42Z",
+      "aborted_at": null,
+      "restored_at": null
     }
   ],
   "lead_times": [
@@ -98,19 +117,20 @@
       "hours": 0.14
     }
   ],
-  "restores": [
+  "restores": [],
+  "fixes": [
     {
       "failure_id": 8651228361,
       "success_id": 8651361608,
-      "hours": 0.171
+      "hours": 0.182
     }
   ],
   "pipeline": [
     {
       "workflow": "dora",
-      "total": 1,
-      "success": 1,
-      "median_minutes": 0.3
+      "total": 2,
+      "success": 2,
+      "median_minutes": 0.4
     },
     {
       "workflow": "e2e-cluster",

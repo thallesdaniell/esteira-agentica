@@ -26,6 +26,29 @@ test('gateRecord carrega data, commit, PR, gate, status, valor, assinatura e ten
   assert.equal(gateRecord({ gate: 'G1', status: 'pass' }, now).measured_value, null);
 });
 
+test('gate e deploy do mesmo evento levam source_commit (código) e deploy_commit (promoção)', () => {
+  const g = gateRecord(report, now, { sourceCommit: 'src1', deployCommit: 'env1' });
+  assert.deepEqual([g.schema_version, g.source_commit, g.deploy_commit], ['1.1', 'src1', 'env1']);
+  // sem promoção (gate reprovado): deploy_commit null e source_commit cai para o commit avaliado
+  const blocked = gateRecord(report, now);
+  assert.deepEqual([blocked.source_commit, blocked.deploy_commit], ['c1', null]);
+  // o contexto do relatório (G9 no e2e) também pode trazer os dois
+  const g9 = gateRecord({ gate: 'G9', status: 'pass', context: { commit: 'src1', source_commit: 'src1', deploy_commit: 'env1' } }, now);
+  assert.deepEqual([g9.source_commit, g9.deploy_commit], ['src1', 'env1']);
+  const d = deployRecord({ status: 'success', sourceCommit: 'src1', deployCommit: 'env1' }, now);
+  assert.deepEqual([d.commit, d.source_commit, d.deploy_commit], ['src1', 'src1', 'env1']);
+});
+
+test('deployRecord grava started_at/aborted_at/restored_at do rollback (ISO ou null)', () => {
+  const r = deployRecord(
+    { status: 'rollback', startedAt: '2026-12-18T10:00:00Z', abortedAt: '2026-12-18T10:00:40Z', restoredAt: '2026-12-18T10:00:45Z', message: 'x' },
+    now,
+  );
+  assert.deepEqual([r.started_at, r.aborted_at, r.restored_at], ['2026-12-18T10:00:00.000Z', '2026-12-18T10:00:40.000Z', '2026-12-18T10:00:45.000Z']);
+  const ok = deployRecord({ status: 'success', restoredAt: '', abortedAt: '?' }, now);
+  assert.deepEqual([ok.started_at, ok.aborted_at, ok.restored_at], [null, null, null]);
+});
+
 test('deployRecord: success sem assinatura, rollback com assinatura estável', () => {
   const ok = deployRecord({ status: 'success', commit: 'c', value: '0.01', runAttempt: '1' }, now);
   assert.equal(ok.error_signature, null);

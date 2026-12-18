@@ -2,7 +2,7 @@
 
 const { errorSignature } = require('./signature');
 
-const SCHEMA_VERSION = '1.0';
+const SCHEMA_VERSION = '1.1'; // 1.1: context.source_commit e context.deploy_commit
 const SEVERITY = { pass: 0, skip: 0, warn: 1, fail: 2, error: 3 };
 const ICON = { pass: '✅', warn: '⚠️', fail: '❌', error: '🛑', skip: '⏭️' };
 
@@ -59,6 +59,8 @@ function buildReport({ id, gate, result, ctx, startedAt, finishedAt, toolVersion
     context: {
       repository: ctx.repository || null,
       commit: ctx.commit || null,
+      source_commit: ctx.sourceCommit || ctx.commit || null,
+      deploy_commit: ctx.deployCommit || null,
       pr: ctx.pr || null,
       ref: ctx.ref || null,
       workflow: ctx.workflow || null,
