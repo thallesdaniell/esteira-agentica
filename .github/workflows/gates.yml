@@ -18,15 +18,21 @@ on:
         type: string
         default: ''
       learning:
-        description: gravar no learning-data aqui (o release grava no fim, com o deploy_commit)
+        description: gravar os eventos dos gates aqui (o release grava no job events, com o deploy_commit)
         type: boolean
         default: true
+    outputs:
+      evidence_url:
+        description: URL do artifact gates-report (evidence_url dos eventos)
+        value: ${{ jobs.gates.outputs.evidence_url }}
 
 jobs:
   gates:
     name: G1-G7
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      evidence_url: ${{ steps.evidence.outputs.artifact-url }}
     env:
       GATE_STAGE: ${{ inputs.stage }}
       GATE_PR: ${{ inputs.pr }}
@@ -63,15 +69,30 @@ jobs:
         continue-on-error: true
         run: node scripts/gate.js comment
       - name: Publicar evidência (artifact)
+        id: evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: gates-report-${{ inputs.stage }}
           path: gates-report/
           retention-days: 30
-      - name: Dados de aprendizado (branch learning-data)
+      # Base de eventos (docs/events.md): um pipeline.gate.finished por gate. Nunca
+      # decide nada: se a base falhar, vira NDJSON (artifact abaixo) e o job events reenvia.
+      - name: Base de eventos (gates)
         if: always() && inputs.learning
         continue-on-error: true
-        run: node scripts/learning-append.js gates
+        env:
+          EVENTS_URL: ${{ vars.EVENTS_URL }}
+          EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
+          EVENTS_EVIDENCE_URL: ${{ steps.evidence.outputs.artifact-url }}
+        run: node scripts/emit-event.js gates
+      - name: Eventos pendentes (se a base falhou)
+        if: always() && inputs.learning
+        uses: actions/upload-artifact@v7
+        with:
+          name: events-pending-gates-${{ inputs.stage }}
+          path: events-pending/
+          retention-days: 30
+          if-no-files-found: ignore
       - name: Decisão (falha se algum gate bloqueante falhou)
         run: node scripts/gate.js check

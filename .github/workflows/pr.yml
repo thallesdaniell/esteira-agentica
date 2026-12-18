@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write       # push no branch learning-data
+  contents: read
   pull-requests: write  # comentário com a evidência
   issues: write
   statuses: write       # um commit status por gate
@@ -22,3 +22,44 @@ jobs:
       stage: pr
       pr: ${{ github.event.pull_request.number }}
       head_sha: ${{ github.event.pull_request.head.sha }}
+    secrets: inherit    # EVENTS_TOKEN (base de eventos)
+
+  # Base de eventos: reenvia o que ficou pendente (NDJSON) e grava pipeline.run.finished.
+  # Nunca reprova o PR (continue-on-error e emit-event.js sai com 0).
+  events:
+    needs: gates
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    env:
+      EVENTS_URL: ${{ vars.EVENTS_URL }}
+      EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
+      GATE_PR: ${{ github.event.pull_request.number }}
+      GATE_COMMIT: ${{ github.event.pull_request.head.sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: events-pending-*
+          path: events-pending
+        continue-on-error: true
+      - name: Reenviar eventos pendentes
+        run: node scripts/emit-event.js resend --dir events-pending
+      - name: pipeline.run.finished
+        run: |
+          started="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --jq .run_started_at || true)"
+          node scripts/emit-event.js run-finished --workflow pr.yml --conclusion "${{ needs.gates.result }}" \
+            --started-at "$started" --jobs "gates=${{ needs.gates.result }}"
+      - name: Eventos que continuam pendentes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: events-pending-retry
+          path: events-pending/
+          retention-days: 30
+          if-no-files-found: ignore
