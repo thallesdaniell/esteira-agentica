@@ -203,9 +203,14 @@ function parseSbom(sbomText) {
   return { status: 'pass', value: data.packages.length, display: `${data.packages.length} pacotes no SBOM`, errors: [] };
 }
 
-/** W2: tamanho da imagem em bytes. Só avisa acima de limitMb. */
+/**
+ * W2: tamanho descomprimido da imagem. Recebe a saída de
+ * `docker history --human=false --format {{.Size}}` (bytes por camada) e soma.
+ * Só avisa acima de limitMb.
+ */
 function parseImageSize(stdout, limitMb = 150) {
-  const bytes = Number(String(stdout).trim());
+  const lines = String(stdout).trim().split(/\s+/).filter(Boolean);
+  const bytes = lines.length && lines.every((l) => /^\d+$/.test(l)) ? lines.reduce((n, l) => n + Number(l), 0) : NaN;
   if (!Number.isFinite(bytes) || bytes <= 0) return { status: 'warn', value: null, display: 'tamanho desconhecido', errors: ['não foi possível medir a imagem'] };
   const mb = Number((bytes / 1024 / 1024).toFixed(1));
   const ok = mb <= limitMb;

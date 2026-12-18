@@ -1,6 +1,6 @@
 {
   "name": "esteira-agentica",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Modelo de referência de esteira de CI/CD agêntica (Entrega 1: gates determinísticos)",
   "private": true,
   "license": "MIT",

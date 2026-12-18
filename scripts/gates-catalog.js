@@ -191,12 +191,12 @@ const GATES = {
     stage: 'release',
     blocking: false,
     needsImage: true,
-    criterion: `imagem com até ${IMAGE_MAX_MB} MB (só avisa)`,
-    tool: 'docker image inspect',
+    criterion: `imagem com até ${IMAGE_MAX_MB} MB descomprimida (só avisa)`,
+    tool: 'docker history (soma das camadas)',
     versionCmd: ['docker', '--version'],
     steps: [
       {
-        cmd: (ctx) => ['docker', 'image', 'inspect', ctx.image, '--format', '{{.Size}}'],
+        cmd: (ctx) => ['docker', 'history', '--human=false', '--format', '{{.Size}}', ctx.image],
         parse: (r) => p.parseImageSize(r.stdout, IMAGE_MAX_MB),
       },
     ],
