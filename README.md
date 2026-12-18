@@ -167,6 +167,9 @@ O canary com 60% de erro reprova na primeira análise (20%). O Argo Rollouts abo
 versão estável, e o GitHub Deployment fica `failure` (`rollback G9 aborted_at=... restored_at=...`).
 Do início do deploy até `restored_at` é o **tempo de restauração (DORA)**; até o próximo deploy com
 sucesso é o **tempo até a correção** (os dois aparecem separados no [DORA](docs/dora.md)).
+Esse deploy é **simulado** (falha injetada de propósito): os eventos dele saem com `simulated: true`
+e ficam fora das métricas DORA reais, que mostram o rollback de teste à parte
+([docs/events.md](docs/events.md#real-e-simulado)).
 
 ## DORA
 
@@ -195,14 +198,31 @@ de deploys, gates (aprovados/reprovados com motivo), etapas do canary, rollbacks
 que os disparou e as métricas DORA. Formato dos eventos (CloudEvents 1.0), regras de gravação,
 backfill e portabilidade: [docs/events.md](docs/events.md). Código: [`events/`](events/).
 
-![dashboard local](docs/img/dashboard-local.png)
+![dashboard (marco 2)](docs/img/dashboard-m2.png)
 
-<sub>Dashboard rodando em `wrangler dev --local` só com o backfill real do learning-data/GitHub Deployments
-(260 eventos, sem os eventos de exemplo), com a linha do tempo de um rollback real aberta
+<sub>Marco 2, em `wrangler dev --local` só com o backfill real do learning-data/GitHub Deployments
+(260 eventos, sem os eventos de exemplo), com a linha do tempo de um rollback de teste aberta
 (`/#days=30&deploy=gh-8669237446`). No celular (360 px):
-[docs/img/dashboard-local-mobile.png](docs/img/dashboard-local-mobile.png). Visual: o bento do
-sorteador (menta 60 %, azul meia-noite 30 %, coral 10 %, títulos e números em Outfit servida pelo
-próprio Worker); estados sempre com ícone e palavra (Sucesso, Aprovado, Reprovado, Rollback, Aviso).</sub>
+[docs/img/dashboard-m2-mobile.png](docs/img/dashboard-m2-mobile.png). O que mudou no marco 2:</sub>
+
+- **Real e simulado**: deploys com falha injetada (cenário `incident`, `incident/<run>`, `FAULT_RATE`)
+  são gravados com `simulated: true` e ficam fora do DORA; o cartão mostra o real em destaque e os
+  simulados à parte ("Taxa de falha real 0 %", "4 rollbacks de teste, fora da taxa"), e cada deploy
+  simulado tem o chip **Simulado** (contorno tracejado, ícone e palavra).
+- **Amostra pequena**: com menos de 14 dias observados ou menos de 10 deploys reais, "amostra pequena
+  (N deploys em D dias)" no lugar de Elite/Alta/Média/Baixa ([docs/dora.md](docs/dora.md#amostra-pequena)).
+- **Ordem causal** na linha do tempo: pela hora do fato (o G9 pela hora em que a análise falhou, o
+  rollback pela hora do abort), com "gravado hh:mm:ss" quando a gravação veio depois.
+- **Reprovações**: em destaque só as que têm motivo; as antigas sem motivo (histórico anterior à base)
+  numa linha recolhível.
+- **Celular**: seções recolhíveis (`<details>`/`<summary>`); os quatro números DORA sempre no topo;
+  abertos só a linha do tempo do último deploy e as reprovações. No desktop, tudo aberto. 360 px sem
+  rolagem horizontal.
+
+<sub>Visual: o bento do sorteador (menta 60 %, azul meia-noite 30 %, coral 10 %, títulos e números em
+Outfit servida pelo próprio Worker); estados sempre com ícone e palavra (Sucesso, Aprovado, Reprovado,
+Rollback, Aviso, Simulado). Capturas do marco 1: [desktop](docs/img/dashboard-local.png),
+[celular](docs/img/dashboard-local-mobile.png).</sub>
 
 A base é **append-only**: nenhum evento muda depois de gravado (`INSERT OR IGNORE`). Mesmo id com o
 mesmo conteúdo é duplicata ignorada; mesmo id com outro conteúdo recebe `409` e a cópia recusada fica
@@ -218,7 +238,7 @@ Os gates continuam decidindo sozinhos: falha ao gravar um evento nunca reprova n
 
 ```bash
 cd events && npm ci
-npm test                      # 47 testes no runtime de Workers (vitest + miniflare); npm run coverage
+npm test                      # 62 testes no runtime de Workers (vitest + miniflare); npm run coverage
 cp .dev.vars.example .dev.vars                       # EVENTS_TOKEN e DASHBOARD_PASSWORD locais
 npm run migrate:local
 npm run dev                                          # http://127.0.0.1:8787 (senha do .dev.vars)

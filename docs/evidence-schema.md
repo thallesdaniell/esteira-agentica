@@ -37,6 +37,7 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
 | `started_at` / `finished_at` | ISO-8601 | início e fim |
 | `duration_ms` | number | duração |
 | `analysis_steps` | object[] | **só no G9**: cada AnalysisRun com as medições de `error-rate` e `healthz` |
+| `occurred_at` | ISO-8601 | **só no G9 reprovado**: hora em que a análise falhou (`completedAt` da primeira AnalysisRun `Failed`/`Error`; sem ele, a última medição que falhou). Vira `data.occurred_at` no evento e ordena a linha do tempo ([events.md](events.md#ordem-causal-na-linha-do-tempo)) |
 
 ## Exemplo (G6 reprovado)
 

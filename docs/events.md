@@ -31,8 +31,9 @@ CloudEvents 1.0, formato JSON (structured mode). Campos fora desta lista são re
 | `deployid` | nos `deploy.*` | `<run_id>-<12 primeiros do commit de promoção em env/sandbox>`; no histórico, `gh-<id do GitHub Deployment>` |
 | `runid`, `runattempt` | quando há run | `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` |
 | `pr` | quando há PR | número do PR |
+| `simulated` | não (extensão) | `true` quando a falha foi **injetada de propósito**: cenário `incident` do e2e, deploy a partir de `incident/<run>` ou `FAULT_RATE` > 0 no commit de ambiente. Ausente = real (os emissores nunca gravam `false`). Ver [Real e simulado](#real-e-simulado) |
 | `env` | sim | `"sandbox"` |
-| `schemaversion` | sim | `"1"` (mudança incompatível sobe para `"2"`; campos novos opcionais não sobem) |
+| `schemaversion` | sim | `"1"` (mudança incompatível sobe para `"2"`; campos novos opcionais não sobem: `simulated` e `data.occurred_at` entraram sem subir) |
 | `data` | sim | objeto do tipo (abaixo) |
 
 ### Ids determinísticos
@@ -86,6 +87,35 @@ A segunda cópia é sempre uma duplicata ignorada; `event_repeats` mostra que el
 canal. O `deploy.finished` e as medições são só do runner. Um `409` aqui é bug de um dos emissores e
 aparece no cabeçalho do dashboard, ao lado da hora da atualização ("Atenção: N conflito(s) de id em 30 dias").
 
+### Real e simulado
+
+`simulated` é uma extensão CloudEvents opcional e aditiva (`schemaversion` continua `"1"`; um evento
+real não muda de corpo, porque o atributo só aparece quando é `true`). Quem grava:
+
+| Origem | Como marca |
+|---|---|
+| `scripts/e2e.sh` | liga `EVENTS_SIMULATED=1` no cenário `incident`, com alvo `incident/<run>` ou com `FAULT_RATE` > 0 no `deploy/rollout.yaml` do alvo; `emit-event.js` põe `simulated: true` em todos os eventos do run (deploy, canary, rollback, G9) |
+| Argo Rollouts notifications | o `context` que o e2e escreve leva `simulated: "true"`; o Worker grava o mesmo `simulated: true`, então as duas fontes continuam com o mesmo corpo |
+| Backfill | deploys, rollbacks e o G9 de runs com branch `incident/<run>` (o e2e publica um por incidente) ou com `FAULT_RATE` > 0 no commit de ambiente (`git show <commit>:deploy/rollout.yaml`); `--incident-runs` dá a lista sem git |
+
+O DORA (dashboard, `/api/dora`, `docs/dora.md`) usa só os reais e mostra os simulados à parte
+("Taxa de falha real 0 %; simulados: 4 rollbacks de teste"). Detalhes em [dora.md](dora.md#real-e-simulado).
+
+### Ordem causal na linha do tempo
+
+A linha do tempo de um deploy é ordenada pelo **momento do fato**, não pelo da gravação
+(`causalCompare` em [`events/src/lib/events.js`](../events/src/lib/events.js), aplicado pela API):
+
+| Evento | Momento do fato |
+|---|---|
+| `pipeline.gate.finished` | `data.occurred_at` quando existe (G9 reprovado: hora em que a AnalysisRun falhou; no histórico, o instante do abort do mesmo run, limite superior, porque o learning-data não guardou a hora da análise); senão `time` |
+| `deploy.rollback` | `time` = instante do abort (`status.abortedAt` do Rollout, nas duas fontes) |
+| demais | `time` |
+
+Empate no mesmo instante: `pipeline.gate.finished`, depois `deploy.rollback`, depois `deploy.finished`.
+A API devolve `at` (momento do fato) e `time` (gravação) em cada item; o dashboard mostra o `at` e,
+quando a gravação foi 2 s ou mais depois, "gravado hh:mm:ss".
+
 ## Tipos
 
 Campos obrigatórios = o necessário para responder **o que, por quê e quando**. `null` é explícito
@@ -106,6 +136,7 @@ Um por gate por run (PR, release, imagem e o G9 do deploy). Origem: `gates-repor
 | `duration_s` | sim | duração do gate |
 | `stage` | sim | `pr`, `release`, `deploy` (G9) ou `local` |
 | `evidence_url` | sim | URL do artifact `gates-report-*` (output `artifact-url` do upload); sem ela, o link do job |
+| `occurred_at` | não | momento do fato quando difere do `time` (G9 reprovado: hora em que a análise falhou). Ver [ordem causal](#ordem-causal-na-linha-do-tempo) |
 | `name`, `blocking`, `unit`, `log_url`, `deploy_commit`, `tool_error`, `backfill` | não | contexto |
 
 ```json
@@ -424,11 +455,22 @@ Ids determinísticos: rodar de novo não duplica (testado em `test/scripts/backf
 `events/test/backfill.test.js`). Se o código do backfill mudar a ponto de gerar outro corpo para um
 id já importado, a base responde `409` e mantém o original: corrigir histórico é evento novo, não
 reimportação. O learning-data não guardou o texto dos achados, só a assinatura;
-o `reason` desses gates diz isso e aponta a evidência.
+o `reason` desses gates diz isso e aponta a evidência. No dashboard essas reprovações antigas sem motivo
+ficam numa linha só, recolhível ("N reprovações antigas sem motivo registrado (histórico anterior à
+base)"); em destaque só as reprovações com motivo (`/api/gates`: `failures` e `failures_without_reason`).
+
+O backfill também marca `simulated: true` nos deploys de incidente e põe `occurred_at` no G9 reprovado
+(acima). Esses campos mudam o corpo de eventos do histórico em relação à versão anterior do backfill:
+como a base publicada ainda não recebeu o backfill, basta rodá-lo uma vez com esta versão. Numa base
+que já tivesse a versão antiga, a reimportação daria `409` nesses ids (append-only) e a correção seria
+evento novo.
 
 ## DORA
 
-Mesmas definições de antes (ver [dora.md](dora.md)), agora a partir dos eventos, juntados por
+Só deploys **reais** entram nas métricas (os `simulated` ficam em `simulated` na resposta) e, com
+amostra pequena (menos de 14 dias observados ou menos de 10 deploys reais, constante `SMALL_SAMPLE` em
+[`events/src/lib/dora.js`](../events/src/lib/dora.js)), a classe dá lugar a "amostra pequena (N deploys
+em D dias)" (a faixa calculada fica em `band`). Mesmas definições de antes (ver [dora.md](dora.md)), agora a partir dos eventos, juntados por
 `deployid`: o `deploy.finished` mais recente decide o desfecho e traz `started_at`/`restored_at`; o
 `deploy.rollback` dá o instante do abort; frequência = sucessos ÷ dias observados (do
 primeiro deploy até agora, mín. 1, máx. a janela); lead time = mediana de `lead_time_s`; taxa de
