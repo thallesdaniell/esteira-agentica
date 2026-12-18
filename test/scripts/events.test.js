@@ -293,3 +293,10 @@ test('contexto do run e utilitários', () => {
   assert.equal(ev.toNdjson([]), '');
   assert.equal(ev.splitValid([{}]).invalid.length, 1);
 });
+
+test('docs/events.md: todo exemplo JSON passa no schema e cobre os seis tipos', () => {
+  const md = fs.readFileSync(path.join(root, 'docs/events.md'), 'utf8');
+  const blocks = [...md.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
+  assert.deepEqual(blocks.map((e) => e.type).sort(), schema.properties.type.enum.slice().sort());
+  for (const e of blocks) assert.deepEqual(validate(e), { ok: true }, e.type);
+});

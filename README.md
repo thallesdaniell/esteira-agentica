@@ -9,7 +9,8 @@ e só nas exceções.
 - CD: GitOps com Argo CD seguindo o branch de ambiente `env/sandbox` (só commits assinados pelo release),
   canary com Argo Rollouts e análise via Prometheus (G9), tudo num cluster kind.
 - Registro: cada deploy vira um GitHub Deployment (`sandbox`), fonte das métricas [DORA](docs/dora.md).
-- Aprendizado: cada gate e cada deploy viram uma linha JSON no branch `learning-data`.
+- Eventos: gates, deploys, etapas do canary e rollbacks vão para uma base única (Cloudflare D1) com
+  dashboard privado ([docs/events.md](docs/events.md)); o branch `learning-data` está congelado.
 
 ## Fluxo
 
@@ -30,7 +31,7 @@ flowchart LR
   g17 & img -.->|algum falhou| stop["sem imagem, sem promoção:<br/>env/sandbox não muda"]
   direto["push direto sem assinatura<br/>(main ou env/sandbox)"] -.->|"ComparisonError GIT/GPG"| argo
   ok & rb --> dora["dora.yml → docs/dora.md"]
-  prwf & rel & canary -.-> ld[("branch learning-data")]
+  prwf & rel & canary -.->|eventos| ld[("base de eventos (D1)<br/>+ dashboard")]
 ```
 
 Sem branch protection (repositório privado em conta gratuita, a API devolve 403), o GitHub não impede
@@ -169,8 +170,9 @@ sucesso é o **tempo até a correção** (os dois aparecem separados no [DORA](d
 
 ## DORA
 
-[`dora.yml`](.github/workflows/dora.yml) roda todo dia (e sob demanda) `scripts/dora.js`, que lê os
-GitHub Deployments do ambiente `sandbox` e os runs do Actions e regenera
+[`dora.yml`](.github/workflows/dora.yml) roda todo dia (e sob demanda) `scripts/dora.js`, que lê a
+base de eventos (`GET /api/dora`, [docs/events.md](docs/events.md#dora); sem base configurada ou fora
+do ar, os GitHub Deployments do ambiente `sandbox`) e os runs do Actions e regenera
 [docs/dora.md](docs/dora.md) e [docs/dora.json](docs/dora.json):
 - frequência de deploy: deploys com sucesso ÷ dias **realmente observados** (do primeiro deploy até
   agora, mínimo 1 dia, máximo a janela), por dia e por semana;
@@ -185,6 +187,103 @@ A classificação (elite/alta/média/baixa) e as faixas usadas estão escritas n
 [docs/dora.md](docs/dora.md#classificação).
 
 Para rodar à mão: `GITHUB_REPOSITORY=thallesdaniell/esteira-agentica GH_TOKEN=$(gh auth token) node scripts/dora.js`.
+
+## Base de eventos e dashboard
+
+Uma base só (Cloudflare D1), fora do cluster efêmero, gravada enquanto a esteira roda, com uma tela
+de deploys, gates (aprovados/reprovados com motivo), etapas do canary, rollbacks com a taxa de erro
+que os disparou e as métricas DORA. Formato dos eventos (CloudEvents 1.0), regras de gravação,
+backfill e portabilidade: [docs/events.md](docs/events.md). Código: [`events/`](events/).
+
+![dashboard local](docs/img/dashboard-local.png)
+
+<sub>Dashboard rodando em `wrangler dev --local` com o backfill do learning-data/GitHub Deployments e os
+eventos de exemplo de `events/scripts/sample-events.js` (linha do tempo do incidente de exemplo aberta).
+No celular: [docs/img/dashboard-local-mobile.png](docs/img/dashboard-local-mobile.png).</sub>
+
+Os gates continuam decidindo sozinhos: falha ao gravar um evento nunca reprova nem libera deploy.
+`scripts/emit-event.js` tenta 4 vezes com backoff; se não der, grava NDJSON (artifact
+`events-pending-*` + aviso no job summary) e o job `events` do mesmo run reenvia.
+
+### Rodar localmente (sem conta nenhuma)
+
+```bash
+cd events && npm ci
+npm test                      # 40 testes no runtime de Workers (vitest + miniflare); npm run coverage
+cp .dev.vars.example .dev.vars                       # EVENTS_TOKEN e DASHBOARD_PASSWORD locais
+npm run migrate:local
+npm run dev                                          # http://127.0.0.1:8787 (senha do .dev.vars)
+# outro terminal, na raiz do repo:
+git fetch origin learning-data
+EVENTS_URL=http://127.0.0.1:8787 EVENTS_TOKEN=dev-token-troque node scripts/backfill-events.js   # rode 2x: 0 novos
+EVENTS_URL=http://127.0.0.1:8787 EVENTS_TOKEN=dev-token-troque node events/scripts/sample-events.js
+```
+
+Na raiz, `npm test` cobre emissor, reenvio, backfill e a equivalência do DORA (node --test).
+
+### Publicar (fase de publicação: depende do dono)
+
+Tudo no plano gratuito, sem cartão. Se algum passo pedir cartão, pare: nada aqui precisa dele.
+
+1. **Conta Cloudflare** (grátis, só e-mail): <https://dash.cloudflare.com/sign-up>. Anote o *Account ID*
+   (Workers & Pages → visão geral).
+2. **Login do wrangler** na máquina do dono: `cd events && npx wrangler login`.
+3. **Banco D1**: `npx wrangler d1 create esteira-events`. Copie o `database_id` impresso para
+   `events/wrangler.toml` (ou só para a variável `D1_DATABASE_ID` do repo, que o workflow usa).
+   Migração: `npx wrangler d1 migrations apply esteira-events --remote`.
+4. **Token de ingestão** (o mesmo valor no Worker e no GitHub):
+   ```bash
+   TOKEN="$(openssl rand -hex 32)"
+   printf %s "$TOKEN" | npx wrangler secret put EVENTS_TOKEN
+   printf %s "$TOKEN" | gh secret set EVENTS_TOKEN --repo thallesdaniell/esteira-agentica
+   ```
+5. **Senha do dashboard** (modo senha): `npx wrangler secret put DASHBOARD_PASSWORD` (frase longa;
+   trocar a senha invalida as sessões abertas).
+6. **Deploy do Worker**: `npx wrangler deploy` → `https://esteira-events.<subdomínio>.workers.dev`.
+   ```bash
+   gh variable set EVENTS_URL --repo thallesdaniell/esteira-agentica --body "https://esteira-events.<subdomínio>.workers.dev"
+   ```
+7. **Deploy pelo Actions** (opcional, `events-deploy.yml`): crie um API token em
+   *My Profile → API Tokens* com *Workers Scripts: Edit* e *D1: Edit* e grave
+   `gh secret set CLOUDFLARE_API_TOKEN`, `gh secret set CLOUDFLARE_ACCOUNT_ID` e
+   `gh variable set D1_DATABASE_ID --body <id>`. Sem eles o workflow só roda os testes.
+8. **Backfill** (uma vez): `git fetch origin learning-data && EVENTS_URL=... EVENTS_TOKEN=$TOKEN GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=thallesdaniell/esteira-agentica node scripts/backfill-events.js --deployments github`.
+9. **Conferir**: abrir o dashboard, entrar com a senha; abrir um PR e ver os gates chegarem.
+
+**Alternativa: Cloudflare Access** (Zero Trust Free, até 50 usuários, login por código no e-mail).
+Preferível à senha se o cadastro do Zero Trust não pedir cartão. *Zero Trust → Access → Applications
+→ Self-hosted*, domínio do Worker, política "Allow" só com o e-mail do dono e método *One-time PIN*;
+crie uma segunda aplicação (ou regra *Bypass*) para os caminhos `/events`, `/hooks/*` e `/healthz`
+(protegidos pelo Bearer). Depois: `AUTH_MODE = "access"` em `wrangler.toml`, `ACCESS_TEAM_DOMAIN`
+(`<time>.cloudflareaccess.com`) e `ACCESS_AUD` (Application Audience tag) como vars, e `wrangler deploy`.
+O Worker confere o JWT `Cf-Access-Jwt-Assertion` (assinatura RS256, audience, emissor, validade);
+`dora.js` no CI continua usando o Bearer. Testado localmente com chaves geradas no teste
+(`events/test/auth.test.js`); falta testar com um time real.
+
+### Custo zero
+
+| Recurso | Limite do plano gratuito* | Uso estimado |
+|---|---|---|
+| Workers Free | 100.000 requisições/dia, 10 ms de CPU por requisição | ~50-100 POSTs/dia da esteira + ~6 GETs por carga do dashboard; CPU de cada rota fica em poucos ms |
+| D1 Free: escrita | 100.000 linhas escritas/dia (índices contam) | ~13 eventos por PR, ~25 por release com canary; 30 runs/dia ≈ 600 eventos ≈ 3.000 linhas com índices (3%) |
+| D1 Free: leitura | 5 milhões de linhas lidas/dia | ~15-20 mil linhas por carga do dashboard (janela de 30 dias); 30 cargas/dia ≈ 600 mil (12%). O dashboard atualiza a cada 5 min e só com a aba visível |
+| D1 Free: armazenamento | 5 GB | ~1 KB por evento: 1 milhão de eventos ≈ 1 GB (anos de uso) |
+| Cloudflare Access (opcional) | Zero Trust Free, 50 usuários | 1 usuário |
+| GitHub Actions | 2.000 min/mês (repo privado) | +1 job `events` por run (≤ 1 min), ver tabela abaixo |
+
+<sub>* Limites da página de preços da Cloudflare na data desta entrega; confira de novo na publicação.
+Passar do limite gratuito **não gera cobrança** (sem cartão, a requisição recebe erro); se a base
+recusar, os eventos vão para NDJSON e nada na esteira muda.</sub>
+
+### Minutos com a base de eventos
+
+| Execução | Antes | Com a base | Medido |
+|---|---|---|---|
+| `pr` | 1 (1 job) | 2 (gates + job `events`, ~15 s) | pendente (fase de publicação) |
+| `release` com canary | 10 | 10 (job `learning` vira `events`; passo novo no promote, segundos) | pendente (fase de publicação) |
+| `release` bloqueado por gate | 2 | 2 | pendente (fase de publicação) |
+| `e2e-cluster` manual (incident/unsigned) | 4 | 5 (+ job `events`) | pendente (fase de publicação) |
+| `events-deploy` (só em mudança de `events/`) | – | 1 (npm ci + 40 testes + deploy) | pendente (fase de publicação) |
 
 ## Evidência desta entrega
 
@@ -237,15 +336,16 @@ ou em push que mexa na infraestrutura; release ignora mudanças só em docs.
 ```
 src/                 app (server, handler, métricas)
 test/                testes (node --test), incluindo os scripts da esteira
-scripts/             gate.js, gates-catalog.js, promote.sh/promote.js, learning-append.js, dora.js,
-                     record-deployment.js, rollback-times.js, bootstrap.sh, e2e.sh, install-tools.sh;
-                     lógica pura em scripts/lib/
+scripts/             gate.js, gates-catalog.js, promote.sh/promote.js, emit-event.js, backfill-events.js,
+                     learning-append.js, dora.js, record-deployment.js, rollback-times.js, bootstrap.sh,
+                     e2e.sh, install-tools.sh; lógica pura em scripts/lib/
+events/              base de eventos: Worker (ingestão, API, dashboard), schema, migração D1, testes vitest
 deploy/              manifests (Rollout, Services, AnalysisTemplate, loadgen); na main com digest
                      placeholder, copiados para env/sandbox com o digest real pelo promote
 argocd/              Application (segue env/sandbox), AppProject (signatureKeys) e a chave pública do release
-cluster/             values dos charts (Argo CD, Rollouts, Prometheus)
+cluster/             values dos charts (Argo CD, Rollouts, Prometheus) e o Argo Rollouts notifications
 policy/              política OPA do G7 + testes
-docs/                gates.md, evidence-schema.md, learning-data.md, dora.md
+docs/                gates.md, evidence-schema.md, events.md, learning-data.md (congelado), dora.md
 ```
 
 ## Próximas entregas
@@ -254,5 +354,5 @@ docs/                gates.md, evidence-schema.md, learning-data.md, dora.md
   quando um gate falha, explica a causa, propõe a correção ou abre um PR. Os gates continuam sendo
   quem decide; a IA não libera deploy.
 - **Entrega 3: incidente e aprendizado.** No rollback do G9, um agente correlaciona `analysis_steps`,
-  métricas e o diff da mudança, redige o pós-incidente e usa o histórico do branch `learning-data`
+  métricas e o diff da mudança, redige o pós-incidente e usa o histórico da base de eventos ([docs/events.md](docs/events.md), que já importou o `learning-data`)
   (assinaturas de erro recorrentes, reruns, testes instáveis) para sugerir melhorias na própria esteira.

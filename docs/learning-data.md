@@ -1,4 +1,10 @@
-# Dados de aprendizado (branch `learning-data`)
+# Dados de aprendizado (branch `learning-data`) — CONGELADO
+
+> **Desde a Entrega 1.5 este branch não recebe mais linhas.** Gates, deploys, canary e rollbacks são
+> gravados na base de eventos única ([events.md](events.md)); o histórico abaixo foi importado por
+> `scripts/backfill-events.js` com ids determinísticos. `scripts/learning-append.js` mantém a mesma
+> interface, mas grava só na base. Este documento fica como referência do formato antigo e da regra
+> da assinatura do erro (que os eventos continuam usando).
 
 Cada resultado de gate e cada desfecho de deploy vira **uma linha JSON**, append-only, no branch
 órfão `learning-data`. Não há IA nesta entrega. Os dados se acumulam para as Entregas 2 e 3
