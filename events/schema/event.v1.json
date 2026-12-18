@@ -28,6 +28,10 @@
     "runid": { "type": "integer", "minimum": 1 },
     "runattempt": { "type": "integer", "minimum": 1 },
     "pr": { "type": "integer", "minimum": 1 },
+    "simulated": {
+      "description": "Extensão opcional: true quando a falha foi injetada de propósito (cenário incident do e2e, deploy a partir de incident/<run>, FAULT_RATE). Ausente (ou false) = real. Os emissores só gravam quando true. Aditiva: schemaversion continua 1.",
+      "type": "boolean"
+    },
     "env": { "const": "sandbox" },
     "schemaversion": { "const": "1" },
     "data": { "type": "object" }
@@ -87,6 +91,11 @@
         "tool_error": { "type": "boolean" },
         "log_url": { "$ref": "#/$defs/urlOrNull" },
         "deploy_commit": { "anyOf": [{ "$ref": "#/$defs/sha" }, { "type": "null" }] },
+        "occurred_at": {
+          "description": "Momento do fato quando difere do time (gravação). G9: hora em que a AnalysisRun falhou; no histórico importado, o instante do abort.",
+          "type": "string",
+          "format": "date-time"
+        },
         "backfill": { "type": "boolean" }
       }
     },

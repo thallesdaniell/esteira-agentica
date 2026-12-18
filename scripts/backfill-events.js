@@ -9,6 +9,12 @@
  *   node scripts/backfill-events.js [--learning-ref origin/learning-data | --learning-dir <pasta com data/*.jsonl>]
  *        [--deployments github | --deployments-json docs/dora.json]
  *        [--out backfill.ndjson]      # só grava o NDJSON (sem enviar)
+ *        [--incident-runs <run>,<run> | --incident-runs none]
+ *
+ * Simulados (simulated=true): deploys e o G9 de runs com branch incident/<run>
+ * e deploys cujo commit de ambiente tem FAULT_RATE > 0 em deploy/rollout.yaml.
+ * Por padrão descobre pelo git (refs origin/incident/* e git show do commit);
+ * --incident-runs dá a lista explícita (sem git; usado no teste do fixture).
  *
  * Envio: EVENTS_URL + EVENTS_TOKEN (lotes de 500, retry; falha -> NDJSON em events-pending/).
  * --deployments github precisa de GITHUB_TOKEN e GITHUB_REPOSITORY.
@@ -17,7 +23,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { parseJsonl, gateEventsFromLearning, deployEventsFromHistory, normalizeApiDeployment } = require('./lib/backfill');
+const { parseJsonl, gateEventsFromLearning, deployEventsFromHistory, normalizeApiDeployment, abortedAtByRun } = require('./lib/backfill');
 const { deliver, toNdjson, THRESHOLDS } = require('./lib/events');
 const { parseArgs } = require('./emit-event');
 
@@ -66,11 +72,49 @@ async function readDeployments(args) {
   return { deployments: dora.events || [], leadHoursBySha, firstCommitBySha: {} };
 }
 
+const git = (...a) => spawnSync('git', a, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+
+/** FAULT_RATE do deploy/rollout.yaml num commit de ambiente (null se o commit não estiver no clone). */
+function faultRateAt(commit) {
+  const r = git('show', `${commit}:deploy/rollout.yaml`);
+  if (r.status !== 0) return null;
+  const m = /name:\s*FAULT_RATE\s*\n\s*value:\s*"?([0-9.]+)"?/.exec(r.stdout);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Runs e commits de falha injetada. Explícito (--incident-runs) ou pelo git:
+ * branches incident/<run> (o e2e publica um por incidente) e FAULT_RATE > 0 no
+ * commit de ambiente de cada deploy do histórico.
+ */
+function discoverSimulated(args, deployCommits = []) {
+  if (args['incident-runs']) {
+    const runs = args['incident-runs'] === 'none' ? [] : String(args['incident-runs']).split(',').map((x) => x.trim()).filter(Boolean);
+    return { simulatedRuns: runs, simulatedCommits: [] };
+  }
+  const refs = git('for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes/origin/incident/', 'refs/heads/incident/');
+  const runs = new Set();
+  const commits = new Set();
+  for (const line of (refs.status === 0 ? refs.stdout : '').split('\n').filter(Boolean)) {
+    const [sha, ref] = line.split(' ');
+    const m = /incident\/([0-9]+)$/.exec(ref);
+    if (m) runs.add(m[1]);
+    commits.add(sha);
+  }
+  for (const c of new Set(deployCommits.filter(Boolean))) if ((faultRateAt(c) || 0) > 0) commits.add(c);
+  return { simulatedRuns: [...runs], simulatedCommits: [...commits] };
+}
+
 async function buildBackfill(args) {
   const learning = readLearning(args);
   const deps = await readDeployments(args);
-  const gates = await gateEventsFromLearning(learning.gates, { thresholds: THRESHOLDS });
-  const deploys = await deployEventsFromHistory({ ...deps, learningDeploys: learning.deploys, repository: process.env.GITHUB_REPOSITORY || null });
+  const deployCommits = [...learning.deploys.map((l) => l.deploy_commit), ...deps.deployments.map((d) => d.deploy_commit)];
+  const sim = discoverSimulated(args, deployCommits);
+  if (sim.simulatedRuns.length || sim.simulatedCommits.length) {
+    console.log(`backfill: simulados = runs ${sim.simulatedRuns.join(', ') || '-'}; ${sim.simulatedCommits.length} commit(s) de ambiente com falha injetada`);
+  }
+  const gates = await gateEventsFromLearning(learning.gates, { thresholds: THRESHOLDS, ...sim, abortedAt: abortedAtByRun(learning.deploys) });
+  const deploys = await deployEventsFromHistory({ ...deps, ...sim, learningDeploys: learning.deploys, repository: process.env.GITHUB_REPOSITORY || null });
   return [...gates, ...deploys];
 }
 
@@ -100,4 +144,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { buildBackfill, main };
+module.exports = { buildBackfill, discoverSimulated, main };

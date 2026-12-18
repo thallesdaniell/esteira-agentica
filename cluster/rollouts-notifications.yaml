@@ -14,7 +14,8 @@
 #
 # "context" é preenchido pelo e2e (scripts/e2e.sh) com o deployid do run logo
 # antes de o canary começar; com deployId vazio o Worker ignora a notificação
-# (ex.: a sincronização da versão base).
+# (ex.: a sincronização da versão base). simulated: "true" no cenário incident
+# (falha injetada): os eventos saem com simulated=true, igual aos do runner.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -30,6 +31,7 @@ data:
     sourceCommit: ""
     deployCommit: ""
     stableCommit: ""
+    simulated: ""
   service.webhook.esteira-events: |
     url: $events-url
     headers:

@@ -19,6 +19,7 @@
  *   emit-event.js deploy-id --run-id N --deploy-commit sha        (imprime o deployid)
  *
  * Variáveis: EVENTS_URL, EVENTS_TOKEN, EVENTS_PENDING_DIR (events-pending), EVENTS_RETRIES (4),
+ * EVENTS_SIMULATED=1 (falha injetada: grava simulated=true no envelope; o e2e liga no cenário incident),
  * e as do GitHub Actions (GITHUB_REPOSITORY, GITHUB_RUN_ID, ...).
  *
  * SEMPRE sai com 0 (exceto erro de uso = 2): se a base falhar, os eventos vão
@@ -80,7 +81,7 @@ async function build(command, args, env) {
             sourceCommit: str(args['source-commit']),
             deployCommit: str(args['deploy-commit']),
             evidenceUrl: str(args['evidence-url']) || str(env.EVENTS_EVIDENCE_URL),
-            ctx: { workflow: ctx.workflow, ...(ctx.pr ? { pr: ctx.pr } : {}) },
+            ctx: { workflow: ctx.workflow, ...(ctx.pr ? { pr: ctx.pr } : {}), ...(ctx.simulated ? { simulated: true } : {}) },
           }),
         ),
       );

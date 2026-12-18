@@ -24,7 +24,8 @@
 # Variáveis: SCENARIO, TARGET_REF, BASE_REF, FAULT_RATE (0.6), RECORD=1 (GitHub
 #   Deployment + base de eventos), ENV_BRANCH (env/sandbox), GITHUB_TOKEN (ver bootstrap.sh),
 #   EVENTS_URL/EVENTS_TOKEN (base de eventos, docs/events.md; sem elas os eventos ficam em
-#   events-pending/*.ndjson para reenvio),
+#   events-pending/*.ndjson para reenvio), EVENTS_SIMULATED (ligada sozinha no incident, em
+#   alvo incident/<run> e com FAULT_RATE != 0 no alvo: eventos com simulated=true),
 #   RELEASE_PUBKEY_FILE / ALLOW_TEST_KEY (teste local com chave própria).
 set -euo pipefail
 
@@ -131,6 +132,15 @@ case "$SCENARIO" in
     ;;
   *) echo "SCENARIO inválido: $SCENARIO" >&2; exit 2 ;;
 esac
+
+# Falha injetada de propósito (cenário incident, alvo incident/<run> ou FAULT_RATE != 0 no alvo):
+# todos os eventos deste run levam simulated=true (docs/events.md); o DORA separa real de simulado.
+TARGET_FAULT_RATE="$(git show "$TARGET:deploy/rollout.yaml" 2>/dev/null | awk '/name: FAULT_RATE/{getline; gsub(/[^0-9.]/, "", $0); print; exit}')"
+if [[ "$SCENARIO" == "incident" || "${TARGET_REF:-}" == incident/* || "${TARGET_REF:-}" == */incident/* ]] \
+  || awk -v r="${TARGET_FAULT_RATE:-0}" 'BEGIN{exit !(r+0 > 0)}'; then
+  export EVENTS_SIMULATED=1
+  log "eventos marcados como simulados (cenário=$SCENARIO, alvo=${TARGET_REF:-$TARGET}, FAULT_RATE=${TARGET_FAULT_RATE:-0})"
+fi
 
 # código-fonte (main) e imagem vêm do promotion.json do commit de ambiente
 SOURCE_SHA="$(promo "${TARGET}" source_commit)"; [[ -z "$SOURCE_SHA" && -n "$BASE" ]] && SOURCE_SHA="$(promo "$BASE" source_commit)"

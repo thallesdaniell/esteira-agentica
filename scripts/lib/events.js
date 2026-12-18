@@ -19,6 +19,11 @@ const shared = require('../../events/src/lib/events.js');
 const THRESHOLDS = { G3: 80, W2: 150, G9: shared.ERROR_RATE_LIMIT };
 const STAGES = new Set(['pr', 'release', 'deploy', 'local']);
 
+/** EVENTS_SIMULATED=1|true: falha injetada de propósito (cenário incident, incident/<run>, FAULT_RATE). */
+function isSimulated(env = process.env) {
+  return /^(1|true)$/i.test(String(env.EVENTS_SIMULATED || ''));
+}
+
 /** Contexto do run (variáveis do GitHub Actions) no formato do envelope. */
 function eventContext(env = process.env, over = {}) {
   return {
@@ -27,6 +32,7 @@ function eventContext(env = process.env, over = {}) {
     runId: env.GITHUB_RUN_ID || null,
     runAttempt: env.GITHUB_RUN_ATTEMPT || null,
     pr: env.GATE_PR || null,
+    simulated: isSimulated(env) || undefined,
     ...over,
   };
 }
@@ -95,8 +101,14 @@ async function gateEventFromReport(report, { sourceCommit, deployCommit, evidenc
       tool_error: toolError || undefined,
       log_url: httpsOrNull(report.log_url),
       deploy_commit: deployCommit || c.deploy_commit || null,
+      occurred_at: isoOrUndefined(report.occurred_at),
     },
   });
+}
+
+function isoOrUndefined(v) {
+  const t = Date.parse(v || '');
+  return Number.isFinite(t) ? new Date(t).toISOString() : undefined;
 }
 
 function readGateReports(dir) {
@@ -168,6 +180,7 @@ function argoContext(ctx, args) {
     `sourceCommit: ${q(args['source-commit'])}`,
     `deployCommit: ${q(args['deploy-commit'])}`,
     `stableCommit: ${q(args['stable-commit'])}`,
+    `simulated: ${q(ctx.simulated ? 'true' : '')}`,
     '',
   ].join('\n');
 }
@@ -353,6 +366,7 @@ function listNdjson(dir) {
 module.exports = {
   shared,
   THRESHOLDS,
+  isSimulated,
   eventContext,
   workflowFile,
   runUrl,

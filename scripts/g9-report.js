@@ -40,6 +40,8 @@ const report = buildReport({
   logFile: path.join(REPORT_DIR, 'G9.log'),
 });
 report.analysis_steps = result.steps;
+// hora em que a análise falhou (AnalysisRun): a linha do tempo ordena a reprovação por ela, não pela gravação
+if (result.failed_at) report.occurred_at = result.failed_at;
 fs.mkdirSync(REPORT_DIR, { recursive: true });
 fs.writeFileSync(path.join(REPORT_DIR, 'G9.json'), JSON.stringify(report, null, 2) + '\n');
 fs.writeFileSync(path.join(REPORT_DIR, 'G9.log'), JSON.stringify(result.steps, null, 2) + '\n');

@@ -10,6 +10,15 @@
  * learning-data recebe o MESMO id que o emit-event.js daria ao mesmo gate
  * (repo + run + tentativa + estágio + gate). Deploys do histórico usam
  * deployid "gh-<id do GitHub Deployment>".
+ *
+ * Simulados: deploys (e o G9 do mesmo run) vindos de incident/<run> ou com
+ * FAULT_RATE injetado levam simulated=true no envelope. Quem descobre isso é o
+ * scripts/backfill-events.js (git: refs incident/* e deploy/rollout.yaml do
+ * commit de ambiente); aqui chegam só os conjuntos simulatedRuns/simulatedCommits.
+ *
+ * Ordem causal: o G9 reprovado do histórico recebe occurred_at = instante do
+ * abort do mesmo run (o learning-data não guardou a hora da análise; o abort é
+ * o limite superior), para não aparecer depois do rollback na linha do tempo.
  */
 
 const { shared } = require('./events');
@@ -31,7 +40,23 @@ function parseJsonl(text) {
 const wfName = (w) => (w ? (String(w).endsWith('.yml') ? w : `${w}.yml`) : null);
 const https = (u) => (typeof u === 'string' && u.startsWith('https://') ? u : null);
 
-async function gateEventsFromLearning(lines, { thresholds = {} } = {}) {
+const asSet = (v) => new Set([...(v || [])].map(String));
+
+/** O deploy/gate veio de uma falha injetada? (run de incident/<run> ou commit de ambiente com FAULT_RATE) */
+function simulatedOf({ runId, deployCommit }, { simulatedRuns, simulatedCommits }) {
+  if (runId && simulatedRuns.has(String(runId))) return true;
+  return Boolean(deployCommit) && [...simulatedCommits].some((c) => c.startsWith(deployCommit) || deployCommit.startsWith(c));
+}
+
+/** run_id -> aborted_at (ISO) das linhas "deploy" do learning-data com rollback. */
+function abortedAtByRun(learningDeploys = []) {
+  const out = {};
+  for (const l of learningDeploys) if (l.kind === 'deploy' && l.run_id && iso(l.aborted_at)) out[String(l.run_id)] = iso(l.aborted_at);
+  return out;
+}
+
+async function gateEventsFromLearning(lines, { thresholds = {}, simulatedRuns = [], simulatedCommits = [], abortedAt = {} } = {}) {
+  const sim = { simulatedRuns: asSet(simulatedRuns), simulatedCommits: asSet(simulatedCommits) };
   const out = [];
   for (const l of lines) {
     if (l.kind !== 'gate' || !/^(G[1-9]|W[1-3])$/.test(l.gate || '')) continue;
@@ -41,9 +66,12 @@ async function gateEventsFromLearning(lines, { thresholds = {} } = {}) {
     const status = toolError ? 'fail' : ['pass', 'fail', 'warn', 'skip'].includes(l.status) ? l.status : null;
     if (!status) continue;
     const passed = status === 'pass' || status === 'skip';
+    const deployCommit = SHA_RE.test(l.deploy_commit || '') ? l.deploy_commit : null;
+    const simulated = l.stage === 'deploy' && simulatedOf({ runId: l.run_id, deployCommit }, sim);
+    const occurredAt = l.gate === 'G9' && status === 'fail' ? abortedAt[String(l.run_id)] : undefined;
     out.push(
       await shared.gateFinished({
-        ctx: { repository: l.repository, workflow: wfName(l.workflow), runId: l.run_id, runAttempt: l.run_attempt || 1, pr: l.pr },
+        ctx: { repository: l.repository, workflow: wfName(l.workflow), runId: l.run_id, runAttempt: l.run_attempt || 1, pr: l.pr, simulated: simulated || undefined },
         time: l.date,
         subject,
         data: {
@@ -61,7 +89,8 @@ async function gateEventsFromLearning(lines, { thresholds = {} } = {}) {
           blocking: typeof l.blocking === 'boolean' ? l.blocking : undefined,
           tool_error: toolError || undefined,
           log_url: https(l.log_url),
-          deploy_commit: SHA_RE.test(l.deploy_commit || '') ? l.deploy_commit : null,
+          deploy_commit: deployCommit,
+          occurred_at: occurredAt,
           backfill: true,
         },
       }),
@@ -76,9 +105,11 @@ async function gateEventsFromLearning(lines, { thresholds = {} } = {}) {
  *   (formato de docs/dora.json "events" ou normalizado da API por normalizeApiDeployment)
  * leadHoursBySha: { sha: horas } (docs/dora.json "lead_times") ou firstCommitBySha (ISO).
  */
-async function deployEventsFromHistory({ deployments = [], learningDeploys = [], leadHoursBySha = {}, firstCommitBySha = {}, repository = null }) {
+async function deployEventsFromHistory({ deployments = [], learningDeploys = [], leadHoursBySha = {}, firstCommitBySha = {}, repository = null, simulatedRuns = [], simulatedCommits = [] }) {
+  const sim = { simulatedRuns: asSet(simulatedRuns), simulatedCommits: asSet(simulatedCommits) };
   const learn = new Map(learningDeploys.filter((l) => l.kind === 'deploy' && l.deployment_id).map((l) => [Number(l.deployment_id), l]));
-  const byId = new Map(deployments.map((d) => [Number(d.id), d]));
+  // docs/dora.json da fonte GitHub Deployments usa o id numérico; o da base de eventos, "gh-<id>"
+  const byId = new Map(deployments.map((d) => [Number(String(d.id).replace(/^gh-/, '')), d]).filter(([id]) => Number.isFinite(id)));
   // deploys que só existem no learning-data (sem GitHub Deployment listado)
   for (const [id, l] of learn) {
     if (!byId.has(id)) {
@@ -102,7 +133,9 @@ async function deployEventsFromHistory({ deployments = [], learningDeploys = [],
     const deployCommit = SHA_RE.test(l.deploy_commit || '') ? l.deploy_commit : SHA_RE.test(d.deploy_commit || '') ? d.deploy_commit : null;
     const image = l.image || d.image || null;
     const digest = image && /@(sha256:[0-9a-f]{64})$/.exec(image);
-    const ctx = { repository: l.repository || repository, workflow: wfName(l.workflow) || 'release.yml', runId: l.run_id || d.run_id, runAttempt: l.run_attempt || 1, deployId: `gh-${id}` };
+    const runId = l.run_id || d.run_id;
+    const simulated = d.simulated === true || simulatedOf({ runId, deployCommit }, sim) || /^incident\b/i.test(d.description || '');
+    const ctx = { repository: l.repository || repository, workflow: wfName(l.workflow) || 'release.yml', runId, runAttempt: l.run_attempt || 1, deployId: `gh-${id}`, simulated: simulated || undefined };
     const startedAt = iso(l.started_at) || iso(d.started_at) || iso(d.created_at) || iso(d.at);
     const finishedAt = iso(d.at) || iso(l.date);
     const restoredAt = iso(l.restored_at) || iso(d.restored_at);
@@ -167,6 +200,7 @@ function normalizeApiDeployment(d, outcome) {
     deploy_commit: d.payload && d.payload.deploy_commit,
     image: d.payload && d.payload.image,
     created_at: d.created_at,
+    description: d.description || undefined,
     state: o.state || null,
     rollback: Boolean(o.rollback),
     at: o.at || null,
@@ -176,4 +210,4 @@ function normalizeApiDeployment(d, outcome) {
   };
 }
 
-module.exports = { parseJsonl, gateEventsFromLearning, deployEventsFromHistory, normalizeApiDeployment };
+module.exports = { parseJsonl, gateEventsFromLearning, deployEventsFromHistory, normalizeApiDeployment, abortedAtByRun, simulatedOf };

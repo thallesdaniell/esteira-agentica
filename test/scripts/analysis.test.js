@@ -55,3 +55,15 @@ test('falha sem AnalysisRun registrada ainda gera erro explicativo', () => {
   assert.match(r.errors[0], /abortado/);
   assert.match(r.display, /sem dados/);
 });
+
+test('reprovado: failed_at = completedAt da primeira AnalysisRun que falhou (sem ele, a última medição que falhou)', () => {
+  const failed = run('web-2', '2026-12-17T10:01:00Z', 'Failed', [
+    { name: 'error-rate', phase: 'Failed', measurements: [{ value: '[0.5]', phase: 'Failed', finishedAt: '2026-12-17T10:01:30Z' }, { value: '[0.6]', phase: 'Failed', finishedAt: '2026-12-17T10:01:40Z' }] },
+  ]);
+  const ok = run('web-1', '2026-12-17T10:00:00Z', 'Successful', [{ name: 'error-rate', phase: 'Successful', measurements: [{ value: '[0.01]', phase: 'Successful' }] }]);
+  assert.equal(summarizeAnalysisRuns([failed, ok], { outcome: 'failure' }).failed_at, '2026-12-17T10:01:40.000Z');
+  failed.status.completedAt = '2026-12-17T10:01:42Z';
+  assert.equal(summarizeAnalysisRuns([failed, ok], { outcome: 'failure' }).failed_at, '2026-12-17T10:01:42.000Z');
+  assert.equal(summarizeAnalysisRuns([ok], { outcome: 'success' }).failed_at, null);
+  assert.equal(summarizeAnalysisRuns([run('x', '2026-12-17T10:00:00Z', 'Failed', [])], { outcome: 'failure' }).failed_at, null);
+});

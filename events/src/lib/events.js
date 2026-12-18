@@ -69,8 +69,12 @@ function isoTime(v) {
 }
 
 /**
- * Monta o envelope. ctx: { repository, workflow, runId, runAttempt, pr, deployId }.
+ * Monta o envelope. ctx: { repository, workflow, runId, runAttempt, pr, deployId, simulated }.
  * source = "https://github.com/<repo>/actions/workflows/<workflow>" (repo + workflow).
+ * simulated: extensão opcional (CloudEvents permite atributos de extensão), só
+ * gravada quando true: falha injetada de propósito (cenário incident do e2e,
+ * deploy a partir de incident/<run>, FAULT_RATE). Ausente = real. Aditiva:
+ * schemaversion continua "1" e os eventos reais antigos não mudam de corpo.
  */
 export function envelope({ type, id, time, subject, ctx = {}, data }) {
   const ev = {
@@ -90,6 +94,7 @@ export function envelope({ type, id, time, subject, ctx = {}, data }) {
   if (runid) ev.runid = runid;
   if (runattempt) ev.runattempt = runattempt;
   if (pr) ev.pr = pr;
+  if (ctx.simulated === true) ev.simulated = true;
   ev.env = ENVIRONMENT;
   ev.schemaversion = SCHEMA_VERSION;
   ev.data = data;
@@ -183,6 +188,7 @@ function stepOf(weight) {
 }
 
 const SHA_RE = /^[0-9a-f]{7,40}$/;
+const isTrue = (v) => v === true || v === 'true' || v === '1';
 
 /**
  * Converte o corpo enviado pelo template de webhook (cluster/rollouts-notifications.yaml)
@@ -200,6 +206,7 @@ export async function fromArgoNotification(body, now = new Date()) {
     runId: c.runId,
     runAttempt: c.runAttempt,
     deployId: c.deployId,
+    simulated: isTrue(c.simulated),
   };
   const s = body.status || {};
   const steps = Array.isArray(body.steps) ? body.steps : [];
@@ -228,4 +235,38 @@ export async function fromArgoNotification(body, now = new Date()) {
     default:
       return [];
   }
+}
+
+// ------------------------------------------------- ordem causal (linha do tempo)
+
+/**
+ * Momento do FATO (não da gravação). O `time` de cada evento já é o do fato,
+ * com uma exceção: o gate é gravado quando o relatório fica pronto, e o G9 sai
+ * depois do rollback. Por isso o gate leva `data.occurred_at` (G9: hora em que
+ * a AnalysisRun falhou). deploy.rollback: `time` = instante do abort.
+ */
+export function occurredAt(e) {
+  const d = (e && e.data) || {};
+  const t = Date.parse(d.occurred_at || '');
+  return Number.isFinite(t) ? t : Date.parse(e.time);
+}
+
+/** Desempate no mesmo instante: o que causa vem antes (reprovação, rollback, fim). */
+export const CAUSAL_RANK = {
+  'deploy.started': 0,
+  'deploy.canary.step': 1,
+  'deploy.canary.measured': 2,
+  'pipeline.gate.finished': 3,
+  'deploy.rollback': 4,
+  'deploy.finished': 5,
+  'pipeline.run.finished': 6,
+};
+
+/** Ordena pelo momento do fato; empate: gate.finished, depois rollback, depois finished. */
+export function causalCompare(a, b) {
+  const d = occurredAt(a) - occurredAt(b);
+  if (d) return d;
+  const r = (CAUSAL_RANK[a.type] ?? 9) - (CAUSAL_RANK[b.type] ?? 9);
+  if (r) return r;
+  return String(a.id).localeCompare(String(b.id));
 }

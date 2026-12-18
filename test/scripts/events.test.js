@@ -330,3 +330,20 @@ test('docs/events.md: todo exemplo JSON passa no schema e cobre todos os tipos',
   assert.deepEqual(blocks.map((e) => e.type).sort(), schema.properties.type.enum.slice().sort());
   for (const e of blocks) assert.deepEqual(validate(e), { ok: true }, e.type);
 });
+
+test('G9 leva occurred_at (hora em que a AnalysisRun falhou) e EVENTS_SIMULATED=1 marca simulated=true', async () => {
+  const r = { ...report('G9', 'fail'), stage: 'deploy', occurred_at: '2026-12-18T11:01:50Z' };
+  const e = await ev.gateEventFromReport(r, { ctx: ev.eventContext({ EVENTS_SIMULATED: '1', GITHUB_RUN_ID: '77' }) });
+  assert.deepEqual(validate(e), { ok: true });
+  assert.equal(e.data.occurred_at, '2026-12-18T11:01:50.000Z');
+  assert.equal(e.simulated, true);
+  // real: sem o atributo (corpo dos eventos reais não muda); data inválida não vira occurred_at
+  const real = await ev.gateEventFromReport({ ...r, occurred_at: 'quando?' }, { ctx: ev.eventContext({ GITHUB_RUN_ID: '77' }) });
+  assert.equal('simulated' in real, false);
+  assert.equal('occurred_at' in real.data, false);
+  assert.equal(ev.isSimulated({ EVENTS_SIMULATED: 'true' }), true);
+  assert.equal(ev.isSimulated({ EVENTS_SIMULATED: '0' }), false);
+  // schema: simulated é boolean (extensão aditiva, schemaversion continua "1")
+  assert.equal(validate({ ...e, simulated: 'sim' }).ok, false);
+  assert.equal(e.schemaversion, '1');
+});

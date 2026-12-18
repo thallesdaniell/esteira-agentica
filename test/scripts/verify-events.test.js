@@ -22,19 +22,21 @@ const env = {
   GITHUB_RUN_ATTEMPT: '2',
   EVENTS_WORKFLOW: 'release.yml',
 };
-const emit = (...a) => spawnSync(process.execPath, [path.join(root, 'scripts/emit-event.js'), ...a], { encoding: 'utf8', env });
+const run = (e) => (...a) => spawnSync(process.execPath, [path.join(root, 'scripts/emit-event.js'), ...a], { encoding: 'utf8', env: e });
 
 /** YAML simples (chave: "valor") que o e2e grava no ConfigMap -> objeto, como o template do Argo serializa. */
 function parseContext(yaml) {
   return Object.fromEntries(yaml.trim().split('\n').map((l) => { const i = l.indexOf(': '); return [l.slice(0, i), JSON.parse(l.slice(i + 2))]; }));
 }
 
-test('runner e Argo notifications geram o MESMO id e o MESMO corpo (etapa e rollback)', async () => {
+for (const simulated of [false, true]) {
+test(`runner e Argo notifications geram o MESMO id e o MESMO corpo (etapa e rollback)${simulated ? ', simulado (incident)' : ''}`, async () => {
+  const emit = run(simulated ? { ...env, EVENTS_SIMULATED: '1' } : env);
   const deployId = emit('deploy-id', '--run-id', '777', '--deploy-commit', DEPLOY).stdout;
   const ctxOut = emit('argo-context', '--deploy-id', deployId, '--source-commit', SHA, '--deploy-commit', DEPLOY, '--stable-commit', STABLE);
   assert.equal(ctxOut.status, 0, ctxOut.stderr);
   const context = parseContext(ctxOut.stdout);
-  assert.deepEqual(context, { deployId, runId: '777', runAttempt: '2', repository: 'dono/esteira', workflow: 'release.yml', sourceCommit: SHA, deployCommit: DEPLOY, stableCommit: STABLE });
+  assert.deepEqual(context, { deployId, runId: '777', runAttempt: '2', repository: 'dono/esteira', workflow: 'release.yml', sourceCommit: SHA, deployCommit: DEPLOY, stableCommit: STABLE, simulated: simulated ? 'true' : '' });
 
   // runner: AnalysisRun da etapa de 50% reprovada + rollback
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-'));
@@ -65,7 +67,10 @@ test('runner e Argo notifications geram o MESMO id e o MESMO corpo (etapa e roll
   }
   // o runner tem também as medições, que o Argo não manda
   assert.equal(runner.filter((e) => e.type === 'deploy.canary.measured').length, 2);
+  // simulated=true nas duas fontes no incident; ausente (real) no resto
+  for (const x of [...runner, ...argo]) assert.equal(x.simulated, simulated ? true : undefined, x.type);
 });
+}
 
 const delivery = (events, conflicts = 0) => ({ deployid: 'x', events, duplicates: 0, conflicts });
 const e = (id, type, channel, repeats = []) => ({ id: id.padEnd(32, '0'), type, channel, time: 't', received_at: 't', repeats });
