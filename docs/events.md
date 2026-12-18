@@ -10,7 +10,7 @@ a Entrega 1.5 o branch `learning-data` está congelado: o histórico dele foi im
 | Schema (fonte única, usado pelo Worker **e** pelos testes do repo) | [`events/schema/event.v1.json`](../events/schema/event.v1.json) |
 | Montagem do envelope e ids determinísticos (compartilhado Worker/Node) | [`events/src/lib/events.js`](../events/src/lib/events.js) |
 | Ingestão, API de leitura e dashboard (Cloudflare Worker) | [`events/src/`](../events/src) |
-| Tabela (Cloudflare D1) | [`events/migrations/0001_events.sql`](../events/migrations/0001_events.sql) |
+| Tabelas (Cloudflare D1): `events`, `event_repeats` (duplicatas e conflitos), `login_failures` | [`events/migrations/0001_events.sql`](../events/migrations/0001_events.sql) |
 | Emissor usado nos workflows (retry, NDJSON, reenvio) | [`scripts/emit-event.js`](../scripts/emit-event.js), [`scripts/lib/events.js`](../scripts/lib/events.js) |
 | Backfill (learning-data + GitHub Deployments) | [`scripts/backfill-events.js`](../scripts/backfill-events.js) |
 | DORA calculado dos eventos | [`events/src/lib/dora.js`](../events/src/lib/dora.js) (`GET /api/dora`, lido por `scripts/dora.js`) |
@@ -22,7 +22,7 @@ CloudEvents 1.0, formato JSON (structured mode). Campos fora desta lista são re
 | Atributo | Obrigatório | Valor |
 |---|---|---|
 | `specversion` | sim | `"1.0"` |
-| `id` | sim | hash determinístico (sha256, 32 hex) das partes que identificam o fato (tabela abaixo). Repetir o id não duplica |
+| `id` | sim | hash determinístico (sha256, 32 hex) das partes que identificam o fato (tabela abaixo). Ver a [regra de gravação](#regra-de-gravação-append-only) |
 | `source` | sim | `https://github.com/<repo>/actions/workflows/<arquivo do workflow>` (repo + workflow) |
 | `type` | sim | um dos tipos abaixo |
 | `time` | sim | RFC 3339; o Worker guarda em UTC |
@@ -41,17 +41,50 @@ CloudEvents 1.0, formato JSON (structured mode). Campos fora desta lista são re
 |---|---|
 | `pipeline.gate.finished` | tipo, repo, run, tentativa, estágio, gate (o backfill do learning-data gera o mesmo id para o mesmo gate) |
 | `pipeline.run.finished` | tipo, repo, run, tentativa, workflow |
-| `deploy.started` | tipo, deployid (o promote e o e2e geram o mesmo) |
-| `deploy.canary.step` | tipo, deployid, tentativa, peso (20/50/100) |
+| `deploy.started` | tipo, deployid |
+| `deploy.canary.step`, `deploy.canary.measured` | tipo, deployid, tentativa, peso (20/50/100) |
 | `deploy.rollback`, `deploy.finished` | tipo, deployid, tentativa |
 
-Duas fontes registram o canary: o **Argo Rollouts notifications** (webhook `POST /hooks/argo-rollouts`)
-e o **e2e** (`scripts/e2e.sh`, que observa Rollout e AnalysisRun pelo runner porque o cluster de CI
-morre no fim do job). As duas geram o mesmo id para o mesmo fato, então a duplicata não cria linha.
-Regra de gravação: `INSERT ... ON CONFLICT(id)`: o id repetido é ignorado, **exceto** quando a cópia
-nova do mesmo fato (mesmo id e tipo) tem mais campos medidos. Ex.: o Argo não conhece a taxa de erro
-da análise; o e2e conhece. Se o Argo chegar primeiro, a cópia do e2e substitui a dele; se chegar
-depois, é ignorada. Nenhuma outra linha é alterada ou apagada.
+## Regra de gravação (append-only)
+
+A base é memória e auditoria: **nenhum evento muda depois de gravado**. O Worker grava com
+`INSERT OR IGNORE` e nunca faz `UPDATE`/`DELETE` em `events`.
+
+| Chega um id que… | Resposta | O que fica gravado |
+|---|---|---|
+| não existe | `202`, conta em `written` | a linha nova, com `body_hash` e o canal (`api` ou `argo-hook`) |
+| já existe com o **mesmo corpo** | `202`, conta em `ignored` (idempotente) | nada muda em `events`; uma linha `duplicate` em `event_repeats` |
+| já existe com **outro corpo** | `409 {"conflicts": [{"index","id","type"}], ...}` | nada muda em `events`; a cópia recusada inteira numa linha `conflict` em `event_repeats` |
+
+"Corpo" = o envelope inteiro **menos o `time`**, em JSON canônico (chaves ordenadas), resumido em
+sha256 (`bodyHash` em [`events/src/lib/events.js`](../events/src/lib/events.js)). O `time` fica de fora
+porque duas fontes veem o mesmo fato em instantes um pouco diferentes; vale o da primeira cópia. Num
+lote com conflito, os outros eventos são gravados normalmente (o `409` lista só os recusados).
+
+**Informação que chega depois vira evento novo que aponta para o primeiro**, nunca uma alteração:
+
+- a taxa de erro e o `/healthz` de cada etapa vêm em `deploy.canary.measured` (`step_event_id` →
+  `deploy.canary.step`);
+- a taxa que disparou o rollback e o `restored_at` vêm no `deploy.finished` (`rollback_event_id` →
+  `deploy.rollback`).
+
+O dashboard e o DORA juntam os eventos por `deployid` (e `subject`) na leitura.
+
+### Duas fontes do canary
+
+O canary é registrado por duas fontes: o **Argo Rollouts notifications** (webhook
+`POST /hooks/argo-rollouts`, canal `argo-hook`) e o **observador do runner** (`scripts/e2e.sh`, que
+lê Rollout e AnalysisRun porque o cluster de CI morre no fim do job; canal `api`). Para o mesmo fato,
+as duas geram o mesmo id **e o mesmo corpo**:
+
+- `deploy.canary.step` leva só o que as duas sabem: `step`, `weight`, `analysis_status`, `threshold`;
+- `deploy.rollback` leva `trigger`, `threshold`, `from_version`, `to_version` (commits de ambiente);
+- `source`, `runid`, `runattempt` e `deployid` vêm do mesmo lugar: o e2e escreve o `context` do
+  Argo com `emit-event.js argo-context`, que usa o mesmo `eventContext` do runner.
+
+A segunda cópia é sempre uma duplicata ignorada; `event_repeats` mostra que ela chegou e por qual
+canal. O `deploy.finished` e as medições são só do runner. Um `409` aqui é bug de um dos emissores e
+aparece no rodapé do dashboard ("conflito(s) de id em 30 dias").
 
 ## Tipos
 
@@ -143,7 +176,7 @@ Um por run de `pr.yml`, `release.yml` e `e2e-cluster.yml` (rodado sozinho), grav
 ```
 
 ### `deploy.started`
-Gravado pelo job `promote` do release (e de novo pelo e2e, mesmo id; cobre os cenários manuais).
+Gravado pelo job `promote` do release. Nos cenários manuais (`e2e-cluster` por dispatch: incident, canary avulso) quem grava é o e2e; chamado pelo release, o e2e não grava de novo (o corpo seria outro e daria `409`).
 
 | Campo | Obrig. | Descrição |
 |---|---|---|
@@ -179,16 +212,14 @@ Gravado pelo job `promote` do release (e de novo pelo e2e, mesmo id; cobre os ce
 ```
 
 ### `deploy.canary.step`
-Uma por etapa do canary (20%, 50%, 100%) por tentativa.
+Uma por etapa do canary (20%, 50%, 100%) por tentativa. Fato comum às duas fontes; nenhum campo além destes.
 
 | Campo | Obrig. | Descrição |
 |---|---|---|
 | `step` | sim | 1, 2, 3 |
 | `weight` | sim | `20`, `50`, `100` |
-| `analysis_status` | sim | fase da AnalysisRun em minúsculas (`successful`, `failed`, `error`, `inconclusive`…) |
-| `error_rate` | sim | maior taxa de erro 5xx medida na análise (0–1); `null` quando a fonte não mede (Argo notifications) |
-| `healthz` | sim | `ok`, `fail` ou `null` |
-| `threshold` (0.05), `analysis_run`, `observed_by` (`e2e` ou `argo-notifications`) | não | |
+| `analysis_status` | sim | resultado da AnalysisRun: `successful`, `failed`, `error`, `inconclusive` (o Argo manda os três primeiros) |
+| `threshold` | sim | `0.05` |
 
 ```json
 {
@@ -208,24 +239,61 @@ Uma por etapa do canary (20%, 50%, 100%) por tentativa.
     "step": 2,
     "weight": 50,
     "analysis_status": "failed",
+    "threshold": 0.05
+  }
+}
+```
+
+### `deploy.canary.measured`
+O que só o runner mede numa etapa. Aponta para a etapa (`step_event_id`).
+
+| Campo | Obrig. | Descrição |
+|---|---|---|
+| `step`, `weight` | sim | como na etapa |
+| `error_rate` | sim | maior taxa de erro 5xx medida na análise (0–1) ou `null` |
+| `healthz` | sim | `ok`, `fail` ou `null` |
+| `step_event_id` | sim | id do `deploy.canary.step` |
+| `threshold`, `analysis_status`, `analysis_run` | não | |
+
+```json
+{
+  "specversion": "1.0",
+  "id": "0b4c6f0d0f4fd1a7f7a3a1b2c9e8d7f6",
+  "source": "https://github.com/thallesdaniell/esteira-agentica/actions/workflows/release.yml",
+  "type": "deploy.canary.measured",
+  "time": "2026-12-18T11:01:58.000Z",
+  "subject": "5afd4fad6a1fdc43fde72e9e0af4bf2a9b59d7de",
+  "datacontenttype": "application/json",
+  "deployid": "50281090895-59fbc4f60935",
+  "runid": 50281090895,
+  "runattempt": 1,
+  "env": "sandbox",
+  "schemaversion": "1",
+  "data": {
+    "step": 2,
+    "weight": 50,
     "error_rate": 0.593,
     "healthz": "ok",
     "threshold": 0.05,
+    "analysis_status": "failed",
     "analysis_run": "web-7c9d-3",
-    "observed_by": "e2e"
+    "step_event_id": "c3a6df230278013d2d11f78c80585a78"
   }
 }
 ```
 
 ### `deploy.rollback`
+O fato "o G9 abortou o canary e o tráfego volta para a versão estável". `time` = instante do abort.
+Fato comum às duas fontes; nenhum campo além destes.
+
 | Campo | Obrig. | Descrição |
 |---|---|---|
 | `trigger` | sim | `"G9"` |
-| `error_rate` | sim | a taxa que disparou (máxima do G9) |
 | `threshold` | sim | `0.05` |
-| `from_version` / `to_version` | sim | commit de promoção (12) da versão ruim / da estável (Argo: pod-template-hash) |
-| `restored_at` | sim | rollback concluído (estável 100% pronta, canary zerado); `null` se não confirmado |
-| `aborted_at`, `started_at`, `reason`, `observed_by` | não | |
+| `from_version` / `to_version` | sim | commit de promoção (12) da versão ruim / da estável |
+| `backfill` | não | só no histórico importado |
+
+A taxa que disparou e o `restored_at` chegam depois, no `deploy.finished` (que aponta para este id).
 
 ```json
 {
@@ -233,7 +301,7 @@ Uma por etapa do canary (20%, 50%, 100%) por tentativa.
   "id": "d79cd6840d25aca07378b1b8a9de9b22",
   "source": "https://github.com/thallesdaniell/esteira-agentica/actions/workflows/release.yml",
   "type": "deploy.rollback",
-  "time": "2026-12-18T11:02:03.000Z",
+  "time": "2026-12-18T11:01:59.000Z",
   "subject": "5afd4fad6a1fdc43fde72e9e0af4bf2a9b59d7de",
   "datacontenttype": "application/json",
   "deployid": "50281090895-59fbc4f60935",
@@ -243,28 +311,24 @@ Uma por etapa do canary (20%, 50%, 100%) por tentativa.
   "schemaversion": "1",
   "data": {
     "trigger": "G9",
-    "error_rate": 0.593,
     "threshold": 0.05,
     "from_version": "59fbc4f60935",
-    "to_version": "5c07e30a98c9",
-    "restored_at": "2026-12-18T11:02:03Z",
-    "aborted_at": "2026-12-18T11:01:59Z",
-    "started_at": "2026-12-18T11:01:23Z",
-    "reason": "rollback G9: passo 2: métrica error-rate failed",
-    "observed_by": "e2e"
+    "to_version": "5c07e30a98c9"
   }
 }
 ```
 
 ### `deploy.finished`
-Gravado no fim do e2e, junto com o GitHub Deployment (que continua existindo).
+Gravado no fim do e2e (autor único: o runner; ou o backfill), junto com o GitHub Deployment (que continua existindo).
 
 | Campo | Obrig. | Descrição |
 |---|---|---|
 | `result` | sim | `success` (canary promovido), `aborted` (G9 abortou e o rollback terminou), `failure` (timeout, sincronização recusada, rollback não confirmado) |
 | `lead_time_s` | sim | primeiro commit do PR até o deploy com sucesso (mesma definição do DORA; sem PR, data do commit); `null` se não houve sucesso |
-| `restored_at` | sim | igual ao do rollback; `null` sem rollback |
-| `started_at`, `duration_s`, `error_rate`, `version`, `source_commit`, `github_deployment_id`, `log_url`, `observed_by`, `backfill` | não | |
+| `restored_at` | sim | rollback concluído (estável 100% pronta, canary zerado); `null` sem rollback ou se não confirmado |
+| `error_rate` | não | maior taxa de erro do G9 (a que disparou o rollback, quando houve) |
+| `rollback_event_id` | não | id do `deploy.rollback` deste run (sempre que houve rollback) |
+| `started_at`, `duration_s`, `version`, `source_commit`, `github_deployment_id`, `log_url`, `observed_by` (`e2e`/`backfill`), `backfill` | não | |
 
 ```json
 {
@@ -289,6 +353,7 @@ Gravado no fim do e2e, junto com o GitHub Deployment (que continua existindo).
     "error_rate": 0.593,
     "source_commit": "5afd4fad6a1fdc43fde72e9e0af4bf2a9b59d7de",
     "github_deployment_id": 8660984322,
+    "rollback_event_id": "d79cd6840d25aca07378b1b8a9de9b22",
     "observed_by": "e2e"
   }
 }
@@ -310,9 +375,11 @@ reservado basta acrescentar o tipo e o `$defs` dele no schema (sem subir `schema
 
 | Rota | Auth | |
 |---|---|---|
-| `POST /events` | `Authorization: Bearer $EVENTS_TOKEN` | um evento ou lista (até 500, 1 MB). Lote atômico: um inválido rejeita tudo com `400 {"field": "data.gate", "index": 1, ...}`. `202 {"accepted","written","ignored"}` |
-| `POST /hooks/argo-rollouts` | Bearer | corpo do template de [`cluster/rollouts-notifications.yaml`](../cluster/rollouts-notifications.yaml); vira `deploy.canary.step`, `deploy.rollback` ou `deploy.finished` |
+| `POST /events` | `Authorization: Bearer $EVENTS_TOKEN` | um evento ou lista (até 500, 1 MB). Validação atômica: um inválido rejeita tudo com `400 {"field": "data.gate", "index": 1, ...}`. `202 {"accepted","written","ignored"}`; `409` com `conflicts` quando um id já existe com outro corpo ([regra](#regra-de-gravação-append-only)) |
+| `POST /hooks/argo-rollouts` | Bearer | corpo do template de [`cluster/rollouts-notifications.yaml`](../cluster/rollouts-notifications.yaml); vira `deploy.canary.step` (step-completed de análise, analysis-run-failed/error) ou `deploy.rollback` (rollout-aborted). Mesmas respostas do `/events` |
 | `GET /`, `GET /api/dora\|deploys\|deploys/<deployid>\|gates\|ai\|meta?days=7\|30\|90` | sessão (senha) ou Cloudflare Access; a API também aceita o Bearer (dora.js no CI) | dashboard e dados |
+| `GET /api/deploys/<deployid>/deliveries` | idem | canal da 1ª cópia de cada evento e as repetições (`duplicate`/`conflict`, com canal); usado por `scripts/verify-events.js` |
+| `GET /login`, `POST /login`, `POST /logout` | – | modo senha: 5 erros do mesmo IP (ou 50 no total) em 15 min bloqueiam o login com `429` + `Retry-After` |
 | `GET /healthz` | nenhuma | |
 
 ## Quem grava o quê
@@ -321,7 +388,7 @@ reservado basta acrescentar o tipo e o `$defs` dele no schema (sem subir `schema
 |---|---|---|
 | PR | `gates.yml` (passo "Base de eventos"), `pr.yml` job `events` | `pipeline.gate.finished` ×N, `pipeline.run.finished` |
 | Release | job `promote`; job `events` | `deploy.started`; gates G1-G8/W* com `deploy_commit`; `pipeline.run.finished` |
-| Canary | `scripts/e2e.sh` e Argo Rollouts notifications | `deploy.canary.step`, `deploy.rollback`, G9 |
+| Canary | `scripts/e2e.sh` (runner) e Argo Rollouts notifications | `deploy.canary.step`, `deploy.rollback` (as duas fontes, mesmo corpo); `deploy.canary.measured` e G9 (só o runner) |
 | Fim do e2e | `scripts/e2e.sh` | `deploy.finished` (+ GitHub Deployment) |
 | Uma vez | `scripts/backfill-events.js` | histórico do learning-data e dos GitHub Deployments |
 
@@ -340,6 +407,8 @@ EVENTS_URL=... EVENTS_TOKEN=... node scripts/emit-event.js resend --dir pendente
 ```
 
 Evento fora do schema (bug do emissor) vai para `events-pending/invalid-*.ndjson` com aviso, sem envio.
+`409` (id já gravado com outro conteúdo) não é repetido nem vira pendente: o resto do lote foi
+gravado e a cópia recusada já está em `event_repeats`; o emissor só avisa (`::warning::` + summary).
 
 ## Backfill
 
@@ -351,13 +420,16 @@ node scripts/backfill-events.js --out backfill.ndjson     # só gera o arquivo
 ```
 
 Ids determinísticos: rodar de novo não duplica (testado em `test/scripts/backfill.test.js` e
-`events/test/backfill.test.js`). O learning-data não guardou o texto dos achados, só a assinatura;
+`events/test/backfill.test.js`). Se o código do backfill mudar a ponto de gerar outro corpo para um
+id já importado, a base responde `409` e mantém o original: corrigir histórico é evento novo, não
+reimportação. O learning-data não guardou o texto dos achados, só a assinatura;
 o `reason` desses gates diz isso e aponta a evidência.
 
 ## DORA
 
-Mesmas definições de antes (ver [dora.md](dora.md)), agora a partir dos eventos: o `deploy.finished`
-mais recente de cada `deployid` decide o desfecho; frequência = sucessos ÷ dias observados (do
+Mesmas definições de antes (ver [dora.md](dora.md)), agora a partir dos eventos, juntados por
+`deployid`: o `deploy.finished` mais recente decide o desfecho e traz `started_at`/`restored_at`; o
+`deploy.rollback` dá o instante do abort; frequência = sucessos ÷ dias observados (do
 primeiro deploy até agora, mín. 1, máx. a janela); lead time = mediana de `lead_time_s`; taxa de
 falha = (`failure` + `aborted`) ÷ total; restauração = início do deploy com falha até `restored_at`.
 `test/scripts/backfill.test.js` confere que o cálculo pelos eventos dá o mesmo resultado que o
@@ -369,10 +441,29 @@ não responder.
 
 O contrato é o envelope CloudEvents + `event.v1.json`, não o D1. Para trocar de base:
 
-- **Postgres**: a mesma tabela (`event jsonb`, `id text primary key`), `INSERT ... ON CONFLICT (id) DO
-  UPDATE ... WHERE excluded.completeness > events.completeness`; as consultas usam `event->'data'->>'gate'`
+- **Postgres**: as mesmas tabelas (`event jsonb`, `id text primary key`, `body_hash text`),
+  `INSERT ... ON CONFLICT (id) DO NOTHING` e, para as linhas não gravadas, a mesma comparação de
+  `body_hash` (duplicata ou conflito em `event_repeats`); as consultas usam `event->'data'->>'gate'`
   no lugar de `json_extract`.
 - **BigQuery**: tabela particionada por `DATE(time)`, coluna `event JSON`; carga por `MERGE` no `id`
-  (ou streaming com `insertId = id` e dedup na leitura por `ROW_NUMBER() OVER (PARTITION BY id ORDER BY completeness DESC)`).
+  com `WHEN NOT MATCHED THEN INSERT` (nunca `UPDATE`), conflitos detectados comparando `body_hash`.
 - O Worker (rotas e auth) e os emissores não mudam; só `events/src/store.js`. O NDJSON pendente é o
   mesmo envelope, então serve de formato de exportação/importação entre bases.
+
+## Verificação com as duas fontes (depois da publicação)
+
+As notificações do Argo só existem num cluster com acesso ao Worker publicado, então a conferência
+é no kind do e2e no Actions:
+
+```bash
+gh workflow run e2e-cluster.yml -f scenario=canary -f verify_events=true
+gh workflow run e2e-cluster.yml -f scenario=incident -f verify_events=true
+```
+
+O passo "Verificar a base de eventos" roda `scripts/verify-events.js --deploy-id <id> --scenario <cenário>`,
+que lê `/api/deploys/<id>/deliveries` (repetindo por até 3 min, as notificações são assíncronas) e
+confere: (1) chegaram eventos do runner; (2) chegaram eventos do Argo Rollouts notifications;
+(3) o mesmo fato (`deploy.canary.step` no canary, `deploy.rollback` no incident) chegou pelas duas e a
+segunda cópia foi ignorada como duplicata; (4) nenhum conflito. Imprime a tabela de cada evento com
+o canal da primeira cópia e as repetições, e ✅/❌ por item, no log e no job summary. Falha (vermelho)
+se algum item não passar. Não é gate: o release não usa `verify_events`.

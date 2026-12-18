@@ -201,6 +201,12 @@ backfill e portabilidade: [docs/events.md](docs/events.md). Código: [`events/`]
 eventos de exemplo de `events/scripts/sample-events.js` (linha do tempo do incidente de exemplo aberta).
 No celular: [docs/img/dashboard-local-mobile.png](docs/img/dashboard-local-mobile.png).</sub>
 
+A base é **append-only**: nenhum evento muda depois de gravado (`INSERT OR IGNORE`). Mesmo id com o
+mesmo conteúdo é duplicata ignorada; mesmo id com outro conteúdo recebe `409` e a cópia recusada fica
+registrada, sem sobrescrever. Informação que chega depois (taxa de erro de cada etapa, `restored_at`
+do rollback) vira evento novo que aponta para o primeiro; o dashboard e o DORA juntam os eventos por
+`deployid`. Regras completas em [docs/events.md](docs/events.md#regra-de-gravação-append-only).
+
 Os gates continuam decidindo sozinhos: falha ao gravar um evento nunca reprova nem libera deploy.
 `scripts/emit-event.js` tenta 4 vezes com backoff; se não der, grava NDJSON (artifact
 `events-pending-*` + aviso no job summary) e o job `events` do mesmo run reenvia.
@@ -209,14 +215,16 @@ Os gates continuam decidindo sozinhos: falha ao gravar um evento nunca reprova n
 
 ```bash
 cd events && npm ci
-npm test                      # 40 testes no runtime de Workers (vitest + miniflare); npm run coverage
+npm test                      # 47 testes no runtime de Workers (vitest + miniflare); npm run coverage
 cp .dev.vars.example .dev.vars                       # EVENTS_TOKEN e DASHBOARD_PASSWORD locais
 npm run migrate:local
 npm run dev                                          # http://127.0.0.1:8787 (senha do .dev.vars)
 # outro terminal, na raiz do repo:
 git fetch origin learning-data
 EVENTS_URL=http://127.0.0.1:8787 EVENTS_TOKEN=dev-token-troque node scripts/backfill-events.js   # rode 2x: 0 novos
-EVENTS_URL=http://127.0.0.1:8787 EVENTS_TOKEN=dev-token-troque node events/scripts/sample-events.js
+EVENTS_URL=http://127.0.0.1:8787 EVENTS_TOKEN=dev-token-troque node events/scripts/sample-events.js   # 1x por base
+EVENTS_URL=http://127.0.0.1:8787 EVENTS_TOKEN=dev-token-troque node scripts/verify-events.js \
+  --deploy-id 900000003-555555555555 --scenario incident --timeout-s 0   # incidente de exemplo: as duas fontes
 ```
 
 Na raiz, `npm test` cobre emissor, reenvio, backfill e a equivalência do DORA (node --test).
@@ -237,8 +245,9 @@ Tudo no plano gratuito, sem cartão. Se algum passo pedir cartão, pare: nada aq
    printf %s "$TOKEN" | npx wrangler secret put EVENTS_TOKEN
    printf %s "$TOKEN" | gh secret set EVENTS_TOKEN --repo thallesdaniell/esteira-agentica
    ```
-5. **Senha do dashboard** (modo senha): `npx wrangler secret put DASHBOARD_PASSWORD` (frase longa;
-   trocar a senha invalida as sessões abertas).
+5. **Login do dashboard**: ver [Login: Access primeiro, senha se pedir cartão](#login-access-primeiro-senha-se-pedir-cartão)
+   abaixo. No caminho da senha: `npx wrangler secret put DASHBOARD_PASSWORD` (frase longa; trocar a
+   senha invalida as sessões abertas).
 6. **Deploy do Worker**: `npx wrangler deploy` → `https://esteira-events.<subdomínio>.workers.dev`.
    ```bash
    gh variable set EVENTS_URL --repo thallesdaniell/esteira-agentica --body "https://esteira-events.<subdomínio>.workers.dev"
@@ -248,17 +257,41 @@ Tudo no plano gratuito, sem cartão. Se algum passo pedir cartão, pare: nada aq
    `gh secret set CLOUDFLARE_API_TOKEN`, `gh secret set CLOUDFLARE_ACCOUNT_ID` e
    `gh variable set D1_DATABASE_ID --body <id>`. Sem eles o workflow só roda os testes.
 8. **Backfill** (uma vez): `git fetch origin learning-data && EVENTS_URL=... EVENTS_TOKEN=$TOKEN GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=thallesdaniell/esteira-agentica node scripts/backfill-events.js --deployments github`.
-9. **Conferir**: abrir o dashboard, entrar com a senha; abrir um PR e ver os gates chegarem.
+9. **Conferir**: abrir o dashboard e entrar; abrir um PR e ver os gates chegarem.
+10. **Validar as duas fontes do canary** (Argo Rollouts notifications + observador do runner) no kind
+    do e2e, com o Worker publicado:
+    ```bash
+    gh workflow run e2e-cluster.yml --repo thallesdaniell/esteira-agentica -f scenario=canary -f verify_events=true
+    gh workflow run e2e-cluster.yml --repo thallesdaniell/esteira-agentica -f scenario=incident -f verify_events=true
+    ```
+    O passo "Verificar a base de eventos" mostra, no log e no job summary, a tabela de cada evento do
+    deploy com o canal da primeira cópia (`api` = runner, `argo-hook` = Argo) e as repetições, e
+    ✅/❌ para: chegaram eventos do runner; chegaram eventos do Argo; a mesma etapa (canary) ou o
+    rollback (incident) chegou pelas duas e a segunda foi ignorada como duplicata; nenhum conflito.
+    Fica vermelho se algum item falhar. Não é gate: o release não usa `verify_events`.
 
-**Alternativa: Cloudflare Access** (Zero Trust Free, até 50 usuários, login por código no e-mail).
-Preferível à senha se o cadastro do Zero Trust não pedir cartão. *Zero Trust → Access → Applications
-→ Self-hosted*, domínio do Worker, política "Allow" só com o e-mail do dono e método *One-time PIN*;
-crie uma segunda aplicação (ou regra *Bypass*) para os caminhos `/events`, `/hooks/*` e `/healthz`
-(protegidos pelo Bearer). Depois: `AUTH_MODE = "access"` em `wrangler.toml`, `ACCESS_TEAM_DOMAIN`
-(`<time>.cloudflareaccess.com`) e `ACCESS_AUD` (Application Audience tag) como vars, e `wrangler deploy`.
-O Worker confere o JWT `Cf-Access-Jwt-Assertion` (assinatura RS256, audience, emissor, validade);
+### Login: Access primeiro, senha se pedir cartão
+
+Decisão do CTO: tentar **Cloudflare Access** primeiro; se o cadastro do Zero Trust pedir cartão,
+usar a **senha**. O dono decide no cadastro. Os dois caminhos estão implementados e testados.
+
+**Caminho 1, Cloudflare Access** (Zero Trust Free, até 50 usuários, login por código no e-mail).
+*Zero Trust → Access → Applications → Self-hosted*, domínio do Worker, política "Allow" só com o
+e-mail do dono e método *One-time PIN*; crie uma segunda aplicação (ou regra *Bypass*) para os
+caminhos `/events`, `/hooks/*` e `/healthz` (protegidos pelo Bearer). Depois: `AUTH_MODE = "access"`
+em `wrangler.toml`, `ACCESS_TEAM_DOMAIN` (`<time>.cloudflareaccess.com`) e `ACCESS_AUD`
+(Application Audience tag) como vars, e `wrangler deploy`. O Worker confere o JWT
+`Cf-Access-Jwt-Assertion` (assinatura RS256, audience, emissor, validade) e desliga o `/login`;
 `dora.js` no CI continua usando o Bearer. Testado localmente com chaves geradas no teste
 (`events/test/auth.test.js`); falta testar com um time real.
+
+**Caminho 2, senha** (`AUTH_MODE = "password"`, o padrão). `DASHBOARD_PASSWORD` é secret do Worker
+(passo 5). Login correto gera cookie de sessão assinado (HMAC-SHA256, 7 dias) com `HttpOnly`,
+`Secure`, `SameSite=Strict`; comparação da senha em tempo constante. **Limite de tentativas**: 5 erros
+do mesmo IP (`CF-Connecting-IP`) em 15 minutos bloqueiam aquele IP, e 50 erros no total bloqueiam
+todo login (contra tentativa distribuída); enquanto bloqueado, a resposta é `429` com `Retry-After`
+e nem a senha certa é conferida. As falhas ficam na tabela `login_failures` (apagadas depois de 1
+dia). Testes em `events/test/auth.test.js` ("limite de tentativas").
 
 ### Custo zero
 
@@ -283,7 +316,8 @@ recusar, os eventos vão para NDJSON e nada na esteira muda.</sub>
 | `release` com canary | 10 | 10 (job `learning` vira `events`; passo novo no promote, segundos) | pendente (fase de publicação) |
 | `release` bloqueado por gate | 2 | 2 | pendente (fase de publicação) |
 | `e2e-cluster` manual (incident/unsigned) | 4 | 5 (+ job `events`) | pendente (fase de publicação) |
-| `events-deploy` (só em mudança de `events/`) | – | 1 (npm ci + 40 testes + deploy) | pendente (fase de publicação) |
+| `e2e-cluster` com `verify_events` (canary/incident) | – | +0,5 a 3 (espera as notificações do Argo, até 3 min) | pendente (fase de publicação) |
+| `events-deploy` (só em mudança de `events/`) | – | 1 (npm ci + 47 testes + deploy) | pendente (fase de publicação) |
 
 ## Evidência desta entrega
 
