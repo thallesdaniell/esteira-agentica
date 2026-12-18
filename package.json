@@ -1,0 +1,23 @@
+{
+  "name": "esteira-agentica",
+  "version": "1.0.0",
+  "description": "Modelo de referência de esteira de CI/CD agêntica (Entrega 1: gates determinísticos)",
+  "private": true,
+  "license": "MIT",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test \"test/**/*.test.js\"",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**/*.js\" --test-coverage-include=\"scripts/lib/**/*.js\" \"test/**/*.test.js\"",
+    "lint": "eslint .",
+    "gates": "node scripts/gate.js run-all --stage local"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.0"
+  }
+}

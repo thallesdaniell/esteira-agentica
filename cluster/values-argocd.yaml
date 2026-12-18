@@ -1,0 +1,20 @@
+# Argo CD mínimo para o sandbox kind.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+configs:
+  params:
+    server.insecure: true
+  cm:
+    # verifica o repositório a cada 30s (padrão 180s): deploy mais rápido no sandbox
+    timeout.reconciliation: 30s
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+server:
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }

@@ -1,0 +1,161 @@
+# Release = PONTO DE BLOQUEIO do deploy. Sem branch protection (repo privado
+# em conta gratuita), qualquer push pode chegar à main; por isso este
+# workflow roda de novo G1-G7, constrói a imagem, roda G8 e SÓ ENTÃO commita
+# o novo tag em deploy/. Sem esse commit o Argo CD não tem o que aplicar.
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write      # commit em deploy/, learning-data, GitHub Release (SBOM)
+  packages: write      # push da imagem no GHCR
+  statuses: write
+  issues: write
+  pull-requests: write
+  actions: read
+  deployments: write   # GitHub Deployment (registro DORA) no e2e
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  gates:
+    name: gates
+    uses: ./.github/workflows/gates.yml
+    with:
+      stage: release
+
+  image:
+    name: imagem + G8
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      image: ${{ steps.ref.outputs.image }}
+    env:
+      GATE_STAGE: release
+      GATE_JOB_NAME: imagem + G8
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Cache das ferramentas dos gates
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/esteira-tools
+          key: gate-tools-${{ runner.os }}-${{ hashFiles('scripts/install-tools.sh') }}
+      - run: scripts/install-tools.sh
+      - name: Cache do banco de vulnerabilidades do Trivy
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ github.run_id }}
+          restore-keys: trivy-db-
+      - id: ref
+        run: echo "image=${IMAGE,,}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build (cache de camadas no GitHub Actions cache)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ${{ steps.ref.outputs.image }}
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: G8 scan + W1 SBOM + W2 tamanho
+        run: node scripts/gate.js run G8 W1 W2 --stage release --image "${{ steps.ref.outputs.image }}"
+      - name: Job summary
+        if: always()
+        run: node scripts/gate.js summary --title "Gates da imagem"
+      - name: Commit status por gate
+        if: always()
+        continue-on-error: true
+        run: node scripts/gate.js statuses
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: gates-report-image
+          path: gates-report/
+          retention-days: 30
+      - name: Dados de aprendizado
+        if: always()
+        continue-on-error: true
+        run: node scripts/learning-append.js gates
+      - name: Decisão G8 (bloqueia o push da imagem e o deploy)
+        run: node scripts/gate.js check --gates G8,W1,W2
+      - name: Push da imagem (tag = SHA do commit, nunca latest)
+        run: docker push "${{ steps.ref.outputs.image }}"
+
+  promote:
+    name: commit do tag em deploy/
+    needs: [gates, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      deploy_sha: ${{ steps.commit.outputs.deploy_sha }}
+      base_sha: ${{ steps.commit.outputs.base_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Atualizar deploy/rollout.yaml e commitar (retry com rebase)
+        id: commit
+        env:
+          NEW_IMAGE: ${{ needs.image.outputs.image }}
+        run: |
+          git config user.name "esteira-bot"
+          git config user.email "esteira-bot@users.noreply.github.com"
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet origin main && git reset --quiet --hard origin/main
+            sed -i -E "s#(image: )ghcr.io/[^ ]*esteira-agentica:[0-9a-f]{40}#\1${NEW_IMAGE}#" deploy/rollout.yaml
+            if git diff --quiet; then echo "tag já aplicado"; break; fi
+            git commit --quiet -am "deploy: ${GITHUB_SHA::7} (gates G1-G8 aprovados, run ${GITHUB_RUN_ID})"
+            if git push --quiet origin HEAD:main; then break; fi
+            sleep $((attempt * 3))
+          done
+          echo "deploy_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$(git rev-parse HEAD^)" >> "$GITHUB_OUTPUT"
+          grep 'image: ghcr.io' deploy/rollout.yaml
+          echo "### Deploy liberado: \`${NEW_IMAGE}\` commitado em deploy/ ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v8
+        with:
+          name: gates-report-image
+          path: image-report
+      - name: W1 anexar SBOM ao GitHub Release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "sandbox-${GITHUB_SHA::7}" image-report/sbom.spdx.json \
+            --target "${GITHUB_SHA}" --prerelease \
+            --title "sandbox ${GITHUB_SHA::7}" \
+            --notes "Imagem ${{ needs.image.outputs.image }} aprovada em G1-G8 (run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}). SBOM SPDX anexado (W1)."
+
+  e2e:
+    name: deploy (Argo CD + canary)
+    needs: promote
+    uses: ./.github/workflows/e2e-cluster.yml
+    with:
+      scenario: canary
+      target_ref: ${{ needs.promote.outputs.deploy_sha }}
+      base_ref: ${{ needs.promote.outputs.base_sha }}
+      record: true

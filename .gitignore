@@ -1,0 +1,6 @@
+node_modules/
+gates-report/
+.tools/
+coverage/
+*.log
+.DS_Store
