@@ -84,7 +84,7 @@ as duas geram o mesmo id **e o mesmo corpo**:
 
 A segunda cópia é sempre uma duplicata ignorada; `event_repeats` mostra que ela chegou e por qual
 canal. O `deploy.finished` e as medições são só do runner. Um `409` aqui é bug de um dos emissores e
-aparece no rodapé do dashboard ("conflito(s) de id em 30 dias").
+aparece no cabeçalho do dashboard, ao lado da hora da atualização ("Atenção: N conflito(s) de id em 30 dias").
 
 ## Tipos
 
@@ -381,6 +381,7 @@ reservado basta acrescentar o tipo e o `$defs` dele no schema (sem subir `schema
 | `GET /api/deploys/<deployid>/deliveries` | idem | canal da 1ª cópia de cada evento e as repetições (`duplicate`/`conflict`, com canal); usado por `scripts/verify-events.js` |
 | `GET /login`, `POST /login`, `POST /logout` | – | modo senha: 5 erros do mesmo IP (ou 50 no total) em 15 min bloqueiam o login com `429` + `Retry-After` |
 | `GET /healthz` | nenhuma | |
+| `GET /fonts/outfit-latin.woff2` | nenhuma | fonte dos títulos (Outfit, SIL OFL 1.1, [`events/src/fonts/`](../events/src/fonts)), servida pelo Worker com cache longo; o CSP só aceita fonte de `self` |
 
 ## Quem grava o quê
 

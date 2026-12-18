@@ -197,9 +197,12 @@ backfill e portabilidade: [docs/events.md](docs/events.md). Código: [`events/`]
 
 ![dashboard local](docs/img/dashboard-local.png)
 
-<sub>Dashboard rodando em `wrangler dev --local` com o backfill do learning-data/GitHub Deployments e os
-eventos de exemplo de `events/scripts/sample-events.js` (linha do tempo do incidente de exemplo aberta).
-No celular: [docs/img/dashboard-local-mobile.png](docs/img/dashboard-local-mobile.png).</sub>
+<sub>Dashboard rodando em `wrangler dev --local` só com o backfill real do learning-data/GitHub Deployments
+(260 eventos, sem os eventos de exemplo), com a linha do tempo de um rollback real aberta
+(`/#days=30&deploy=gh-8669237446`). No celular (360 px):
+[docs/img/dashboard-local-mobile.png](docs/img/dashboard-local-mobile.png). Visual: o bento do
+sorteador (menta 60 %, azul meia-noite 30 %, coral 10 %, títulos e números em Outfit servida pelo
+próprio Worker); estados sempre com ícone e palavra (Sucesso, Aprovado, Reprovado, Rollback, Aviso).</sub>
 
 A base é **append-only**: nenhum evento muda depois de gravado (`INSERT OR IGNORE`). Mesmo id com o
 mesmo conteúdo é duplicata ignorada; mesmo id com outro conteúdo recebe `409` e a cópia recusada fica
