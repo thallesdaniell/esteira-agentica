@@ -6,7 +6,8 @@ e só nas exceções.
 
 - App: serviço HTTP em Node.js 22 sem framework (`GET /`, `/healthz`, `/metrics`; `FAULT_RATE` injeta 500).
 - CI: GitHub Actions com os gates G1 a G8 ([catálogo completo](docs/gates.md)).
-- CD: GitOps com Argo CD, canary com Argo Rollouts e análise via Prometheus (G9), tudo num cluster kind.
+- CD: GitOps com Argo CD seguindo o branch de ambiente `env/sandbox` (só commits assinados pelo release),
+  canary com Argo Rollouts e análise via Prometheus (G9), tudo num cluster kind.
 - Registro: cada deploy vira um GitHub Deployment (`sandbox`), fonte das métricas [DORA](docs/dora.md).
 - Aprendizado: cada gate e cada deploy viram uma linha JSON no branch `learning-data`.
 
@@ -18,21 +19,26 @@ flowchart LR
   prwf -->|merge| main[(main)]
   main --> rel["release.yml<br/>(ponto de bloqueio)"]
   rel --> g17["G1-G7 de novo"]
-  rel --> img["build da imagem<br/>G8 Trivy, W1 SBOM, W2 tamanho"]
-  g17 & img -->|todos bloqueantes ok| push["push GHCR<br/>tag = SHA"]
-  push --> commit["commit do tag<br/>em deploy/"]
-  commit --> argo["Argo CD<br/>auto-sync"]
+  g17 -->|verde| img["build da imagem<br/>G8 Trivy, W1 SBOM, W2 tamanho"]
+  img -->|G8 ok| push["push GHCR<br/>digest sha256"]
+  push --> prom["promote: confere SHA na main e G1-G8 do run,<br/>copia deploy/ do SHA, fixa o digest,<br/>commit ASSINADO (GPG)"]
+  prom --> env[(env/sandbox)]
+  env --> argo["Argo CD<br/>AppProject signatureKeys"]
   argo --> canary["Argo Rollouts<br/>20% → 50% → 100%"]
   canary -->|"G9: erro ≤ 5% e /healthz ok"| ok["Deployment success"]
-  canary -->|"G9 falhou"| rb["abort + rollback<br/>Deployment failure"]
-  g17 & img -.->|algum falhou| stop["nada muda em deploy/"]
+  canary -->|"G9 falhou"| rb["abort + rollback<br/>Deployment failure (restored_at)"]
+  g17 & img -.->|algum falhou| stop["sem imagem, sem promoção:<br/>env/sandbox não muda"]
+  direto["push direto sem assinatura<br/>(main ou env/sandbox)"] -.->|"ComparisonError GIT/GPG"| argo
   ok & rb --> dora["dora.yml → docs/dora.md"]
   prwf & rel & canary -.-> ld[("branch learning-data")]
 ```
 
-Sem branch protection (repositório privado em conta gratuita, a API devolve 403), o **release** é
-quem bloqueia: ele roda de novo todos os gates e só commita o novo tag em `deploy/` se todos passarem.
-Detalhes em [docs/gates.md](docs/gates.md#onde-fica-o-ponto-de-bloqueio).
+Sem branch protection (repositório privado em conta gratuita, a API devolve 403), o GitHub não impede
+merge ou push em branch nenhum. Por isso o cluster **não lê a `main`**: o Argo CD segue o branch
+`env/sandbox`, que só o job `promote` do release escreve, com commit assinado por uma chave GPG cuja
+pública está no AppProject (`signatureKeys`). Um commit sem essa assinatura não sincroniza, nem em push
+direto no `env/sandbox`. Detalhes, testes e o risco residual em
+[docs/gates.md](docs/gates.md#onde-fica-o-ponto-de-bloqueio).
 
 ## Catálogo resumido
 
@@ -44,8 +50,8 @@ Detalhes em [docs/gates.md](docs/gates.md#onde-fica-o-ponto-de-bloqueio).
 | G4 | SAST | Semgrep sem ERROR | PR, release |
 | G5 | dependências | `npm audit --audit-level=high` limpo | PR, release |
 | G6 | segredos | gitleaks sem achados | PR, release |
-| G7 | manifests e política | kubeconform válido + OPA (limits, runAsNonRoot, sem latest) | PR, release |
-| G8 | imagem | Trivy sem CRITICAL/HIGH com correção | release |
+| G7 | manifests e política | kubeconform válido + OPA (limits, runAsNonRoot, imagem só do app e por digest) | PR, release |
+| G8 | imagem | Trivy sem CRITICAL/HIGH com correção (só depois de G1-G7 verdes) | release |
 | G9 | canary | erro <= 5% e `/healthz` ok em cada passo | deploy (rollback automático) |
 | W1, W2, W3 | SBOM, tamanho > 150 MB, licenças | só avisam | n/a |
 
@@ -59,20 +65,49 @@ brew install node@22 gitleaks trivy conftest kubeconform syft semgrep   # Linux:
 npm ci
 npm run gates                 # G1-G7 + W3; evidência em gates-report/
 node scripts/gate.js check    # sai com 1 se algum bloqueante falhou
-docker build -t ghcr.io/thallesdaniell/esteira-agentica:$(git rev-parse HEAD) .
+docker build -t ghcr.io/thallesdaniell/esteira-agentica:$(git rev-parse HEAD) .   # G8 usa a tag local; o deploy usa o digest
 node scripts/gate.js run G8 W1 W2 --image ghcr.io/thallesdaniell/esteira-agentica:$(git rev-parse HEAD)
 ```
 
 ## Subir o sandbox (kind + Argo CD + Argo Rollouts + Prometheus)
 
-Pré-requisitos: Docker. O script instala `kind`, `kubectl` e `helm` em `.tools/bin` se faltarem.
+Pré-requisitos: Docker e `gpg`. O script instala `kind`, `kubectl` e `helm` em `.tools/bin` se faltarem.
 
 ```bash
 export GH_TOKEN=<token>        # ver "Token" abaixo; NUNCA commite
-./scripts/bootstrap.sh         # Argo CD passa a acompanhar deploy/ da main
+./scripts/bootstrap.sh         # Argo CD passa a acompanhar deploy/ do branch env/sandbox
 kubectl -n sandbox get rollout web -w
 kubectl get --raw /api/v1/namespaces/sandbox/services/web:80/proxy/   # versão servida
 ```
+
+O bootstrap também carrega a chave pública do release ([`argocd/release-signing-key.asc`](argocd/release-signing-key.asc))
+no `argocd-gpg-keys-cm`, registra o AppProject `sandbox` com `signatureKeys` e confere que o keyID do
+arquivo é o do AppProject.
+
+### Cluster persistente local (auto-sync de verdade)
+
+O e2e do Actions usa um kind **efêmero** e simula o auto-sync (ver abaixo). Para ver o Argo CD
+sincronizar sozinho cada promoção do release:
+
+```bash
+# 1. token de longa duração (o imagePullSecret precisa continuar válido): PAT com repo + read:packages
+export GH_TOKEN=<PAT>
+# 2. sobe o kind "esteira" e deixa o Argo CD em env/sandbox (não apague o cluster depois)
+./scripts/bootstrap.sh
+# 3. acompanhe: a cada push assinado do promote em env/sandbox, o Argo CD sincroniza em até 30 s
+#    (timeout.reconciliation) e o Argo Rollouts faz o canary 20/50/100 com a análise G9
+kubectl -n argocd get application web -w
+kubectl -n sandbox get rollout web -w
+# 4. confira a verificação: um commit sem a assinatura do release aparece assim e não é aplicado
+kubectl -n argocd get application web -o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}'
+#    ComparisonError: GIT/GPG: Failed verifying revision <sha> by '<autor>': unsigned (key_id=)
+# 5. ao reiniciar a máquina o kind volta sozinho; para recomeçar do zero:
+kind delete cluster --name esteira && ./scripts/bootstrap.sh
+```
+
+Se o PAT expirar, rode o bootstrap de novo com um token novo (ele recria os Secrets). Dá para ver a UI
+com `kubectl -n argocd port-forward svc/argocd-server 8080:80` (usuário `admin`, senha em
+`kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`).
 
 **Token.** O repositório e as imagens do GHCR são privados. O `bootstrap.sh` lê o token do ambiente
 (`GITHUB_TOKEN` ou `GH_TOKEN`; `GHCR_TOKEN` e `GITOPS_TOKEN` sobrescrevem cada uso) e cria só dentro
@@ -89,12 +124,18 @@ Apagar o sandbox: `kind delete cluster --name esteira`.
 
 ## E2E (o mesmo bootstrap, no Actions)
 
-[`e2e-cluster.yml`](.github/workflows/e2e-cluster.yml) roda `scripts/e2e.sh`:
-- **canary**: sobe a versão estável (`base_ref`), troca o Argo CD para o alvo e espera 20%, 50% e 100% com análise. É chamado automaticamente pelo release depois do commit do tag.
-- **incident**: publica `incident/<run>` com `FAULT_RATE` alto e espera abort + rollback.
-- **smoke**: só sobe e confere Healthy (push na `main` que mexa na infraestrutura do sandbox).
+[`e2e-cluster.yml`](.github/workflows/e2e-cluster.yml) roda `scripts/e2e.sh` num kind **efêmero**
+(criado e destruído em cada job). Como o cluster não existia quando o promote fez push, o auto-sync é
+**simulado**: o Argo CD sobe sincronizado na promoção anterior (versão estável) e o teste troca o
+`targetRevision` para `env/sandbox`, que já tem o commit novo. Verificação de assinatura, sync, canary,
+análise e rollback são o comportamento real do Argo CD e do Argo Rollouts. Para auto-sync de verdade,
+use o cluster persistente acima.
+- **canary**: estável = promoção assinada anterior; alvo = `env/sandbox`; espera 20%, 50% e 100% com análise. É chamado automaticamente pelo release depois do promote.
+- **unsigned**: com o Argo CD em `env/sandbox`, faz push direto de um commit **sem assinatura** (Rollout sem `limits`) no branch e exige que ele não sincronize e que o Argo CD mostre o erro de verificação; depois devolve o branch.
+- **incident**: publica `incident/<run>` = promoção atual + `FAULT_RATE` alto, assinado com uma chave **efêmera** confiável só naquele kind, e espera abort + rollback.
+- **smoke**: sobe e confere Synced + Healthy em `env/sandbox` (push na `main` que mexa na infraestrutura do sandbox). Com `target_ref` sem a assinatura do release (ex.: um SHA da `main`) o Argo CD recusa e o job falha mostrando o erro.
 
-Localmente: `SCENARIO=canary TARGET_REF=main ./scripts/e2e.sh`.
+Localmente: `SCENARIO=canary ./scripts/e2e.sh` (ou `unsigned`, `incident`, `smoke`).
 
 ## Simular falha de gate
 
@@ -110,7 +151,8 @@ git commit -am "demo: quebra G1 e G6" && git push -u origin HEAD && gh pr create
 ```
 
 O PR fica com `gate/G1` e `gate/G6` vermelhos, um comentário com a tabela de gates e o job `gates / G1-G7`
-falhando. Se alguém fizer merge mesmo assim, o release reprova nos mesmos gates e `deploy/` não muda.
+falhando. Se alguém fizer merge mesmo assim, o release reprova nos mesmos gates, a imagem nem é
+construída, o promote é pulado e `env/sandbox` não muda: o cluster continua na última promoção.
 
 ## Simular incidente com rollback
 
@@ -121,18 +163,26 @@ gh workflow run e2e-cluster.yml -f scenario=incident -f fault_rate=0.6
 ```
 
 O canary com 60% de erro reprova na primeira análise (20%). O Argo Rollouts aborta e volta 100% para a
-versão estável, e o GitHub Deployment fica `failure` (`rollback: ...`). O próximo deploy com sucesso
-fecha o incidente, e esse intervalo é o tempo de recuperação no DORA.
+versão estável, e o GitHub Deployment fica `failure` (`rollback G9 aborted_at=... restored_at=...`).
+Do início do deploy até `restored_at` é o **tempo de restauração (DORA)**; até o próximo deploy com
+sucesso é o **tempo até a correção** (os dois aparecem separados no [DORA](docs/dora.md)).
 
 ## DORA
 
 [`dora.yml`](.github/workflows/dora.yml) roda todo dia (e sob demanda) `scripts/dora.js`, que lê os
 GitHub Deployments do ambiente `sandbox` e os runs do Actions e regenera
 [docs/dora.md](docs/dora.md) e [docs/dora.json](docs/dora.json):
-- frequência de deploy;
+- frequência de deploy: deploys com sucesso ÷ dias **realmente observados** (do primeiro deploy até
+  agora, mínimo 1 dia, máximo a janela), por dia e por semana;
 - lead time (primeiro commit do PR até o deploy com sucesso);
 - taxa de falha em mudanças ((failure + rollback) / total);
-- tempo de recuperação (do primeiro failure até o próximo success).
+- **tempo de restauração (DORA)**: início do deploy com falha até o Argo Rollouts concluir o rollback
+  para a versão estável (`restored_at`);
+- **tempo até a correção** (mostrado à parte, sem classe): início do deploy com falha até o próximo
+  deploy com sucesso.
+
+A classificação (elite/alta/média/baixa) e as faixas usadas estão escritas no próprio
+[docs/dora.md](docs/dora.md#classificação).
 
 Para rodar à mão: `GITHUB_REPOSITORY=thallesdaniell/esteira-agentica GH_TOKEN=$(gh auth token) node scripts/dora.js`.
 
@@ -176,10 +226,12 @@ ou em push que mexa na infraestrutura; release ignora mudanças só em docs.
 ```
 src/                 app (server, handler, métricas)
 test/                testes (node --test), incluindo os scripts da esteira
-scripts/             gate.js, gates-catalog.js, learning-append.js, dora.js, record-deployment.js,
-                     bootstrap.sh, e2e.sh, install-tools.sh; lógica pura em scripts/lib/
-deploy/              manifests aplicados pelo Argo CD (Rollout, Services, AnalysisTemplate, loadgen)
-argocd/              Application registrada pelo bootstrap
+scripts/             gate.js, gates-catalog.js, promote.sh/promote.js, learning-append.js, dora.js,
+                     record-deployment.js, rollback-times.js, bootstrap.sh, e2e.sh, install-tools.sh;
+                     lógica pura em scripts/lib/
+deploy/              manifests (Rollout, Services, AnalysisTemplate, loadgen); na main com digest
+                     placeholder, copiados para env/sandbox com o digest real pelo promote
+argocd/              Application (segue env/sandbox), AppProject (signatureKeys) e a chave pública do release
 cluster/             values dos charts (Argo CD, Rollouts, Prometheus)
 policy/              política OPA do G7 + testes
 docs/                gates.md, evidence-schema.md, learning-data.md, dora.md

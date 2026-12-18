@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Sobe o sandbox completo: kind + Argo CD + Argo Rollouts + Prometheus e
-# registra a Application "web" apontando para deploy/ deste repositório.
+# registra a Application "web" apontando para deploy/ do branch env/sandbox.
 # É o MESMO script usado localmente e pelo workflow e2e-cluster.yml.
+#
+# Verificação de assinatura (GPG): a chave pública do release
+# (argocd/release-signing-key.asc) vai para o argocd-gpg-keys-cm (o repo server
+# importa) e o AppProject "sandbox" (argocd/project.yaml) lista o keyID em
+# signatureKeys. Commit sem essa assinatura não sincroniza.
 #
 # Variáveis de ambiente:
 #   GITHUB_TOKEN ou GH_TOKEN  token para (a) o Argo CD ler o repo privado e
@@ -12,7 +17,12 @@
 #                             Secret só dentro do cluster kind.
 #   GHCR_TOKEN / GITOPS_TOKEN sobrescrevem o token para cada uso, se preciso.
 #   GHCR_USER                 usuário do GHCR (padrão: dono do repo).
-#   TARGET_REVISION           branch/tag/SHA que o Argo CD acompanha (padrão: main).
+#   TARGET_REVISION           branch/tag/SHA que o Argo CD acompanha (padrão: env/sandbox).
+#   RELEASE_PUBKEY_FILE       chave pública confiável (padrão argocd/release-signing-key.asc).
+#                             Precisa ser a mesma do keyID em argocd/project.yaml; outro
+#                             arquivo só com ALLOW_TEST_KEY=1 (teste local com chave própria).
+#   EXTRA_GPG_KEY_FILE        chave pública ADICIONAL confiável só neste cluster (usada pelo
+#                             cenário incident do e2e, que assina com chave efêmera).
 #   CLUSTER_NAME              nome do cluster kind (padrão: esteira).
 #   REPO_URL                  URL https do repositório GitOps.
 #   SKIP_APP=1                não registra a Application (útil para testes).
@@ -20,7 +30,7 @@ set -euo pipefail
 
 CLUSTER_NAME="${CLUSTER_NAME:-esteira}"
 REPO_URL="${REPO_URL:-https://github.com/thallesdaniell/esteira-agentica.git}"
-TARGET_REVISION="${TARGET_REVISION:-main}"
+TARGET_REVISION="${TARGET_REVISION:-env/sandbox}"
 TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
 GHCR_TOKEN="${GHCR_TOKEN:-$TOKEN}"
 GITOPS_TOKEN="${GITOPS_TOKEN:-$TOKEN}"
@@ -34,6 +44,8 @@ ROLLOUTS_CHART_VERSION="2.44.1"     # Argo Rollouts v1.11.0
 PROMETHEUS_CHART_VERSION="31.3.1"   # Prometheus v3.17.0
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RELEASE_PUBKEY_FILE="${RELEASE_PUBKEY_FILE:-$ROOT/argocd/release-signing-key.asc}"
+EXTRA_GPG_KEY_FILE="${EXTRA_GPG_KEY_FILE:-}"
 TOOLS="$ROOT/.tools/bin"
 export PATH="$TOOLS:$PATH"
 
@@ -52,6 +64,7 @@ os_arch() {
 ensure_tools() {
   mkdir -p "$TOOLS"
   need docker || { echo "docker é obrigatório" >&2; exit 1; }
+  need gpg || { echo "gpg é obrigatório (lê o keyID da chave pública do release)" >&2; exit 1; }
   if ! need kind || [[ "$(kind version 2>/dev/null | awk '{print $2}')" != "$KIND_VERSION" ]]; then
     log "instalando kind $KIND_VERSION em .tools/bin"
     curl -fsSLo "$TOOLS/kind" "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-$(os_arch)"
@@ -70,7 +83,7 @@ ensure_tools() {
 }
 
 create_cluster() {
-  if kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
+  if kind get clusters 2>/dev/null | grep -x "$CLUSTER_NAME" >/dev/null; then
     log "cluster kind '$CLUSTER_NAME' já existe"
   else
     log "criando cluster kind '$CLUSTER_NAME'"
@@ -79,11 +92,35 @@ create_cluster() {
   kubectl config use-context "kind-$CLUSTER_NAME" >/dev/null
 }
 
+key_id() { # keyID longo (16 hex) da chave pública ASCII
+  gpg --batch --with-colons --show-keys "$1" 2>/dev/null | awk -F: '/^pub/ {print $5; exit}'
+}
+
+resolve_keys() {
+  RELEASE_KEY_ID="$(key_id "$RELEASE_PUBKEY_FILE")"
+  [[ -n "$RELEASE_KEY_ID" ]] || { echo "chave pública inválida: $RELEASE_PUBKEY_FILE" >&2; exit 1; }
+  PROJECT_KEY_ID="$(awk '/keyID:/ {print $NF; exit}' "$ROOT/argocd/project.yaml")"
+  if [[ "$RELEASE_KEY_ID" != "$PROJECT_KEY_ID" ]]; then
+    if [[ "${ALLOW_TEST_KEY:-0}" != "1" ]]; then
+      echo "a chave $RELEASE_PUBKEY_FILE ($RELEASE_KEY_ID) não é a do AppProject ($PROJECT_KEY_ID)" >&2
+      exit 1
+    fi
+    echo "AVISO: ALLOW_TEST_KEY=1: o AppProject vai confiar na chave de TESTE $RELEASE_KEY_ID" >&2
+  fi
+  GPG_SET=(--set-file "configs.gpg.keys.${RELEASE_KEY_ID}=${RELEASE_PUBKEY_FILE}")
+  EXTRA_KEY_ID=""
+  if [[ -n "$EXTRA_GPG_KEY_FILE" ]]; then
+    EXTRA_KEY_ID="$(key_id "$EXTRA_GPG_KEY_FILE")"
+    echo "AVISO: chave adicional $EXTRA_KEY_ID confiável SÓ neste cluster (EXTRA_GPG_KEY_FILE)" >&2
+    GPG_SET+=(--set-file "configs.gpg.keys.${EXTRA_KEY_ID}=${EXTRA_GPG_KEY_FILE}")
+  fi
+}
+
 install_platform() {
-  log "instalando Argo CD, Argo Rollouts e Prometheus (em paralelo)"
+  log "instalando Argo CD (chave GPG do release: $RELEASE_KEY_ID), Argo Rollouts e Prometheus (em paralelo)"
   helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
     --version "$ARGOCD_CHART_VERSION" -n argocd --create-namespace \
-    -f "$ROOT/cluster/values-argocd.yaml" --wait --timeout 10m &
+    -f "$ROOT/cluster/values-argocd.yaml" "${GPG_SET[@]}" --wait --timeout 10m &
   local p1=$!
   helm upgrade --install argo-rollouts argo-rollouts --repo https://argoproj.github.io/argo-helm \
     --version "$ROLLOUTS_CHART_VERSION" -n argo-rollouts --create-namespace \
@@ -122,17 +159,45 @@ configure_secrets() {
   fi
 }
 
+register_project() {
+  log "registrando AppProject sandbox (signatureKeys: $RELEASE_KEY_ID${EXTRA_KEY_ID:+ + $EXTRA_KEY_ID})"
+  sed -e "s#keyID: .*#keyID: ${RELEASE_KEY_ID}#" \
+      -e "s#- https://github.com/.*#- ${REPO_URL}#" \
+      "$ROOT/argocd/project.yaml" | kubectl apply -f -
+  if [[ -n "$EXTRA_KEY_ID" ]]; then
+    kubectl -n argocd patch appproject sandbox --type json \
+      -p "[{\"op\":\"add\",\"path\":\"/spec/signatureKeys/-\",\"value\":{\"keyID\":\"$EXTRA_KEY_ID\"}}]" >/dev/null
+  fi
+}
+
+wait_gpg_keys() {
+  # o repo server importa o argocd-gpg-keys-cm de forma assíncrona; sem a chave
+  # no keyring, até um commit bem assinado apareceria como "não assinado"
+  log "aguardando o repo server do Argo CD importar a chave $RELEASE_KEY_ID"
+  for _ in $(seq 1 30); do
+    if kubectl -n argocd exec deploy/argocd-repo-server -c repo-server -- \
+        env GNUPGHOME=/app/config/gpg/keys gpg --list-keys --with-colons 2>/dev/null | grep "$RELEASE_KEY_ID" >/dev/null; then
+      log "chave $RELEASE_KEY_ID no keyring do repo server"; return 0
+    fi
+    sleep 4
+  done
+  echo "AVISO: não confirmei a chave no repo server (seguindo; o Argo CD tenta de novo)" >&2
+}
+
 register_app() {
   [[ "${SKIP_APP:-0}" == "1" ]] && return 0
-  log "registrando Application web (targetRevision=$TARGET_REVISION)"
-  sed -e "s#targetRevision: main#targetRevision: ${TARGET_REVISION}#" \
+  log "registrando Application web (project=sandbox, targetRevision=$TARGET_REVISION)"
+  sed -e "s#targetRevision: env/sandbox#targetRevision: ${TARGET_REVISION}#" \
       -e "s#repoURL: .*#repoURL: ${REPO_URL}#" \
       "$ROOT/argocd/application.yaml" | kubectl apply -f -
 }
 
 ensure_tools
+resolve_keys
 create_cluster
 install_platform
 configure_secrets
+register_project
+wait_gpg_keys
 register_app
 log "sandbox pronto. Acompanhe com: kubectl -n $APP_NAMESPACE get rollout web -w"

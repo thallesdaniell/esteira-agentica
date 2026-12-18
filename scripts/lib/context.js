@@ -8,7 +8,10 @@ function runContext(env = process.env, overrides = {}) {
   const runUrl = repository && runId ? `${server}/${repository}/actions/runs/${runId}` : null;
   return {
     repository,
-    commit: env.GATE_COMMIT || env.GITHUB_SHA || null,
+    commit: env.GATE_SOURCE_COMMIT || env.GATE_COMMIT || env.GITHUB_SHA || null,
+    // código avaliado (main) e commit de promoção em env/sandbox (quando houver)
+    sourceCommit: env.GATE_SOURCE_COMMIT || env.GATE_COMMIT || env.GITHUB_SHA || null,
+    deployCommit: env.GATE_DEPLOY_COMMIT || null,
     pr: env.GATE_PR ? Number(env.GATE_PR) : null,
     ref: env.GITHUB_REF || null,
     workflow: env.GITHUB_WORKFLOW || null,

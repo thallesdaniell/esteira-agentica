@@ -17,6 +17,10 @@ on:
         description: commit avaliado (head do PR); padrão github.sha
         type: string
         default: ''
+      learning:
+        description: gravar no learning-data aqui (o release grava no fim, com o deploy_commit)
+        type: boolean
+        default: true
 
 jobs:
   gates:
@@ -66,7 +70,7 @@ jobs:
           path: gates-report/
           retention-days: 30
       - name: Dados de aprendizado (branch learning-data)
-        if: always()
+        if: always() && inputs.learning
         continue-on-error: true
         run: node scripts/learning-append.js gates
       - name: Decisão (falha se algum gate bloqueante falhou)

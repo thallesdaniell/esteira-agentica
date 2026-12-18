@@ -6,10 +6,19 @@
  *
  * deployments: [{ id, sha, created_at, statuses: [{ state, created_at, description }] }]
  * firstCommitBySha: { [sha]: ISO date do primeiro commit do PR que gerou o deploy }
+ *
+ * O e2e registra no status final de um rollback "aborted_at=<ISO> restored_at=<ISO>":
+ * os horários do Argo Rollouts (abort da análise e fim do rollback, ver
+ * scripts/lib/rollback.js). restored_at alimenta o tempo de restauração (DORA).
  */
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
+
+function stamp(description, key) {
+  const m = new RegExp(`${key}=(\\S+)`).exec(description || '');
+  return m && Number.isFinite(Date.parse(m[1])) ? new Date(Date.parse(m[1])).toISOString() : null;
+}
 
 /** Desfecho final de um deploy: último status terminal (success/failure/error). */
 function outcome(deployment) {
@@ -26,6 +35,8 @@ function outcome(deployment) {
     rollback: last.state !== 'success' && rollback,
     at: last.created_at,
     started_at: deployment.created_at,
+    aborted_at: stamp(last.description, 'aborted_at'),
+    restored_at: stamp(last.description, 'restored_at'),
   };
 }
 
@@ -40,18 +51,28 @@ function round(n, digits = 2) {
   return n === null ? null : Number(n.toFixed(digits));
 }
 
-/** Classificação de desempenho usada pelo relatório State of DevOps. */
+/**
+ * Faixas de desempenho (State of DevOps / DORA). A mesma tabela vai escrita
+ * no docs/dora.md (CLASS_TABLE), para a classificação ficar explícita.
+ */
+const CLASS_TABLE = [
+  { metric: 'Frequência de deploy', elite: '>= 1/dia', alta: '>= 1/semana', media: '>= 1/mês', baixa: '< 1/mês' },
+  { metric: 'Lead time para mudanças', elite: '< 1 dia', alta: '< 1 semana', media: '< 1 mês', baixa: '>= 1 mês' },
+  { metric: 'Taxa de falha em mudanças', elite: '<= 15%', alta: '<= 30%', media: '<= 45%', baixa: '> 45%' },
+  { metric: 'Tempo de restauração (DORA)', elite: '< 1 h', alta: '< 1 dia', media: '< 1 semana', baixa: '>= 1 semana' },
+];
+
 function classify(metric, value) {
   if (value === null) return 'sem dados';
   switch (metric) {
     case 'deployment_frequency': // deploys por dia
-      return value >= 1 ? 'elite' : value >= 1 / 7 ? 'alto' : value >= 1 / 30 ? 'médio' : 'baixo';
+      return value >= 1 ? 'elite' : value >= 1 / 7 ? 'alta' : value >= 1 / 30 ? 'média' : 'baixa';
     case 'lead_time_hours':
-      return value < 24 ? 'elite' : value < 24 * 7 ? 'alto' : value < 24 * 30 ? 'médio' : 'baixo';
+      return value < 24 ? 'elite' : value < 24 * 7 ? 'alta' : value < 24 * 30 ? 'média' : 'baixa';
     case 'change_failure_rate':
-      return value <= 0.15 ? 'elite' : value <= 0.3 ? 'alto' : value <= 0.45 ? 'médio' : 'baixo';
+      return value <= 0.15 ? 'elite' : value <= 0.3 ? 'alta' : value <= 0.45 ? 'média' : 'baixa';
     case 'time_to_restore_hours':
-      return value < 1 ? 'elite' : value < 24 ? 'alto' : value < 24 * 7 ? 'médio' : 'baixo';
+      return value < 1 ? 'elite' : value < 24 ? 'alta' : value < 24 * 7 ? 'média' : 'baixa';
     default:
       return 'n/a';
   }
@@ -68,8 +89,11 @@ function computeDora({ deployments, firstCommitBySha = {}, now = new Date(), win
   const successes = inWindow.filter((e) => e.state === 'success');
   const failures = inWindow.filter((e) => e.state === 'failure');
 
-  // 1. Frequência de deploy: deploys com sucesso por dia na janela.
-  const deploymentFrequency = successes.length / windowDays;
+  // 1. Frequência de deploy: deploys com sucesso ÷ dias REALMENTE observados:
+  //    do primeiro deploy registrado até agora, no mínimo 1 dia e no máximo a janela.
+  const first = events.length ? Math.min(...events.map((e) => Date.parse(e.started_at || e.at))) : null;
+  const observedDays = first === null ? null : Math.min(windowDays, Math.max(1, (now.getTime() - first) / DAY));
+  const deploymentFrequency = observedDays ? successes.length / observedDays : null;
 
   // 2. Lead time: primeiro commit do PR até o deploy com sucesso.
   const leadTimes = successes
@@ -80,15 +104,24 @@ function computeDora({ deployments, firstCommitBySha = {}, now = new Date(), win
   // 3. Taxa de falha em mudanças: (failure + rollback) / total de deploys.
   const changeFailureRate = inWindow.length ? failures.length / inWindow.length : null;
 
-  // 4. Tempo de recuperação: do primeiro failure de uma sequência até o
-  //    próximo success (falhas consecutivas contam como um incidente).
-  const restores = [];
+  // 4a. Tempo de restauração (DORA): de quando o deploy com falha começou (a
+  //     versão ruim passou a receber tráfego) até o Argo Rollouts concluir o
+  //     rollback para a versão estável (restored_at). Um por deploy com falha.
+  const restores = failures
+    .filter((e) => e.restored_at)
+    .map((e) => ({ failure_id: e.id, started_at: e.started_at, restored_at: e.restored_at, hours: (Date.parse(e.restored_at) - Date.parse(e.started_at)) / HOUR }))
+    .filter((x) => x.hours >= 0);
+
+  // 4b. Tempo até a correção: do início do primeiro deploy com falha de uma
+  //     sequência até o próximo deploy success (falhas seguidas = um incidente).
+  const fixes = [];
   let openFailure = null;
   for (const e of events) {
     if (e.state === 'failure' && !openFailure) openFailure = e;
     if (e.state === 'success' && openFailure) {
+      const start = openFailure.started_at || openFailure.at;
       if (Date.parse(openFailure.at) >= since) {
-        restores.push({ failure_id: openFailure.id, success_id: e.id, hours: (Date.parse(e.at) - Date.parse(openFailure.at)) / HOUR });
+        fixes.push({ failure_id: openFailure.id, success_id: e.id, hours: (Date.parse(e.at) - Date.parse(start)) / HOUR });
       }
       openFailure = null;
     }
@@ -96,6 +129,7 @@ function computeDora({ deployments, firstCommitBySha = {}, now = new Date(), win
 
   const leadMedian = median(leadTimes.map((x) => x.hours));
   const restoreMedian = median(restores.map((x) => x.hours));
+  const fixMedian = median(fixes.map((x) => x.hours));
 
   return {
     generated_at: now.toISOString(),
@@ -109,9 +143,10 @@ function computeDora({ deployments, firstCommitBySha = {}, now = new Date(), win
     },
     metrics: {
       deployment_frequency: {
-        per_day: round(deploymentFrequency, 3),
-        per_week: round(deploymentFrequency * 7, 2),
-        class: classify('deployment_frequency', inWindow.length ? deploymentFrequency : null),
+        per_day: deploymentFrequency === null ? null : round(deploymentFrequency, 3),
+        per_week: deploymentFrequency === null ? null : round(deploymentFrequency * 7, 2),
+        observed_days: observedDays === null ? null : round(observedDays, 2),
+        class: classify('deployment_frequency', deploymentFrequency),
       },
       lead_time_for_changes: {
         median_hours: round(leadMedian),
@@ -127,12 +162,19 @@ function computeDora({ deployments, firstCommitBySha = {}, now = new Date(), win
         median_hours: round(restoreMedian, 3),
         median_minutes: restoreMedian === null ? null : round(restoreMedian * 60, 1),
         samples: restores.length,
+        failures_without_restored_at: failures.filter((e) => !e.restored_at).length,
         class: classify('time_to_restore_hours', restoreMedian),
+      },
+      time_to_fix: {
+        median_hours: round(fixMedian, 3),
+        median_minutes: fixMedian === null ? null : round(fixMedian * 60, 1),
+        samples: fixes.length,
       },
     },
     events: inWindow,
     lead_times: leadTimes.map((x) => ({ ...x, hours: round(x.hours) })),
     restores: restores.map((x) => ({ ...x, hours: round(x.hours, 3) })),
+    fixes: fixes.map((x) => ({ ...x, hours: round(x.hours, 3) })),
   };
 }
 
@@ -151,19 +193,36 @@ function renderDoraMarkdown(d, { runs } = {}) {
     '',
     '| Métrica | Valor | Classe | Como é calculada |',
     '|---|---|---|---|',
-    `| Frequência de deploy | ${fmt(m.deployment_frequency.per_day, '/dia')} (${fmt(m.deployment_frequency.per_week, '/semana')}) | ${m.deployment_frequency.class} | deploys com sucesso ÷ dias da janela |`,
+    `| Frequência de deploy | ${fmt(m.deployment_frequency.per_day, '/dia')} · ${fmt(m.deployment_frequency.per_week, '/semana')} | ${m.deployment_frequency.class} | deploys com sucesso ÷ dias observados (${fmt(m.deployment_frequency.observed_days, ' dia(s)')}: do primeiro deploy até agora, mín. 1, máx. ${d.window_days}) |`,
     `| Lead time para mudanças | ${fmt(m.lead_time_for_changes.median_hours, ' h')} (mediana de ${m.lead_time_for_changes.samples}) | ${m.lead_time_for_changes.class} | primeiro commit do PR → deploy success |`,
     `| Taxa de falha em mudanças | ${fmt(m.change_failure_rate.percent, '%')} | ${m.change_failure_rate.class} | (failure + rollback) ÷ total de deploys |`,
-    `| Tempo de recuperação | ${fmt(m.time_to_restore.median_minutes, ' min')} (mediana de ${m.time_to_restore.samples}) | ${m.time_to_restore.class} | primeiro failure → próximo success |`,
+    `| Tempo de restauração (DORA) | ${fmt(m.time_to_restore.median_minutes, ' min')} (mediana de ${m.time_to_restore.samples}) | ${m.time_to_restore.class} | início do deploy com falha → rollback concluído (\`restored_at\`, registrado pelo Argo Rollouts) |`,
+    `| Tempo até a correção | ${fmt(m.time_to_fix.median_minutes, ' min')} (mediana de ${m.time_to_fix.samples}) | não classificado | início do deploy com falha → próximo deploy success |`,
     '',
     `Deploys na janela: ${d.totals.deployments} (success ${d.totals.success}, failure ${d.totals.failure}, dos quais rollback ${d.totals.rollback}).`,
-    d.totals.open_incident ? `**Incidente aberto** desde ${d.totals.open_incident.since} (deployment ${d.totals.open_incident.deployment_id}).` : 'Nenhum incidente aberto.',
+    m.time_to_restore.failures_without_restored_at
+      ? `${m.time_to_restore.failures_without_restored_at} falha(s) sem \`restored_at\` (registradas antes da medição pelo Argo Rollouts, ou sem rollback confirmado) ficam fora do tempo de restauração.`
+      : '',
+    d.totals.open_incident ? `**Incidente aberto** desde ${d.totals.open_incident.since} (deployment ${d.totals.open_incident.deployment_id}): falta um deploy success para fechar o tempo até a correção.` : 'Nenhum incidente aberto.',
+    '',
+    '## Classificação',
+    '',
+    'Faixas usadas (State of DevOps / DORA). A classe de cada métrica acima sai desta tabela:',
+    '',
+    '| Métrica | elite | alta | média | baixa |',
+    '|---|---|---|---|---|',
+    ...CLASS_TABLE.map((c) => `| ${c.metric} | ${c.elite} | ${c.alta} | ${c.media} | ${c.baixa} |`),
+    '',
+    'O tempo até a correção é mostrado à parte e não entra na classificação: inclui o tempo de',
+    'escrever, revisar e promover a correção, não só o de devolver o serviço à versão estável.',
     '',
     '## Deploys',
     '',
-    '| Quando | Deployment | Commit | Desfecho |',
-    '|---|---|---|---|',
-    ...[...d.events].reverse().map((e) => `| ${e.at} | ${e.id} | \`${String(e.sha).slice(0, 7)}\` | ${e.state}${e.rollback ? ' (rollback)' : ''} |`),
+    '| Início | Fim | Deployment | Commit | Desfecho | Restaurado em |',
+    '|---|---|---|---|---|---|',
+    ...[...d.events]
+      .reverse()
+      .map((e) => `| ${e.started_at || ''} | ${e.at} | ${e.id} | \`${String(e.sha).slice(0, 7)}\` | ${e.state}${e.rollback ? ' (rollback)' : ''} | ${e.restored_at || ''} |`),
   ];
   if (runs) {
     lines.push(
@@ -197,4 +256,4 @@ function summarizeRuns(runs, { now = new Date(), windowDays = 30 } = {}) {
     .sort((a, b) => a.workflow.localeCompare(b.workflow));
 }
 
-module.exports = { outcome, median, classify, computeDora, renderDoraMarkdown, summarizeRuns };
+module.exports = { CLASS_TABLE, outcome, median, classify, computeDora, renderDoraMarkdown, summarizeRuns };

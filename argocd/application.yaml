@@ -1,14 +1,17 @@
 # Registrada pelo scripts/bootstrap.sh (TARGET_REVISION substitui o placeholder).
+# O Argo CD segue o branch de ambiente env/sandbox, NÃO a main: só o job
+# promote do release escreve nele, com commit assinado (GPG). O AppProject
+# "sandbox" (argocd/project.yaml) recusa sincronizar commit sem essa assinatura.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: web
   namespace: argocd
 spec:
-  project: default
+  project: sandbox
   source:
     repoURL: https://github.com/thallesdaniell/esteira-agentica.git
-    targetRevision: main
+    targetRevision: env/sandbox
     path: deploy
   destination:
     server: https://kubernetes.default.svc
@@ -17,5 +20,3 @@ spec:
     automated:
       prune: true
       selfHeal: true
-    syncOptions:
-      - CreateNamespace=true

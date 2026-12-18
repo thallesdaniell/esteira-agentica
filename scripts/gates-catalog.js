@@ -135,7 +135,7 @@ const GATES = {
     stage: 'pr',
     blocking: true,
     criterion:
-      'kubeconform válido (strict) e conftest/OPA sem violação: limits de CPU e memória, runAsNonRoot, imagem sem tag latest',
+      'kubeconform válido (strict) e conftest/OPA sem violação: limits de CPU e memória, runAsNonRoot, imagem só ghcr.io/thallesdaniell/esteira-agentica por digest (sha256)',
     tool: 'kubeconform + conftest',
     versionCmd: ['conftest', '--version'],
     steps: [

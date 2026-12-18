@@ -24,9 +24,9 @@ test('combineSteps: pior status vence e valores somam', () => {
   assert.equal(combineSteps([{ status: 'error', value: null }]).display, 'ferramenta falhou');
 });
 
-test('buildReport segue o schema 1.0', () => {
+test('buildReport segue o schema 1.1', () => {
   const r = buildReport({ id: 'G2', gate, result: { status: 'fail', value: 1, display: '1 erro', errors: ['a.js:3:1 eqeqeq'] }, ctx, ...times, toolVersion: 'v9', logFile: 'gates-report/G2.log' });
-  assert.equal(r.schema_version, '1.0');
+  assert.equal(r.schema_version, '1.1');
   assert.equal(r.gate, 'G2');
   assert.equal(r.status, 'fail');
   assert.equal(r.criterion, 'zero erros');
@@ -36,6 +36,17 @@ test('buildReport segue o schema 1.0', () => {
   assert.equal(r.duration_ms, 1500);
   assert.equal(r.context.pr, 7);
   assert.equal(r.context.run_attempt, 2);
+  assert.equal(r.context.source_commit, r.context.commit);
+  assert.equal(r.context.deploy_commit, null);
+  const g9 = buildReport({ id: 'G9', gate, result: { status: 'pass', value: 0 }, ctx: { ...ctx, sourceCommit: 'src', deployCommit: 'env' }, ...times });
+  assert.deepEqual([g9.context.source_commit, g9.context.deploy_commit], ['src', 'env']);
+});
+
+test('runContext lê GATE_SOURCE_COMMIT e GATE_DEPLOY_COMMIT (e2e)', () => {
+  const c = runContext({ GITHUB_SHA: 'env', GATE_SOURCE_COMMIT: 'src', GATE_DEPLOY_COMMIT: 'env' });
+  assert.deepEqual([c.commit, c.sourceCommit, c.deployCommit], ['src', 'src', 'env']);
+  const pr = runContext({ GITHUB_SHA: 'merge', GATE_COMMIT: 'head' });
+  assert.deepEqual([pr.commit, pr.sourceCommit, pr.deployCommit], ['head', 'head', null]);
 });
 
 test('buildReport: gate que só avisa nunca falha e pass não tem assinatura', () => {

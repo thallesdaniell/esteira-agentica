@@ -15,10 +15,12 @@ Escrito por [`scripts/learning-append.js`](../scripts/learning-append.js); a ló
 
 | Campo | Descrição |
 |---|---|
-| `schema_version` | `"1.0"` |
+| `schema_version` | `"1.1"` (1.1 adicionou `source_commit`, `deploy_commit`, `started_at`, `aborted_at`, `restored_at`) |
 | `kind` | `gate` ou `deploy` |
 | `date` | ISO-8601 de quando a linha foi gerada |
-| `repository`, `commit`, `pr`, `workflow`, `stage` | contexto do run |
+| `repository`, `commit`, `pr`, `workflow`, `stage` | contexto do run (`commit` = o código; mantido por compatibilidade) |
+| `source_commit` | o código: commit da `main` (ou do PR) que os gates avaliaram |
+| `deploy_commit` | o commit de promoção em `env/sandbox` (o que o Argo CD aplicou). `null` quando o evento não foi promovido (PR, release bloqueado) |
 | `run_id`, `run_attempt` | `run_attempt > 1` indica rerun (útil para detectar testes instáveis) |
 | `gate` | `G1`…`G9`, `W1`…`W3` (deploy usa `G9`) |
 | `blocking` | se o gate bloqueia |
@@ -26,7 +28,22 @@ Escrito por [`scripts/learning-append.js`](../scripts/learning-append.js); a ló
 | `measured_value` | o `measured.value` do gate (deploy: taxa de erro máxima no canary) |
 | `error_signature` | hash da mensagem normalizada (ver abaixo); `null` quando passou |
 | `log_url` | link do log do job |
-| `deployment_id`, `image` | só em `deploy` |
+| `deployment_id`, `image` | só em `deploy` (`image` por digest) |
+| `started_at` | só em `deploy`: quando a versão nova começou a receber tráfego (início do canary) |
+| `aborted_at` | só em rollback: `status.abortedAt` do Rollout (a análise G9 reprovou) |
+| `restored_at` | só em rollback: rollback concluído (estável com todas as réplicas prontas, canary zerado), lido do status do Rollout/ReplicaSets a cada 2 s. Tempo de restauração (DORA) = `restored_at - started_at` |
+
+### Ligação entre as linhas do mesmo evento
+
+Num release que chega ao cluster, todas as linhas têm o mesmo `source_commit` (o SHA da `main`) e o
+mesmo `deploy_commit` (o commit assinado em `env/sandbox`):
+- gates G1-G8 do release: gravadas pelo job `learning` do `release.yml` no fim do run, já com o
+  `deploy_commit` do promote (`null` se o release foi bloqueado);
+- G9 e a linha de `deploy`: gravadas pelo e2e, que lê `source_commit` do `promotion.json`.
+
+```bash
+git show origin/learning-data:data/gates.jsonl | jq -c 'select(.deploy_commit=="<sha env/sandbox>") | {gate,status,source_commit}'
+```
 
 ## Assinatura do erro
 
@@ -54,5 +71,5 @@ estado mais novo, nunca acontece conflito de merge no fim do arquivo.
 ```bash
 git fetch origin learning-data
 git show origin/learning-data:data/gates.jsonl | jq -c 'select(.status=="fail") | {gate, error_signature, pr, run_attempt}'
-git show origin/learning-data:data/deploys.jsonl | jq -c '{date, status, measured_value, deployment_id}'
+git show origin/learning-data:data/deploys.jsonl | jq -c '{date, status, measured_value, deployment_id, source_commit, deploy_commit, restored_at}'
 ```
