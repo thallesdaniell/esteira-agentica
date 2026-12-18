@@ -95,8 +95,13 @@ merge. Quem bloqueia é o release (para publicar) e o Argo CD (para aplicar).
   Application, o último sync aplicado ainda na promoção assinada e os `limits` ainda no Rollout do
   cluster. Depois devolve o branch ao commit assinado (`--force-with-lease`). Evidência:
   `unsigned.json` e `unsigned-application-status.yaml` no artifact `gates-report-deploy`.
-- **Merge na `main` com manifest reprovado**: G7 falha no release, o job de imagem nem roda, o
-  promote é pulado e `env/sandbox` não muda.
+  Run: [50277969876](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50277969876).
+- **Merge na `main` com manifest reprovado** (o cenário do QA, PR #8): G7 falha no release, o job de
+  imagem nem roda, o promote é pulado e `env/sandbox` não muda
+  ([release 50278772444](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50278772444)). Apontar o e2e direto para o SHA ruim da `main`
+  (o segundo passo do QA) também não aplica nada: o Argo CD recusa a revisão
+  (`signed with key not in keyring`; o merge é assinado pelo GitHub, não pelo release)
+  ([e2e 50280546340](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50280546340)).
 
 ### Risco residual (conta gratuita) e recomendação para a empresa
 

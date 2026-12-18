@@ -196,6 +196,16 @@ Para rodar à mão: `GITHUB_REPOSITORY=thallesdaniell/esteira-agentica GH_TOKEN=
 | Deploy com `FAULT_RATE=0.6` abortado pela análise, com rollback automático e Deployment `failure` | e2e-cluster [50203992290](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50203992290) |
 | Métricas DORA | [docs/dora.md](docs/dora.md) |
 
+### Correção da reprovação (teste 5): branch de ambiente assinado
+
+| O que | Onde |
+|---|---|
+| (a) Commit **sem assinatura** com push direto em `env/sandbox` (Rollout sem `limits`) **não sincroniza**; o Argo CD mostra `ComparisonError: GIT/GPG: Failed verifying revision 184a046… unsigned (key_id=)` e os `limits` continuam no cluster | e2e-cluster `unsigned` [50277969876](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50277969876) (`unsigned.json` no artifact `gates-report-deploy`) |
+| (b) Cenário do QA: merge na `main` com `deploy/` sem limits (PR [#8](https://github.com/thallesdaniell/esteira-agentica/pull/8), vermelho no G7) | release [50278772444](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50278772444): G7 reprova, `imagem + G8`, `promote` e `deploy` pulados, `env/sandbox` continua em `3ee8287` |
+| (b) Segundo passo do QA: e2e apontado direto para o SHA ruim da `main` (`92b0825`) | e2e-cluster [50280546340](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50280546340): o Argo CD recusa (`signed with key not in keyring (key_id=B5690EEEBB952194)`, a assinatura do próprio GitHub no merge), nada é aplicado (`health=Missing`) |
+| (c) Deploy completo verde depois da mudança: G1-G7 → imagem/G8 → push por digest → promote assinado `5c07e30` → canary 20/50/100 aprovado pela análise | release [50279232668](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50279232668) (PR [#9](https://github.com/thallesdaniell/esteira-agentica/pull/9)); primeira promoção (sem canary) no release [50277118795](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50277118795) (PR [#7](https://github.com/thallesdaniell/esteira-agentica/pull/7)) |
+| Incidente com rollback e `restored_at` (tempo de restauração 0,7 min; abort às 11:01:59, restaurado às 11:02:03) | e2e-cluster `incident` [50281090895](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50281090895), Deployment 8660984322 |
+
 ## Minutos de Actions
 
 Conta gratuita, repositório privado: 2.000 min/mês. O GitHub cobra cada job arredondado para cima
@@ -205,10 +215,11 @@ em minutos. Medição real (ver [runs](https://github.com/thallesdaniell/esteira
 | Execução | Jobs (duração real) | Minutos faturados | Run medido |
 |---|---|---|---|
 | `pr` (G1-G7 + W3) | 1 job, 28-51 s | **1** | [50201299291](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50201299291), [50204057524](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50204057524) |
-| `release` com canary | gates 28 s + imagem/G8 90 s + promote 10 s + e2e canary 303 s | **10** (1 + 2 + 1 + 6) | [50202975533](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50202975533) |
-| `release` primeiro deploy (sem canary) | 46 s + 119 s + 11 s + 133 s | **7** | [50201522864](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50201522864) |
-| `release` bloqueado por gate | gates + imagem (promote e e2e pulados) | **3** | [50202536609](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50202536609) |
-| `e2e-cluster` incident (manual) | 1 job, 187 s | **4** | [50203992290](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50203992290) |
+| `release` com canary | gates 38 s + imagem/G8 76 s + promote 16 s + learning 13 s + e2e canary 287 s | **10** (1 + 2 + 1 + 1 + 5) | [50279232668](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50279232668) |
+| `release` primeira promoção (sem canary) | 38 s + 66 s + 15 s + 14 s + 131 s | **8** | [50277118795](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50277118795) |
+| `release` bloqueado por gate | gates + learning (imagem, promote e e2e pulados: a imagem agora depende de G1-G7) | **2** (antes 3) | [50278772444](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50278772444) |
+| `e2e-cluster` unsigned (manual) | 1 job, 207 s | **4** | [50277969876](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50277969876) |
+| `e2e-cluster` incident (manual) | 1 job, 192 s | **4** | [50281090895](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50281090895) |
 | `e2e-cluster` smoke sem release publicado | 1 job, 8 s | **1** | [50201522760](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50201522760) |
 | `dora` (diário) | 1 job, < 1 min | **1** (~30/mês) | ver Actions → dora |
 
