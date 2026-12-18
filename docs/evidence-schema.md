@@ -1,0 +1,68 @@
+# Schema da evidência dos gates (v1.0)
+
+Cada gate grava `gates-report/<gate>.json`. O formato é **estável**: é a entrada da IA na Entrega 2.
+Mudanças incompatíveis exigem subir `schema_version` (`1.x` só adiciona campos).
+
+Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). O G9 é gerado por
+[`scripts/g9-report.js`](../scripts/g9-report.js) com os mesmos campos.
+
+## Campos
+
+| Campo | Tipo | Descrição |
+|---|---|---|
+| `schema_version` | string | `"1.0"` |
+| `gate` | string | `G1`…`G9`, `W1`…`W3` |
+| `name` | string | nome curto do gate |
+| `stage` | string | `pr`, `release`, `deploy` ou `local` |
+| `blocking` | bool | `true` se o gate pode bloquear |
+| `status` | string | `pass`, `fail` (bloqueante reprovado), `warn` (só avisa), `error` (a ferramenta falhou: bloqueia), `skip` |
+| `criterion` | string | critério de aprovação, igual ao de `docs/gates.md` |
+| `measured.value` | number \| null | valor medido, comparável entre runs (ex.: `92.5` para cobertura, `0` erros, `0.48` de taxa de erro) |
+| `measured.unit` | string | unidade de `value` (`% linhas`, `erros`, `segredos`…) |
+| `measured.display` | string | resumo legível (ex.: `"57/58 testes passando"`) |
+| `tool.name` / `tool.version` | string | ferramenta e versão que mediram |
+| `errors` | string[] | até 50 achados normalizados por linha (regra + arquivo:linha). Segredos aparecem redigidos |
+| `error_signature` | string \| null | sha256 (16 hex) dos `errors` normalizados (sem números de linha, caminhos temporários, timestamps nem hashes). Igual entre runs para a mesma causa. `null` quando `pass` |
+| `log_url` | string \| null | link do log: URL do job no Actions (ou do run, se a API não responder) |
+| `log_file` | string | caminho do log bruto dentro do artifact (`gates-report/G1.log`) |
+| `context.repository` | string | `dono/repo` |
+| `context.commit` | string | SHA avaliado (no PR, o head do PR) |
+| `context.pr` | number \| null | número do PR |
+| `context.ref` | string | ref do evento |
+| `context.workflow` | string | nome do workflow |
+| `context.run_id` / `context.run_attempt` | number | identificam o run e a tentativa (rerun = `run_attempt > 1`) |
+| `context.image` | string \| null | imagem avaliada (G8, W1, W2, G9) |
+| `started_at` / `finished_at` | ISO-8601 | início e fim |
+| `duration_ms` | number | duração |
+| `analysis_steps` | object[] | **só no G9**: cada AnalysisRun com as medições de `error-rate` e `healthz` |
+
+## Exemplo (G6 reprovado)
+
+```json
+{
+  "schema_version": "1.0",
+  "gate": "G6",
+  "name": "Segredos",
+  "stage": "pr",
+  "blocking": true,
+  "status": "fail",
+  "criterion": "gitleaks sem nenhum achado (histórico git completo + árvore de trabalho)",
+  "measured": { "value": 2, "unit": "segredos", "display": "histórico: 1 segredo(s) encontrado(s); árvore: 1 segredo(s) encontrado(s)" },
+  "tool": { "name": "gitleaks", "version": "8.30.1" },
+  "errors": ["aws-access-token config/exemplo.env", "aws-access-token config/exemplo.env"],
+  "error_signature": "5f0c6a1e9b2d7c44",
+  "log_url": "https://github.com/thallesdaniell/esteira-agentica/actions/runs/123/job/456",
+  "log_file": "gates-report/G6.log",
+  "context": { "repository": "thallesdaniell/esteira-agentica", "commit": "…", "pr": 3, "ref": "refs/pull/3/merge", "workflow": "pr", "run_id": 123, "run_attempt": 1, "image": null },
+  "started_at": "2026-12-17T12:00:00.000Z",
+  "finished_at": "2026-12-17T12:00:01.200Z",
+  "duration_ms": 1200
+}
+```
+
+## Arquivos auxiliares no artifact
+
+- `<gate>.log`: comando, exit code, stdout e stderr de cada passo.
+- `summary.md`: a tabela publicada no job summary e no comentário do PR.
+- `gitleaks-git.json`, `gitleaks-dir.json` (redigidos), `sbom.spdx.json` (W1).
+- No deploy: `analysisruns.json`, `rollout-final.yaml`.

@@ -1,0 +1,244 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const p = require('./lib/parsers');
+const { checkLockfileLicenses } = require('./lib/licenses');
+
+/**
+ * Catálogo executável dos gates. É a fonte única usada pelos workflows de PR
+ * e de release e pelo `npm run gates` local. O catálogo humano fica em
+ * docs/gates.md; mudar um critério aqui exige mudar lá também.
+ *
+ * Cada passo (step) roda um comando e o parser transforma a saída em
+ * { status, value, display, errors }.
+ */
+
+const REPORT_DIR = process.env.GATES_REPORT_DIR || 'gates-report';
+const COVERAGE_MIN = 80;
+const IMAGE_MAX_MB = 150;
+const KUBECONFORM_CRDS =
+  'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json';
+
+const TEST_GLOB = 'test/**/*.test.js';
+
+const GATES = {
+  G1: {
+    name: 'Build e testes',
+    stage: 'pr',
+    blocking: true,
+    criterion: '100% dos testes de node --test passando (e pelo menos 1 teste)',
+    tool: 'node --test',
+    versionCmd: ['node', '--version'],
+    steps: [
+      {
+        cmd: ['node', '--test', '--test-reporter=tap', TEST_GLOB],
+        parse: (r) => p.parseNodeTestTap(r.stdout),
+      },
+    ],
+    unit: '% testes passando',
+  },
+  G2: {
+    name: 'Lint',
+    stage: 'pr',
+    blocking: true,
+    criterion: 'eslint sem nenhum erro',
+    tool: 'eslint',
+    versionCmd: ['npx', '--no-install', 'eslint', '--version'],
+    steps: [
+      {
+        cmd: ['npx', '--no-install', 'eslint', '.', '--format', 'json'],
+        parse: (r) => p.parseEslint(r.stdout),
+      },
+    ],
+    unit: 'erros',
+  },
+  G3: {
+    name: 'Cobertura',
+    stage: 'pr',
+    blocking: true,
+    criterion: `cobertura de linhas >= ${COVERAGE_MIN}% (src/ e scripts/lib/)`,
+    tool: 'node --test --experimental-test-coverage',
+    versionCmd: ['node', '--version'],
+    steps: [
+      {
+        cmd: [
+          'node',
+          '--test',
+          '--experimental-test-coverage',
+          '--test-coverage-include=src/**/*.js',
+          '--test-coverage-include=scripts/lib/**/*.js',
+          '--test-reporter=tap',
+          TEST_GLOB,
+        ],
+        parse: (r) => p.parseNodeCoverage(r.stdout, COVERAGE_MIN),
+      },
+    ],
+    unit: '% linhas',
+  },
+  G4: {
+    name: 'SAST',
+    stage: 'pr',
+    blocking: true,
+    criterion: 'Semgrep (regras p/javascript) com zero achados de severidade ERROR',
+    tool: 'semgrep',
+    versionCmd: ['semgrep', '--version'],
+    steps: [
+      {
+        cmd: ['semgrep', 'scan', '--config', 'p/javascript', '--json', '--metrics=off', '--quiet', '--disable-version-check'],
+        parse: (r) => p.parseSemgrep(r.stdout),
+      },
+    ],
+    unit: 'achados ERROR',
+  },
+  G5: {
+    name: 'Dependências',
+    stage: 'pr',
+    blocking: true,
+    criterion: 'npm audit --audit-level=high sem achados high ou critical',
+    tool: 'npm audit',
+    versionCmd: ['npm', '--version'],
+    steps: [
+      {
+        cmd: ['npm', 'audit', '--audit-level=high', '--json'],
+        parse: (r) => p.parseNpmAudit(r.stdout),
+      },
+    ],
+    unit: 'vulnerabilidades high/critical',
+  },
+  G6: {
+    name: 'Segredos',
+    stage: 'pr',
+    blocking: true,
+    criterion: 'gitleaks sem nenhum achado (histórico git completo + árvore de trabalho)',
+    tool: 'gitleaks',
+    versionCmd: ['gitleaks', 'version'],
+    steps: [
+      {
+        label: 'histórico',
+        cmd: ['gitleaks', 'git', '--no-banner', '--redact', '--exit-code', '0', '--report-format', 'json', '--report-path', `${REPORT_DIR}/gitleaks-git.json`, '.'],
+        parse: () => p.parseGitleaks(readOr(`${REPORT_DIR}/gitleaks-git.json`)),
+      },
+      {
+        label: 'árvore',
+        cmd: ['gitleaks', 'dir', '--no-banner', '--redact', '--exit-code', '0', '--report-format', 'json', '--report-path', `${REPORT_DIR}/gitleaks-dir.json`, '.'],
+        parse: () => p.parseGitleaks(readOr(`${REPORT_DIR}/gitleaks-dir.json`)),
+      },
+    ],
+    unit: 'segredos',
+  },
+  G7: {
+    name: 'Manifests e política',
+    stage: 'pr',
+    blocking: true,
+    criterion:
+      'kubeconform válido (strict) e conftest/OPA sem violação: limits de CPU e memória, runAsNonRoot, imagem sem tag latest',
+    tool: 'kubeconform + conftest',
+    versionCmd: ['conftest', '--version'],
+    steps: [
+      {
+        label: 'kubeconform',
+        cmd: ['kubeconform', '-strict', '-summary', '-output', 'json', '-schema-location', 'default', '-schema-location', KUBECONFORM_CRDS, 'deploy/', 'argocd/'],
+        parse: (r) => p.parseKubeconform(r.stdout),
+      },
+      {
+        label: 'conftest verify',
+        cmd: ['conftest', 'verify', '--policy', 'policy/', '--no-color'],
+        parse: (r) => p.parseConftestVerify(r.stdout, r.code),
+      },
+      {
+        label: 'conftest test',
+        cmd: ['conftest', 'test', 'deploy/', '--policy', 'policy/', '--output', 'json', '--no-color'],
+        parse: (r) => p.parseConftest(r.stdout),
+      },
+    ],
+    unit: 'manifests inválidos + violações',
+  },
+  G8: {
+    name: 'Scan da imagem',
+    stage: 'release',
+    blocking: true,
+    needsImage: true,
+    criterion: 'Trivy sem vulnerabilidade CRITICAL ou HIGH com correção disponível',
+    tool: 'trivy',
+    versionCmd: ['trivy', '--version'],
+    steps: [
+      {
+        cmd: (ctx) => ['trivy', 'image', '--quiet', '--severity', 'CRITICAL,HIGH', '--ignore-unfixed', '--format', 'json', '--exit-code', '0', ctx.image],
+        parse: (r) => p.parseTrivy(r.stdout),
+      },
+    ],
+    unit: 'vulnerabilidades corrigíveis',
+  },
+  W1: {
+    name: 'SBOM',
+    stage: 'release',
+    blocking: false,
+    needsImage: true,
+    criterion: 'SBOM SPDX gerado com syft e anexado ao release (só avisa)',
+    tool: 'syft',
+    versionCmd: ['syft', 'version'],
+    steps: [
+      {
+        cmd: (ctx) => ['syft', 'scan', ctx.image, '-q', '-o', `spdx-json=${REPORT_DIR}/sbom.spdx.json`],
+        parse: () => p.parseSbom(readOr(`${REPORT_DIR}/sbom.spdx.json`)),
+      },
+    ],
+    unit: 'pacotes',
+  },
+  W2: {
+    name: 'Tamanho da imagem',
+    stage: 'release',
+    blocking: false,
+    needsImage: true,
+    criterion: `imagem com até ${IMAGE_MAX_MB} MB (só avisa)`,
+    tool: 'docker image inspect',
+    versionCmd: ['docker', '--version'],
+    steps: [
+      {
+        cmd: (ctx) => ['docker', 'image', 'inspect', ctx.image, '--format', '{{.Size}}'],
+        parse: (r) => p.parseImageSize(r.stdout, IMAGE_MAX_MB),
+      },
+    ],
+    unit: 'MB',
+  },
+  W3: {
+    name: 'Licenças',
+    stage: 'pr',
+    blocking: false,
+    criterion: 'todas as dependências (package-lock.json) com licença da lista permitida (só avisa)',
+    tool: 'scripts/lib/licenses.js',
+    steps: [
+      {
+        fn: () => checkLockfileLicenses(JSON.parse(readOr('package-lock.json', '{}'))),
+      },
+    ],
+    unit: 'pacotes fora da lista',
+  },
+  G9: {
+    name: 'Análise do canary',
+    stage: 'deploy',
+    blocking: true,
+    criterion: 'taxa de erro <= 5% e /healthz OK em cada passo do canary (20%, 50%, 100%); falha aborta e faz rollback',
+    tool: 'Argo Rollouts AnalysisTemplate + Prometheus',
+    steps: [], // executado pelo Argo Rollouts no cluster; evidência gerada por scripts/e2e.sh
+    unit: 'taxa de erro máxima observada',
+  },
+};
+
+const STAGE_GATES = {
+  pr: ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'W3'],
+  release: ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'W3'],
+  image: ['G8', 'W1', 'W2'],
+  local: ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'W3'],
+};
+
+function readOr(file, fallback = '') {
+  try {
+    return fs.readFileSync(path.resolve(file), 'utf8');
+  } catch {
+    return fallback;
+  }
+}
+
+module.exports = { GATES, STAGE_GATES, REPORT_DIR, COVERAGE_MIN, IMAGE_MAX_MB };

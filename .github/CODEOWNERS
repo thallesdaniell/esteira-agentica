@@ -1,0 +1,8 @@
+# Áreas sensíveis: exigem revisão humana do dono.
+# Observação: em repositório privado de conta gratuita o GitHub NÃO aplica
+# CODEOWNERS como regra obrigatória (exige branch protection, indisponível).
+# O arquivo continua útil: o dono é sugerido/solicitado como revisor
+# automaticamente e a regra fica pronta para quando o plano permitir.
+/deploy/   @thallesdaniell
+/.github/  @thallesdaniell
+/policy/   @thallesdaniell

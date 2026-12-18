@@ -1,0 +1,73 @@
+# Workflow reutilizável com os gates G1-G7 (+ W3). Chamado pelo pr.yml e,
+# de novo, pelo release.yml: no release ele é o PONTO DE BLOQUEIO, porque o
+# repositório privado em conta gratuita não tem branch protection.
+name: gates
+
+on:
+  workflow_call:
+    inputs:
+      stage:
+        description: pr ou release
+        type: string
+        required: true
+      pr:
+        type: string
+        default: ''
+      head_sha:
+        description: commit avaliado (head do PR); padrão github.sha
+        type: string
+        default: ''
+
+jobs:
+  gates:
+    name: G1-G7
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GATE_STAGE: ${{ inputs.stage }}
+      GATE_PR: ${{ inputs.pr }}
+      GATE_COMMIT: ${{ inputs.head_sha || github.sha }}
+      GATE_JOB_NAME: G1-G7
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # G6 varre o histórico completo
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Cache das ferramentas dos gates
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/esteira-tools
+          key: gate-tools-${{ runner.os }}-${{ hashFiles('scripts/install-tools.sh') }}
+      - name: Instalar ferramentas (versões fixadas)
+        run: scripts/install-tools.sh
+      - run: npm ci --no-audit --no-fund
+      - name: Rodar gates (nenhum derruba o job aqui; todos geram evidência)
+        run: node scripts/gate.js run-all --stage "$GATE_STAGE"
+      - name: Job summary
+        if: always()
+        run: node scripts/gate.js summary --title "Gates determinísticos (${{ inputs.stage }})"
+      - name: Commit status por gate
+        if: always()
+        continue-on-error: true
+        run: node scripts/gate.js statuses
+      - name: Comentário no PR
+        if: always() && inputs.pr != ''
+        continue-on-error: true
+        run: node scripts/gate.js comment
+      - name: Publicar evidência (artifact)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gates-report-${{ inputs.stage }}
+          path: gates-report/
+          retention-days: 30
+      - name: Dados de aprendizado (branch learning-data)
+        if: always()
+        continue-on-error: true
+        run: node scripts/learning-append.js gates
+      - name: Decisão (falha se algum gate bloqueante falhou)
+        run: node scripts/gate.js check

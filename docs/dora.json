@@ -1,0 +1,38 @@
+{
+  "generated_at": "2026-12-18T01:27:09.206Z",
+  "window_days": 30,
+  "totals": {
+    "deployments": 0,
+    "success": 0,
+    "failure": 0,
+    "rollback": 0,
+    "open_incident": null
+  },
+  "metrics": {
+    "deployment_frequency": {
+      "per_day": 0,
+      "per_week": 0,
+      "class": "sem dados"
+    },
+    "lead_time_for_changes": {
+      "median_hours": null,
+      "samples": 0,
+      "class": "sem dados"
+    },
+    "change_failure_rate": {
+      "ratio": null,
+      "percent": null,
+      "class": "sem dados"
+    },
+    "time_to_restore": {
+      "median_hours": null,
+      "median_minutes": null,
+      "samples": 0,
+      "class": "sem dados"
+    }
+  },
+  "events": [],
+  "lead_times": [],
+  "restores": [],
+  "pipeline": []
+}

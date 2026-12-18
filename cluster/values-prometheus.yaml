@@ -1,0 +1,22 @@
+# Só o servidor Prometheus: descobre os pods anotados com prometheus.io/scrape.
+alertmanager:
+  enabled: false
+kube-state-metrics:
+  enabled: false
+prometheus-node-exporter:
+  enabled: false
+prometheus-pushgateway:
+  enabled: false
+configmapReload:
+  prometheus:
+    enabled: false
+server:
+  global:
+    scrape_interval: 5s
+    scrape_timeout: 4s
+    evaluation_interval: 5s
+  retention: 1d
+  persistentVolume:
+    enabled: false
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }

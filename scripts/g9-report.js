@@ -1,0 +1,47 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Gera gates-report/G9.json (análise do canary) a partir das AnalysisRuns.
+ *
+ *   kubectl -n sandbox get analysisrun -o json > runs.json
+ *   node scripts/g9-report.js --runs runs.json --outcome success|failure [--since ISO]
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { GATES, REPORT_DIR } = require('./gates-catalog');
+const { buildReport } = require('./lib/report');
+const { runContext } = require('./lib/context');
+const { summarizeAnalysisRuns } = require('./lib/analysis');
+
+function arg(name, fallback) {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 ? process.argv[i + 1] : fallback;
+}
+
+const runsFile = arg('runs');
+const outcome = arg('outcome');
+const since = arg('since');
+const items = JSON.parse(fs.readFileSync(runsFile, 'utf8')).items || [];
+const runs = since ? items.filter((r) => Date.parse(r.metadata.creationTimestamp) >= Date.parse(since)) : items;
+const result = summarizeAnalysisRuns(runs, { outcome });
+
+const now = new Date().toISOString();
+const ctx = runContext(process.env, { stage: 'deploy' });
+const report = buildReport({
+  id: 'G9',
+  gate: GATES.G9,
+  result,
+  ctx,
+  startedAt: since || now,
+  finishedAt: now,
+  toolVersion: process.env.ROLLOUTS_VERSION || null,
+  logFile: path.join(REPORT_DIR, 'G9.log'),
+});
+report.analysis_steps = result.steps;
+fs.mkdirSync(REPORT_DIR, { recursive: true });
+fs.writeFileSync(path.join(REPORT_DIR, 'G9.json'), JSON.stringify(report, null, 2) + '\n');
+fs.writeFileSync(path.join(REPORT_DIR, 'G9.log'), JSON.stringify(result.steps, null, 2) + '\n');
+console.log(`G9 ${report.status}: ${report.measured.display}`);
+process.stdout.write(`G9_VALUE=${report.measured.value === null ? '' : report.measured.value}\n`);

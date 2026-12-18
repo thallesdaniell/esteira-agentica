@@ -1,0 +1,99 @@
+# E2E no kind com o MESMO scripts/bootstrap.sh do ambiente local.
+# Para poupar minutos (repo privado, 2.000 min/mês) roda só:
+#  - manualmente (workflow_dispatch): canary, incident (FAULT_RATE alto) ou smoke;
+#  - chamado pelo release.yml depois do commit do novo tag (o push feito com
+#    GITHUB_TOKEN não dispara outros workflows, por isso a chamada direta);
+#  - em push na main que mude a infraestrutura do sandbox (smoke).
+name: e2e-cluster
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: canary (base -> alvo), incident (FAULT_RATE alto, espera rollback) ou smoke
+        type: choice
+        options: [canary, incident, smoke]
+        default: canary
+      target_ref:
+        description: commit/branch alvo
+        type: string
+        default: main
+      base_ref:
+        description: versão estável (canary); vazio = alvo^
+        type: string
+        default: ''
+      fault_rate:
+        description: FAULT_RATE do cenário incident
+        type: string
+        default: '0.6'
+      record:
+        description: registrar GitHub Deployment e learning-data
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      scenario:
+        type: string
+        default: canary
+      target_ref:
+        type: string
+        required: true
+      base_ref:
+        type: string
+        default: ''
+      record:
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - scripts/bootstrap.sh
+      - scripts/e2e.sh
+      - cluster/**
+      - argocd/**
+      - .github/workflows/e2e-cluster.yml
+
+permissions:
+  contents: write     # branch incident/<run> e learning-data
+  deployments: write  # registro do deploy (DORA)
+  packages: read      # imagePullSecret do GHCR
+  actions: read
+
+concurrency:
+  group: e2e-cluster
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: kind + Argo CD + Rollouts (${{ inputs.scenario || 'smoke' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Cache dos charts Helm
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/helm
+          key: helm-${{ hashFiles('scripts/bootstrap.sh') }}
+      - name: E2E
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+          SCENARIO: ${{ inputs.scenario || 'smoke' }}
+          TARGET_REF: ${{ inputs.target_ref || github.sha }}
+          BASE_REF: ${{ inputs.base_ref }}
+          FAULT_RATE: ${{ inputs.fault_rate || '0.6' }}
+          RECORD: ${{ (inputs.record && (inputs.scenario || 'smoke') != 'smoke') && '1' || '0' }}
+        run: scripts/e2e.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: gates-report-deploy
+          path: gates-report/
+          retention-days: 30
+          if-no-files-found: ignore

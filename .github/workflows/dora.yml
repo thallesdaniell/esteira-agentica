@@ -1,0 +1,51 @@
+name: dora
+
+on:
+  schedule:
+    - cron: '17 9 * * *' # diário, 06:17 BRT
+  workflow_dispatch:
+
+permissions:
+  contents: write      # commit de docs/dora.md e docs/dora.json
+  deployments: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: dora
+  cancel-in-progress: true
+
+jobs:
+  dora:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Calcular métricas DORA
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/dora.js --window 30 --out docs
+          cat docs/dora.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dora
+          path: docs/dora.*
+      - name: Commitar relatório (só docs/dora.*)
+        run: |
+          git config user.name "esteira-bot"
+          git config user.email "esteira-bot@users.noreply.github.com"
+          git add docs/dora.md docs/dora.json
+          if git diff --cached --quiet; then echo "sem mudanças"; exit 0; fi
+          git commit --quiet -m "docs: atualiza métricas DORA (run ${GITHUB_RUN_ID})"
+          for attempt in 1 2 3 4 5; do
+            git push --quiet origin HEAD:main && exit 0
+            git pull --quiet --rebase origin main
+            sleep $((attempt * 2))
+          done
+          exit 1
