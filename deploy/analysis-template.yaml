@@ -16,8 +16,6 @@ spec:
       failureLimit: 0
       consecutiveErrorLimit: 3
       successCondition: result[0] <= 0.05
-      failureCondition: "false"
-      inconclusiveLimit: 3
       provider:
         prometheus:
           address: http://prometheus-server.monitoring.svc.cluster.local
