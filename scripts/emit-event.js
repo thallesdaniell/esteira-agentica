@@ -8,10 +8,12 @@
  *   emit-event.js run-finished --workflow pr.yml --conclusion success|failure|... [--started-at iso | --duration-s N] [--jobs k=v,...]
  *   emit-event.js deploy-started --deploy-id id --source-commit sha --deploy-commit sha [--version v] [--image ref] [--scenario s]
  *   emit-event.js canary --deploy-id id --source-commit sha --runs analysisruns.json [--since iso]
- *   emit-event.js rollback --deploy-id id --source-commit sha --error-rate 0.4 --from v --to v [--threshold 0.05]
- *                          [--restored-at iso] [--aborted-at iso] [--started-at iso] [--reason txt]
+ *   emit-event.js rollback --deploy-id id --source-commit sha --from v --to v [--threshold 0.05] [--aborted-at iso]
  *   emit-event.js deploy-finished --deploy-id id --source-commit sha --result success|failure|aborted
  *                          [--lead-time-s N | --lead-time auto] [--started-at iso] [--restored-at iso]
+ *                          [--error-rate N] [--rollback]   (--rollback: aponta para o deploy.rollback deste run)
+ *   emit-event.js argo-context --deploy-id id --source-commit sha --deploy-commit sha [--stable-commit sha]
+ *                          (imprime o "context" do Argo Rollouts notifications, com o mesmo repo/workflow/run do runner)
  *                          [--github-deployment-id N] [--error-rate x] [--version v]
  *   emit-event.js resend [--dir events-pending]
  *   emit-event.js deploy-id --run-id N --deploy-commit sha        (imprime o deployid)
@@ -124,29 +126,24 @@ async function build(command, args, env) {
       const c = deployCtx();
       need(args, 'runs');
       const steps = ev.canaryStepsFromAnalysisRuns(JSON.parse(fs.readFileSync(args.runs, 'utf8')), { since: str(args.since) });
-      return Promise.all(steps.map(({ time, ...data }) => ev.shared.canaryStep({ ctx: c, time, subject: args['source-commit'], data })));
+      // o fato (mesmo corpo que o Argo Rollouts notifications manda) + a medição do runner, que aponta para ele
+      const out = await Promise.all(
+        steps.map(async ({ time, ...m }) => [
+          await ev.shared.canaryStep({ ctx: c, time, subject: args['source-commit'], data: m }),
+          await ev.shared.canaryMeasured({ ctx: c, time, subject: args['source-commit'], data: m }),
+        ]),
+      );
+      return out.flat();
     }
     case 'rollback': {
       const c = deployCtx();
       need(args, 'from', 'to');
-      const rate = num(args['error-rate']);
       return [
         await ev.shared.rollback({
           ctx: c,
-          time: iso(args['restored-at']) || new Date(),
+          time: iso(args['aborted-at']) || new Date(),
           subject: args['source-commit'],
-          data: {
-            trigger: 'G9',
-            error_rate: rate === null ? null : Math.min(1, Math.max(0, rate)),
-            threshold: num(args.threshold) ?? ev.shared.ERROR_RATE_LIMIT,
-            from_version: args.from,
-            to_version: args.to,
-            restored_at: iso(args['restored-at']),
-            aborted_at: iso(args['aborted-at']),
-            started_at: iso(args['started-at']),
-            reason: str(args.reason) ? args.reason.slice(0, 2000) : undefined,
-            observed_by: 'e2e',
-          },
+          data: { trigger: 'G9', threshold: num(args.threshold) ?? ev.shared.ERROR_RATE_LIMIT, from_version: args.from, to_version: args.to },
         }),
       ];
     }
@@ -177,6 +174,7 @@ async function build(command, args, env) {
             source_commit: args['source-commit'],
             github_deployment_id: num(args['github-deployment-id']),
             log_url: ev.runUrl(env),
+            rollback_event_id: args.rollback ? await ev.shared.rollbackId(c) : undefined,
             observed_by: 'e2e',
           },
         }),
@@ -194,6 +192,11 @@ async function main(argv = process.argv.slice(2), env = process.env) {
     if (command === 'deploy-id') {
       need(args, 'run-id', 'deploy-commit');
       process.stdout.write(ev.shared.deployId(args['run-id'], args['deploy-commit']));
+      return 0;
+    }
+    if (command === 'argo-context') {
+      need(args, 'deploy-id', 'source-commit', 'deploy-commit');
+      process.stdout.write(ev.argoContext(ev.eventContext(env), args));
       return 0;
     }
     if (command === 'resend') {

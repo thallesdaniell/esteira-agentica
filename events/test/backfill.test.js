@@ -20,10 +20,13 @@ describe('backfill (learning-data + GitHub Deployments)', () => {
 
   it('aparece no dashboard: linha do tempo do rollback histórico com a taxa que disparou', async () => {
     const cookie = await login();
-    const rb = events.find((e) => e.type === 'deploy.rollback' && e.data.restored_at);
-    const t = await (await call(`/api/deploys/${rb.deployid}`, { headers: { cookie } })).json();
+    const fin = events.find((e) => e.type === 'deploy.finished' && e.data.result === 'aborted' && e.data.restored_at);
+    const t = await (await call(`/api/deploys/${fin.deployid}`, { headers: { cookie } })).json();
     expect(t.deploy).toMatchObject({ result: 'aborted', rollback: true });
     expect(t.deploy.max_error_rate).toBeGreaterThan(0.05);
+    const rb = t.timeline.find((e) => e.type === 'deploy.rollback');
+    expect(rb.outcome).toMatchObject({ restored_at: fin.data.restored_at, finished_id: fin.id });
+    expect(fin.data.rollback_event_id).toBe(rb.id);
     expect(t.timeline.filter((e) => e.data.stage === 'deploy').every((e) => t.timeline.some((x) => x.type === 'deploy.finished' && x.runid === e.runid))).toBe(true);
     expect(t.timeline.map((e) => e.type)).toEqual(expect.arrayContaining(['deploy.started', 'deploy.rollback', 'deploy.finished']));
   });

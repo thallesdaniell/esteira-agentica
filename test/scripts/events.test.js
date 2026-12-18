@@ -46,7 +46,8 @@ function fakeBase(statuses = [202]) {
       received.push({ auth: req.headers.authorization, url: req.url, body: JSON.parse(body || 'null') });
       res.writeHead(status, { 'content-type': 'application/json' });
       const n = Array.isArray(received.at(-1).body) ? received.at(-1).body.length : 1;
-      res.end(JSON.stringify(status < 300 ? { accepted: n, written: n, ignored: 0 } : { error: 'x', field: 'data.gate' }));
+      const conflict = { error: 'id já gravado com outro conteúdo', accepted: n, written: n - 1, ignored: 0, conflicts: [{ index: 0, id: 'abc', type: 'pipeline.gate.finished' }] };
+      res.end(JSON.stringify(status < 300 ? { accepted: n, written: n, ignored: 0 } : status === 409 ? conflict : { error: 'x', field: 'data.gate' }));
     });
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, received, url: `http://127.0.0.1:${server.address().port}` })));
@@ -223,6 +224,25 @@ test('CLI resend contra uma base local (processo separado)', async () => {
   assert.match(out, /reenvio: 1 evento\(s\) de 1 arquivo\(s\); pendentes: 0/);
 });
 
+test('409 (id com outro conteúdo): sem retry, sem pendente, aviso no summary; no reenvio o arquivo sai da fila', async () => {
+  const dir = tmp();
+  const summaryFile = path.join(dir, 'summary.md');
+  const lines = [];
+  const base = await fakeBase([409]);
+  const e = await ev.gateEventFromReport(report('G1', 'pass'));
+  const r = await ev.deliver([e], { env: { EVENTS_URL: base.url, EVENTS_TOKEN: 't', EVENTS_PENDING_DIR: dir, GITHUB_STEP_SUMMARY: summaryFile }, log: { log: (m) => lines.push(m) } });
+  assert.deepEqual([r.ok, r.conflict, r.conflicts], [false, true, ['pipeline.gate.finished abc']]);
+  assert.equal(base.received.length, 1); // não repete
+  assert.equal(ev.listNdjson(dir).length, 0); // não vira pendente
+  assert.match(lines.join('\n'), /::warning title=eventos \(events\)::1 evento\(s\) recusado\(s\) por conflito de id/);
+  assert.match(fs.readFileSync(summaryFile, 'utf8'), /event_repeats/);
+
+  ev.writePending([e], { dir, label: 'gates', env: {} });
+  const r2 = await ev.resendDir(dir, { env: { EVENTS_URL: base.url, EVENTS_TOKEN: 't', EVENTS_RETRIES: '1' }, log: quiet });
+  base.server.close();
+  assert.deepEqual([r2.failed.length, r2.conflicts, ev.listNdjson(dir).length], [0, 1, 0]);
+});
+
 test('deliver: envia quando a base responde; evento fora do schema vai para NDJSON separado', async () => {
   const dir = tmp();
   const up = await fakeBase([202]);
@@ -254,16 +274,24 @@ test('emit-event: deploy-started, canary, rollback e deploy-finished (dry-run) p
   const all = [
     ...run('deploy-started', '--deploy-id', id, '--source-commit', SHA, '--deploy-commit', D, '--image', `ghcr.io/x@sha256:${'e'.repeat(64)}`),
     ...run('canary', '--deploy-id', id, '--source-commit', SHA, '--runs', runs),
-    ...run('rollback', '--deploy-id', id, '--source-commit', SHA, '--error-rate', '0.4', '--from', 'a', '--to', 'b', '--restored-at', '2026-12-18T11:02:03Z', '--aborted-at', '?'),
+    ...run('rollback', '--deploy-id', id, '--source-commit', SHA, '--from', 'a', '--to', 'b', '--aborted-at', '2026-12-18T11:01:59Z'),
     ...run('deploy-finished', '--deploy-id', id, '--source-commit', SHA, '--result', 'success', '--lead-time-s', '600', '--started-at', '2026-12-18T11:00:00Z', '--github-deployment-id', '123'),
+    ...run('deploy-finished', '--deploy-id', id, '--source-commit', SHA, '--result', 'aborted', '--error-rate', '0.4', '--restored-at', '2026-12-18T11:02:03Z', '--rollback'),
   ];
   for (const e of all) assert.deepEqual(validate(e), { ok: true }, e.type);
   assert.equal(all[0].data.image_digest, `sha256:${'e'.repeat(64)}`);
   assert.equal(all[0].source, 'https://github.com/dono/esteira/actions/workflows/release.yml');
-  assert.equal(all[1].data.error_rate, 0.01);
-  assert.equal(all[2].data.aborted_at, null);
-  assert.equal(all[3].data.lead_time_s, 600);
-  assert.equal(all[3].data.github_deployment_id, 123);
+  // canary: o fato (mesmo corpo que o Argo manda) + a medição do runner, que aponta para ele
+  assert.deepEqual([all[1].type, all[2].type], ['deploy.canary.step', 'deploy.canary.measured']);
+  assert.deepEqual(all[1].data, { step: 1, weight: 20, analysis_status: 'successful', threshold: 0.05 });
+  assert.equal(all[2].data.error_rate, 0.01);
+  assert.equal(all[2].data.step_event_id, all[1].id);
+  assert.deepEqual(all[3].data, { trigger: 'G9', threshold: 0.05, from_version: 'a', to_version: 'b' });
+  assert.equal(all[3].time, '2026-12-18T11:01:59.000Z');
+  assert.equal(all[4].data.lead_time_s, 600);
+  assert.equal(all[4].data.github_deployment_id, 123);
+  assert.equal(all[4].data.rollback_event_id, undefined);
+  assert.deepEqual([all[5].data.rollback_event_id, all[5].data.error_rate, all[5].data.restored_at], [all[3].id, 0.4, '2026-12-18T11:02:03.000Z']);
   assert.equal(all.every((e) => e.deployid === id), true);
 });
 
@@ -274,6 +302,8 @@ test('learning-append.js agora grava na base (delegando ao emit-event)', () => {
   const evs = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(evs.map((e) => e.type), ['deploy.rollback', 'deploy.finished']);
   assert.equal(evs[1].data.result, 'aborted');
+  assert.equal(evs[1].data.rollback_event_id, evs[0].id);
+  assert.deepEqual([evs[1].data.error_rate, evs[1].data.restored_at], [0.3, '2026-12-18T11:00:00.000Z']);
   assert.equal(evs[1].deployid, `9-${'d'.repeat(12)}`);
   for (const e of evs) assert.deepEqual(validate(e), { ok: true });
   assert.equal(la('deploy', '--status', 'x').status, 2);
@@ -294,7 +324,7 @@ test('contexto do run e utilitários', () => {
   assert.equal(ev.splitValid([{}]).invalid.length, 1);
 });
 
-test('docs/events.md: todo exemplo JSON passa no schema e cobre os seis tipos', () => {
+test('docs/events.md: todo exemplo JSON passa no schema e cobre todos os tipos', () => {
   const md = fs.readFileSync(path.join(root, 'docs/events.md'), 'utf8');
   const blocks = [...md.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
   assert.deepEqual(blocks.map((e) => e.type).sort(), schema.properties.type.enum.slice().sort());

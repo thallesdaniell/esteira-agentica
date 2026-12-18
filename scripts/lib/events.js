@@ -146,11 +146,30 @@ function canaryStepsFromAnalysisRuns(list, { since } = {}) {
         healthz,
         threshold: shared.ERROR_RATE_LIMIT,
         analysis_run: run.metadata.name,
-        observed_by: 'e2e',
         time: (run.status && run.status.completedAt) || run.metadata.creationTimestamp,
       },
     ];
   });
+}
+
+/**
+ * "context" do Argo Rollouts notifications (YAML), com repo/workflow/run/tentativa
+ * tirados do MESMO eventContext que o runner usa: só assim os eventos das duas
+ * fontes têm o mesmo source/runid/runattempt e, portanto, o mesmo corpo.
+ */
+function argoContext(ctx, args) {
+  const q = (v) => JSON.stringify(v === undefined || v === null ? '' : String(v));
+  return [
+    `deployId: ${q(args['deploy-id'])}`,
+    `runId: ${q(ctx.runId)}`,
+    `runAttempt: ${q(ctx.runAttempt)}`,
+    `repository: ${q(ctx.repository)}`,
+    `workflow: ${q(ctx.workflow)}`,
+    `sourceCommit: ${q(args['source-commit'])}`,
+    `deployCommit: ${q(args['deploy-commit'])}`,
+    `stableCommit: ${q(args['stable-commit'])}`,
+    '',
+  ].join('\n');
 }
 
 // ----------------------------------------------------------------- envio
@@ -191,6 +210,10 @@ async function sendWithRetry(events, { url, token, fetchImpl = fetch, attempts =
     if (attempt < attempts) await sleepImpl(baseDelayMs * 2 ** (attempt - 1) + Math.floor(Math.random() * baseDelayMs));
   }
   return last;
+}
+
+function conflictList(body) {
+  return ((body && body.conflicts) || []).map((c) => `${c.type || '?'} ${c.id}`);
 }
 
 function toNdjson(events) {
@@ -268,6 +291,14 @@ async function deliver(all, { label = 'events', env = process.env, log = console
     log.log(`eventos: ${events.length} enviado(s) para a base (${label}; tentativa ${r.attempts}; gravados ${r.body.written ?? '?'}, já existentes ${r.body.ignored ?? '?'})`);
     return { ok: true, sent: events.length, attempts: r.attempts };
   }
+  if (r.status === 409) {
+    // id repetido com outro corpo: a base gravou o resto do lote e guardou a cópia recusada (event_repeats).
+    // Reenviar não adianta; não vira pendente.
+    const conflicts = conflictList(r.body);
+    log.log(`::warning title=eventos (${label})::${conflicts.length} evento(s) recusado(s) por conflito de id (mesmo id, outro conteúdo): ${conflicts.join(', ').slice(0, 300)}. A base é append-only; o resto do lote foi gravado.`);
+    summary([`> ⚠️ **Base de eventos**: ${conflicts.length} evento(s) com id já gravado e conteúdo diferente (${conflicts.join(', ').slice(0, 300)}). A cópia recusada ficou registrada na base (event_repeats); os gates não mudam.`, ''], env);
+    return { ok: false, conflict: true, conflicts, sent: events.length };
+  }
   const file = writePending(events, { dir, label, env });
   const msg = url
     ? `base de eventos indisponível (${r.error}); ${events.length} evento(s) guardado(s) em ${file}`
@@ -292,6 +323,12 @@ async function resendDir(dir, { env = process.env, log = console, ...opts } = {}
       fs.rmSync(file);
       out.sent += events.length;
       log.log(`reenviado: ${file} (${events.length} evento(s))`);
+    } else if (r.status === 409) {
+      // o resto do lote foi gravado e a cópia em conflito ficou registrada na base: nada mais a reenviar
+      fs.rmSync(file);
+      out.sent += events.length;
+      out.conflicts = (out.conflicts || 0) + conflictList(r.body).length;
+      log.log(`::warning title=eventos (reenvio)::${file}: conflito de id (${conflictList(r.body).join(', ').slice(0, 200)}); registrado na base`);
     } else {
       out.failed.push({ file, error: r.error });
       log.log(`::warning title=eventos (reenvio)::${file}: ${r.error}`);
@@ -324,6 +361,7 @@ module.exports = {
   gateEventFromReport,
   readGateReports,
   canaryStepsFromAnalysisRuns,
+  argoContext,
   sendWithRetry,
   toNdjson,
   readNdjson,

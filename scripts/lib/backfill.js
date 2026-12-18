@@ -128,19 +128,9 @@ async function deployEventsFromHistory({ deployments = [], learningDeploys = [],
       out.push(
         await shared.rollback({
           ctx,
-          time: restoredAt || finishedAt,
+          time: abortedAt || restoredAt || finishedAt,
           subject: sha,
-          data: {
-            trigger: 'G9',
-            error_rate: rate,
-            threshold: shared.ERROR_RATE_LIMIT,
-            from_version: (deployCommit || sha).slice(0, 12),
-            to_version: 'versão estável anterior',
-            restored_at: restoredAt,
-            aborted_at: abortedAt,
-            started_at: startedAt,
-            observed_by: 'backfill',
-          },
+          data: { trigger: 'G9', threshold: shared.ERROR_RATE_LIMIT, from_version: (deployCommit || sha).slice(0, 12), to_version: 'versão estável anterior', backfill: true },
         }),
       );
     }

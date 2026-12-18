@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { env } from 'cloudflare:workers';
 import { call, login, PASSWORD, TOKEN } from './helpers.js';
+import { LOGIN_MAX_GLOBAL, LOGIN_MAX_PER_CLIENT, LOGIN_WINDOW_S, loginBlocked } from '../src/auth.js';
 import { COOKIE, createSession, resetAccessCache, verifyAccessJwt, verifySession, canRead } from '../src/auth.js';
 
 describe('dashboard: login por senha (AUTH_MODE=password)', () => {
@@ -98,6 +100,54 @@ async function accessFixture() {
   };
   return { env, sign, fetchImpl, fetches: () => fetches };
 }
+
+describe('login por senha: limite de tentativas', () => {
+  const tryLogin = (password, ip) =>
+    call('/login', { method: 'POST', body: new URLSearchParams({ password }), headers: { 'cf-connecting-ip': ip }, redirect: 'manual' });
+
+  it(`${LOGIN_MAX_PER_CLIENT} erros do mesmo IP bloqueiam o IP por 15 min (nem a senha certa passa); outro IP entra`, async () => {
+    try {
+      for (let i = 0; i < LOGIN_MAX_PER_CLIENT; i++) expect((await tryLogin('errada', '203.0.113.9')).status).toBe(401);
+      const blocked = await tryLogin(PASSWORD, '203.0.113.9');
+      expect(blocked.status).toBe(429);
+      const retry = Number(blocked.headers.get('retry-after'));
+      expect(retry).toBeGreaterThan(0);
+      expect(retry).toBeLessThanOrEqual(LOGIN_WINDOW_S);
+      expect(blocked.headers.get('set-cookie')).toBeNull();
+      expect(await blocked.text()).toContain('Muitas tentativas');
+      expect((await tryLogin(PASSWORD, '198.51.100.7')).status).toBe(303);
+    } finally {
+      await env.DB.prepare('DELETE FROM login_failures').run();
+    }
+  });
+
+  it('acerto não conta como falha; falhas antigas (fora da janela) não bloqueiam e são limpas depois de 1 dia', async () => {
+    try {
+      const now = Date.now();
+      const old = new Date(now - (LOGIN_WINDOW_S + 60) * 1000).toISOString();
+      const ancient = new Date(now - 2 * 86400 * 1000).toISOString();
+      for (let i = 0; i < LOGIN_MAX_PER_CLIENT; i++) await env.DB.prepare('INSERT INTO login_failures (client, at) VALUES (?1, ?2)').bind('192.0.2.1', old).run();
+      await env.DB.prepare('INSERT INTO login_failures (client, at) VALUES (?1, ?2)').bind('192.0.2.2', ancient).run();
+      expect((await loginBlocked(env.DB, '192.0.2.1', now)).blocked).toBe(false);
+      expect((await tryLogin('errada', '192.0.2.1')).status).toBe(401);
+      expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM login_failures WHERE client = '192.0.2.2'").first()).n).toBe(0);
+      expect((await tryLogin(PASSWORD, '192.0.2.1')).status).toBe(303);
+    } finally {
+      await env.DB.prepare('DELETE FROM login_failures').run();
+    }
+  });
+
+  it(`limite global: ${LOGIN_MAX_GLOBAL} erros de IPs diferentes bloqueiam todo login`, async () => {
+    try {
+      const at = new Date().toISOString();
+      await env.DB.batch(Array.from({ length: LOGIN_MAX_GLOBAL }, (_, i) => env.DB.prepare('INSERT INTO login_failures (client, at) VALUES (?1, ?2)').bind(`10.0.0.${i}`, at)));
+      const res = await tryLogin(PASSWORD, '198.51.100.99');
+      expect(res.status).toBe(429);
+    } finally {
+      await env.DB.prepare('DELETE FROM login_failures').run();
+    }
+  });
+});
 
 describe('dashboard: Cloudflare Access (AUTH_MODE=access)', () => {
   it('aceita JWT válido do time e do audience certos', async () => {

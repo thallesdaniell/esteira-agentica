@@ -55,13 +55,15 @@ test('gate do learning-data recebe o MESMO id que o emit-event daria ao mesmo ga
   assert.equal(fromBackfill.data.backfill, true);
 });
 
-test('backfill de deploys: rollback com a taxa que disparou e restored_at; lead time do dora.json', async () => {
+test('backfill de deploys: rollback (fato) + deploy.finished com a taxa, restored_at e o ponteiro; lead time do dora.json', async () => {
   const evs = await build();
   const rb = evs.filter((e) => e.type === 'deploy.rollback');
   assert.ok(rb.length >= 3);
-  const withRestore = rb.find((e) => e.data.restored_at);
+  const withRestore = evs.find((e) => e.type === 'deploy.finished' && e.data.result === 'aborted' && e.data.restored_at);
   assert.equal(withRestore.data.error_rate, 0.593);
-  assert.equal(withRestore.data.threshold, 0.05);
+  const itsRollback = rb.find((e) => e.id === withRestore.data.rollback_event_id);
+  assert.equal(itsRollback.deployid, withRestore.deployid);
+  assert.deepEqual(Object.keys(itsRollback.data).sort(), ['backfill', 'from_version', 'threshold', 'to_version', 'trigger']);
   const fin = evs.filter((e) => e.type === 'deploy.finished');
   assert.ok(fin.every((e) => e.deployid.startsWith('gh-')));
   const ok = fin.find((e) => e.subject === '578eb6f29c94deb009ab8ca78b0f0602ff059bce' && e.data.result === 'success');

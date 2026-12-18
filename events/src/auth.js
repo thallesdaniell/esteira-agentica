@@ -141,3 +141,45 @@ export async function canRead(request, env, opts = {}) {
   }
   return verifySession(readCookie(request, COOKIE), env);
 }
+
+// ------------------------------------------------ limite de tentativas de login
+
+/** Falhas permitidas por janela: por cliente (IP) e no total (contra tentativa distribuída). */
+export const LOGIN_WINDOW_S = 15 * 60;
+export const LOGIN_MAX_PER_CLIENT = 5;
+export const LOGIN_MAX_GLOBAL = 50;
+
+export function loginClient(request) {
+  return (request.headers.get('cf-connecting-ip') || 'desconhecido').slice(0, 64);
+}
+
+/**
+ * Bloqueado quando o IP já errou LOGIN_MAX_PER_CLIENT vezes (ou todos juntos
+ * LOGIN_MAX_GLOBAL vezes) nos últimos 15 min. Enquanto bloqueado nem a senha
+ * certa é conferida. Devolve { blocked, retryAfter (s) }.
+ */
+export async function loginBlocked(db, client, now = Date.now()) {
+  const since = new Date(now - LOGIN_WINDOW_S * 1000).toISOString();
+  const row = await db
+    .prepare(
+      `SELECT SUM(client = ?1) AS mine, COUNT(*) AS total,
+              MIN(CASE WHEN client = ?1 THEN at END) AS first_mine, MIN(at) AS first_any
+       FROM login_failures WHERE at >= ?2`,
+    )
+    .bind(client, since)
+    .first();
+  const mine = Number((row && row.mine) || 0);
+  const total = Number((row && row.total) || 0);
+  if (mine < LOGIN_MAX_PER_CLIENT && total < LOGIN_MAX_GLOBAL) return { blocked: false, retryAfter: 0 };
+  const first = mine >= LOGIN_MAX_PER_CLIENT ? row.first_mine : row.first_any;
+  const retryAfter = Math.max(1, Math.ceil((Date.parse(first) + LOGIN_WINDOW_S * 1000 - now) / 1000));
+  return { blocked: true, retryAfter };
+}
+
+export async function recordLoginFailure(db, client, now = Date.now()) {
+  const old = new Date(now - 24 * 3600 * 1000).toISOString();
+  await db.batch([
+    db.prepare('INSERT INTO login_failures (client, at) VALUES (?1, ?2)').bind(client, new Date(now).toISOString()),
+    db.prepare('DELETE FROM login_failures WHERE at < ?1').bind(old),
+  ]);
+}

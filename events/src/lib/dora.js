@@ -39,8 +39,10 @@ export function classify(metric, value) {
 const ts = (v) => (v ? Date.parse(v) : NaN);
 
 /**
- * Um registro por deployid: o deploy.finished mais recente decide o desfecho
- * (como o último status terminal de um GitHub Deployment).
+ * Um registro por deployid, juntando os eventos (append-only, nenhum é
+ * alterado): o deploy.finished mais recente decide o desfecho (como o último
+ * status terminal de um GitHub Deployment) e traz restored_at/started_at; o
+ * deploy.rollback dá o instante do abort (time).
  */
 export function deployOutcomes(events) {
   const byDeploy = new Map();
@@ -56,7 +58,6 @@ export function deployOutcomes(events) {
   for (const [id, d] of byDeploy) {
     if (!d.finished) continue;
     const f = d.finished.data || {};
-    const r = (d.rollback && d.rollback.data) || {};
     const state = f.result === 'success' ? 'success' : 'failure';
     out.push({
       id,
@@ -64,9 +65,9 @@ export function deployOutcomes(events) {
       state,
       rollback: state === 'failure' && (Boolean(d.rollback) || f.result === 'aborted'),
       at: d.finished.time,
-      started_at: f.started_at || r.started_at || (d.started && d.started.time) || d.finished.time,
-      aborted_at: r.aborted_at || null,
-      restored_at: f.restored_at || r.restored_at || null,
+      started_at: f.started_at || (d.started && d.started.time) || d.finished.time,
+      aborted_at: d.rollback ? d.rollback.time : null,
+      restored_at: f.restored_at || null,
       lead_time_s: typeof f.lead_time_s === 'number' ? f.lead_time_s : null,
     });
   }

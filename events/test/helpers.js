@@ -24,7 +24,12 @@ export async function login() {
 }
 
 export async function rows(where = '1=1', ...binds) {
-  const { results } = await env.DB.prepare(`SELECT id, type, completeness, event FROM events WHERE ${where}`).bind(...binds).all();
+  const { results } = await env.DB.prepare(`SELECT id, type, channel, body_hash, time, event FROM events WHERE ${where}`).bind(...binds).all();
+  return results;
+}
+
+export async function repeats(eventId) {
+  const { results } = await env.DB.prepare('SELECT outcome, channel, event FROM event_repeats WHERE event_id = ?1 ORDER BY seq').bind(eventId).all();
   return results;
 }
 

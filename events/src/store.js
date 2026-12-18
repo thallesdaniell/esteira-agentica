@@ -1,33 +1,69 @@
 /**
- * Acesso ao D1. A tabela events é append-only: um id repetido NÃO duplica.
- * Única exceção, documentada em docs/events.md: quando o mesmo id (o mesmo
- * fato) chega de duas fontes, a cópia mais completa (mais campos medidos)
- * substitui a menos completa. Ex.: a etapa do canary vista pelo Argo Rollouts
- * notifications (sem taxa de erro) e pelo e2e (com a taxa medida).
+ * Acesso ao D1. A tabela events é append-only (memória e auditoria): INSERT OR
+ * IGNORE, nunca UPDATE/DELETE. Um id que já existe:
+ *   - com o mesmo corpo (body_hash): duplicata, ignorada (idempotente);
+ *   - com outro corpo: conflito; a cópia recusada vai para event_repeats e o
+ *     Worker responde 409. A linha original nunca muda.
+ * Toda repetição (duplicata ou conflito) fica em event_repeats com o canal por
+ * onde chegou (api | argo-hook): é assim que se confere que as duas fontes do
+ * canary mandaram o mesmo fato.
  */
-import { completeness } from './lib/events.js';
+import { bodyHash } from './lib/events.js';
 
-const UPSERT = `INSERT INTO events (id, type, source, subject, time, deployid, runid, runattempt, pr, env, schemaversion, completeness, event, received_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
-ON CONFLICT(id) DO UPDATE SET
-  time = excluded.time, source = excluded.source, completeness = excluded.completeness,
-  event = excluded.event, received_at = excluded.received_at
-WHERE excluded.type = events.type AND excluded.completeness > events.completeness`;
+const INSERT = `INSERT OR IGNORE INTO events (id, type, source, subject, time, deployid, runid, runattempt, pr, env, schemaversion, body_hash, channel, event, received_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`;
+const REPEAT = 'INSERT INTO event_repeats (event_id, outcome, channel, body_hash, event, received_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)';
 
-export async function insertEvents(db, events, now = new Date()) {
-  if (events.length === 0) return { written: 0 };
+async function storedHashes(db, ids) {
+  const out = new Map();
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    const { results } = await db.prepare(`SELECT id, body_hash FROM events WHERE id IN (${chunk.map((_, j) => `?${j + 1}`).join(',')})`).bind(...chunk).all();
+    for (const r of results) out.set(r.id, r.body_hash);
+  }
+  return out;
+}
+
+/**
+ * Grava um lote. Devolve { written, duplicates: [id], conflicts: [{ index, id }] }.
+ * O INSERT do lote é atômico (db.batch); as repetições são registradas em seguida.
+ */
+export async function insertEvents(db, events, { channel = 'api', now = new Date() } = {}) {
+  const out = { written: 0, duplicates: [], conflicts: [] };
+  if (events.length === 0) return out;
   const receivedAt = now.toISOString();
-  const stmt = db.prepare(UPSERT);
-  const results = await db.batch(
-    events.map((e) => {
+  const prepared = await Promise.all(
+    events.map(async (e) => {
       const ev = { ...e, time: new Date(Date.parse(e.time)).toISOString() };
-      return stmt.bind(
-        ev.id, ev.type, ev.source, ev.subject ?? null, ev.time, ev.deployid ?? null, ev.runid ?? null,
-        ev.runattempt ?? null, ev.pr ?? null, ev.env, ev.schemaversion, completeness(ev.data), JSON.stringify(ev), receivedAt,
-      );
+      return { ev, hash: await bodyHash(ev) };
     }),
   );
-  return { written: results.reduce((n, r) => n + ((r.meta && r.meta.changes) || 0), 0) };
+  const stmt = db.prepare(INSERT);
+  const results = await db.batch(
+    prepared.map(({ ev, hash }) =>
+      stmt.bind(
+        ev.id, ev.type, ev.source, ev.subject ?? null, ev.time, ev.deployid ?? null, ev.runid ?? null,
+        ev.runattempt ?? null, ev.pr ?? null, ev.env, ev.schemaversion, hash, channel, JSON.stringify(ev), receivedAt,
+      ),
+    ),
+  );
+  const repeated = [];
+  results.forEach((r, i) => {
+    if ((r.meta && r.meta.changes) || 0) out.written++;
+    else repeated.push(i);
+  });
+  if (repeated.length === 0) return out;
+  const stored = await storedHashes(db, [...new Set(repeated.map((i) => prepared[i].ev.id))]);
+  const rep = db.prepare(REPEAT);
+  const writes = repeated.map((i) => {
+    const { ev, hash } = prepared[i];
+    const same = stored.get(ev.id) === hash;
+    if (same) out.duplicates.push(ev.id);
+    else out.conflicts.push({ index: i, id: ev.id, type: ev.type });
+    return rep.bind(ev.id, same ? 'duplicate' : 'conflict', channel, hash, same ? null : JSON.stringify(ev), receivedAt);
+  });
+  await db.batch(writes);
+  return out;
 }
 
 const parse = (rows) => rows.map((r) => JSON.parse(r.event));
@@ -86,6 +122,28 @@ export async function lastGateFailures(db, since, limit = 20) {
     .bind(since, limit)
     .all();
   return parse(results);
+}
+
+/** Por onde chegou cada evento de um deploy (1ª cópia) e as repetições (duplicatas e conflitos). */
+export async function deliveries(db, deployid) {
+  const { results: evs } = await db
+    .prepare('SELECT id, type, channel, time, received_at FROM events WHERE deployid = ?1 ORDER BY time ASC')
+    .bind(deployid)
+    .all();
+  if (evs.length === 0) return null;
+  const { results: reps } = await db
+    .prepare(
+      `SELECT r.event_id, r.outcome, r.channel, r.received_at FROM event_repeats r
+       JOIN events e ON e.id = r.event_id WHERE e.deployid = ?1 ORDER BY r.seq ASC`,
+    )
+    .bind(deployid)
+    .all();
+  return { events: evs, repeats: reps };
+}
+
+export async function conflictCount(db, since) {
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM event_repeats WHERE outcome = 'conflict' AND received_at >= ?1").bind(since).first();
+  return (row && row.n) || 0;
 }
 
 export async function meta(db) {

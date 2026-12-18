@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { call, gateEvent, post, rows, SHA } from './helpers.js';
+import { call, gateEvent, post, repeats, rows, SHA } from './helpers.js';
 
 describe('POST /events', () => {
   it('sem token responde 401 e não grava', async () => {
@@ -32,6 +32,49 @@ describe('POST /events', () => {
     const again = await post('/events', [e, e]);
     expect(await again.json()).toEqual({ accepted: 2, written: 0, ignored: 2 });
     expect(await rows('id = ?1', e.id)).toHaveLength(1);
+  });
+
+  it('mesmo id e mesmo corpo com outro time: duplicata idempotente (202), vale o 1º time', async () => {
+    const e = await gateEvent({ gate: 'G8' }, { runId: 22 });
+    await post('/events', e);
+    const later = { ...e, time: '2026-12-18T10:05:00Z' };
+    const res = await post('/events', later);
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ accepted: 1, written: 0, ignored: 1 });
+    const [r] = await rows('id = ?1', e.id);
+    expect(JSON.parse(r.event).time).toBe('2026-12-18T10:00:00.000Z');
+    expect((await repeats(e.id)).map((x) => [x.outcome, x.channel, x.event])).toEqual([['duplicate', 'api', null]]);
+  });
+
+  it('mesmo id com outro corpo: 409, nada é sobrescrito, conflito registrado e o resto do lote gravado', async () => {
+    const e = await gateEvent({ gate: 'W1', status: 'pass', reason: 'SBOM gerado' }, { runId: 23 });
+    expect((await post('/events', e)).status).toBe(202);
+    const changed = { ...e, data: { ...e.data, status: 'fail', reason: 'SBOM ausente' } };
+    const novo = await gateEvent({ gate: 'W3' }, { runId: 23 });
+    const res = await post('/events', [novo, changed]);
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body).toMatchObject({ accepted: 2, written: 1, ignored: 0, conflicts: [{ index: 1, id: e.id, type: 'pipeline.gate.finished' }] });
+    expect(body.error).toContain('append-only');
+    const [r] = await rows('id = ?1', e.id);
+    expect(JSON.parse(r.event).data.reason).toBe('SBOM gerado'); // original intacto
+    const reps = await repeats(e.id);
+    expect(reps).toHaveLength(1);
+    expect(reps[0]).toMatchObject({ outcome: 'conflict', channel: 'api' });
+    expect(JSON.parse(reps[0].event).data.reason).toBe('SBOM ausente'); // a cópia recusada fica para auditoria
+    expect(await rows('id = ?1', novo.id)).toHaveLength(1);
+    // reenviar o mesmo conflito continua 409 (e é registrado de novo), o original nunca muda
+    expect((await post('/events', changed)).status).toBe(409);
+    expect(await repeats(e.id)).toHaveLength(2);
+  });
+
+  it('mesmo id duas vezes no mesmo lote com corpos diferentes: o 1º vale, o 2º é conflito', async () => {
+    const e = await gateEvent({ gate: 'G1' }, { runId: 24 });
+    const other = { ...e, data: { ...e.data, measured: 1 } };
+    const res = await post('/events', [e, other]);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ written: 1, conflicts: [{ index: 1, id: e.id }] });
+    expect(JSON.parse((await rows('id = ?1', e.id))[0].event).data.measured).toBe(58);
   });
 
   it('schema inválido: 400 dizendo o campo (obrigatório ausente)', async () => {

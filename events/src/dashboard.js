@@ -112,8 +112,9 @@ export const APP_JS = `'use strict';
     switch (e.type) {
       case 'pipeline.gate.finished': return [el('strong', { text: d.gate + ' (' + d.stage + ') ' }), badge(d.status), ' ' + (d.reason || ''), d.evidence_url && safeUrl(d.evidence_url) ? el('a', { href: safeUrl(d.evidence_url), rel: 'noopener', target: '_blank', text: ' evidência' }) : null];
       case 'deploy.started': return [el('strong', { text: 'deploy iniciado ' }), (d.version || '') + ' · código ', el('code', { text: short(d.source_commit) }), ' · promoção ', el('code', { text: short(d.deploy_commit) })];
-      case 'deploy.canary.step': return [el('strong', { text: 'canary ' + d.weight + '% ' }), badge(d.analysis_status), ' taxa de erro ' + pct(d.error_rate) + ' (limite ' + pct(d.threshold) + ') · /healthz ' + (d.healthz || '–')];
-      case 'deploy.rollback': return [el('strong', { text: 'ROLLBACK (' + d.trigger + ') ' }), 'taxa de erro ' + pct(d.error_rate) + ' > limite ' + pct(d.threshold) + ' · ' + d.from_version + ' → ' + d.to_version + (d.restored_at ? ' · restaurado ' + fmtTime(d.restored_at) : '')];
+      case 'deploy.canary.step': var m = e.measured || {}; return [el('strong', { text: 'canary ' + d.weight + '% ' }), badge(d.analysis_status), ' taxa de erro ' + pct(m.error_rate) + ' (limite ' + pct(d.threshold) + ') · /healthz ' + (m.healthz || '–')];
+      case 'deploy.canary.measured': return [el('strong', { text: 'medição canary ' + d.weight + '% ' }), 'taxa de erro ' + pct(d.error_rate) + ' · /healthz ' + (d.healthz || '–')];
+      case 'deploy.rollback': var o = e.outcome || {}; return [el('strong', { text: 'ROLLBACK (' + d.trigger + ') ' }), 'taxa de erro ' + pct(o.error_rate) + ' > limite ' + pct(d.threshold) + ' · ' + d.from_version + ' → ' + d.to_version + (o.restored_at ? ' · restaurado ' + fmtTime(o.restored_at) : '')];
       case 'deploy.finished': return [el('strong', { text: 'deploy finalizado ' }), badge(d.result), d.lead_time_s !== null && d.lead_time_s !== undefined ? ' · lead time ' + fmtDur(d.lead_time_s) : '', d.restored_at ? ' · restaurado ' + fmtTime(d.restored_at) : ''];
       default: return [e.type];
     }
@@ -161,7 +162,7 @@ export const APP_JS = `'use strict';
   function load() {
     Promise.all([get('/api/meta'), get('/api/dora'), get('/api/deploys'), get('/api/gates'), get('/api/ai')]).then(function (r) {
       var meta = r[0];
-      $('atualizado').textContent = 'Atualizado às ' + new Date(meta.now).toLocaleTimeString('pt-BR') + ' · último evento ' + fmtTime(meta.last_event_at) + ' · ' + meta.total_events + ' evento(s)';
+      $('atualizado').textContent = 'Atualizado às ' + new Date(meta.now).toLocaleTimeString('pt-BR') + ' · último evento ' + fmtTime(meta.last_event_at) + ' · ' + meta.total_events + ' evento(s)' + (meta.conflicts_30d ? ' · ⚠ ' + meta.conflicts_30d + ' conflito(s) de id em 30 dias' : '');
       renderDora(r[1]); renderDeploys(r[2]); renderGates(r[3]); renderAi(r[4]);
     }).catch(function (e) { if (e.message !== '401') $('atualizado').textContent = 'Erro ao carregar: ' + e.message; });
   }

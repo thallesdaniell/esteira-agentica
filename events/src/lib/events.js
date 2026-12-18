@@ -2,8 +2,9 @@
  * Construção dos eventos (CloudEvents 1.0, schemaversion "1"). Módulo puro e
  * compartilhado: roda no Worker (Cloudflare) e no Node (scripts/emit-event.js,
  * e2e, backfill), para que as DUAS fontes do canary (Argo Rollouts
- * notifications e o e2e) gerem exatamente o mesmo id para o mesmo fato.
- * Documentação: docs/events.md.
+ * notifications e o observador do runner no e2e) gerem exatamente o mesmo id E
+ * o mesmo corpo para o mesmo fato: a base é append-only (INSERT OR IGNORE) e
+ * um id repetido com outro corpo é recusado (409). Documentação: docs/events.md.
  */
 
 export const SPEC_VERSION = '1.0';
@@ -30,12 +31,30 @@ export function deployId(runId, deployCommit) {
   return `${runId}-${String(deployCommit).slice(0, 12)}`;
 }
 
-/** Quantas folhas não nulas o objeto tem (decide qual cópia do mesmo id é a mais completa). */
-export function completeness(value) {
-  if (value === null || value === undefined) return 0;
-  if (Array.isArray(value)) return value.reduce((n, v) => n + completeness(v), 0);
-  if (typeof value === 'object') return Object.values(value).reduce((n, v) => n + completeness(v), 0);
-  return 1;
+/** JSON com as chaves em ordem (recursivo): a mesma informação sempre vira o mesmo texto. */
+export function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value)
+      .filter((k) => value[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * "Corpo" do evento para a regra de idempotência: o envelope inteiro MENOS o
+ * `time` (cada fonte vê o mesmo fato num instante um pouco diferente; vale o
+ * horário da primeira cópia gravada). Mesmo id + mesmo corpo = duplicata
+ * ignorada; mesmo id + outro corpo = conflito (409).
+ */
+export async function bodyHash(event) {
+  const body = { ...(event || {}) };
+  delete body.time;
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(canonicalJson(body)));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 function toInt(v) {
@@ -105,20 +124,46 @@ export async function deployStarted({ ctx, time, subject, data }) {
   return envelope({ type: 'deploy.started', id, time, subject, ctx, data: clean(data) });
 }
 
-/** Um evento por etapa do canary (peso 20/50/100) por tentativa do run. */
+export const canaryStepId = (ctx, weight) => eventId('deploy.canary.step', ctx.deployId, ctx.runAttempt || 1, weight);
+export const rollbackId = (ctx) => eventId('deploy.rollback', ctx.deployId, ctx.runAttempt || 1);
+
+/**
+ * Fato "a etapa do canary (peso 20/50/100) terminou com a análise X", um por
+ * tentativa do run. Só leva o que AS DUAS fontes sabem, para que a cópia do
+ * Argo Rollouts notifications e a do runner sejam idênticas:
+ * { step, weight, analysis_status, threshold }.
+ */
 export async function canaryStep({ ctx, time, subject, data }) {
-  const id = await eventId('deploy.canary.step', ctx.deployId, ctx.runAttempt || 1, data.weight);
-  return envelope({ type: 'deploy.canary.step', id, time, subject, ctx, data: clean(data) });
+  const { step, weight, analysis_status, threshold = ERROR_RATE_LIMIT } = data;
+  return envelope({ type: 'deploy.canary.step', id: await canaryStepId(ctx, weight), time, subject, ctx, data: { step, weight, analysis_status, threshold } });
 }
 
+/**
+ * O que só o runner mede numa etapa (taxa de erro, /healthz, AnalysisRun).
+ * Evento novo que aponta para o fato (step_event_id), nunca uma alteração dele.
+ */
+export async function canaryMeasured({ ctx, time, subject, data }) {
+  const id = await eventId('deploy.canary.measured', ctx.deployId, ctx.runAttempt || 1, data.weight);
+  const step_event_id = await canaryStepId(ctx, data.weight);
+  return envelope({ type: 'deploy.canary.measured', id, time, subject, ctx, data: clean({ ...data, step_event_id }) });
+}
+
+/**
+ * Fato "o canary foi abortado pelo G9 e o tráfego volta de from para to"
+ * (commits de ambiente, 12 caracteres). time = instante do abort. Corpo comum
+ * às duas fontes: { trigger, threshold, from_version, to_version }. A taxa que
+ * disparou e o restored_at chegam depois, no deploy.finished do runner.
+ */
 export async function rollback({ ctx, time, subject, data }) {
-  const id = await eventId('deploy.rollback', ctx.deployId, ctx.runAttempt || 1);
-  return envelope({ type: 'deploy.rollback', id, time, subject, ctx, data: clean(data) });
+  const { trigger = 'G9', threshold = ERROR_RATE_LIMIT, from_version, to_version, backfill } = data;
+  return envelope({ type: 'deploy.rollback', id: await rollbackId(ctx), time, subject, ctx, data: clean({ trigger, threshold, from_version, to_version, backfill }) });
 }
 
+/** Desfecho do deploy (autor único: o runner, ou o backfill). Com rollback, aponta para ele (rollback_event_id). */
 export async function deployFinished({ ctx, time, subject, data }) {
   const id = await eventId('deploy.finished', ctx.deployId, ctx.runAttempt || 1);
-  return envelope({ type: 'deploy.finished', id, time, subject, ctx, data: clean(data) });
+  const extra = data.result === 'aborted' && data.rollback_event_id === undefined ? { rollback_event_id: await rollbackId(ctx) } : {};
+  return envelope({ type: 'deploy.finished', id, time, subject, ctx, data: clean({ ...data, ...extra }) });
 }
 
 // ------------------------------------------------- Argo Rollouts notifications
@@ -137,14 +182,18 @@ function stepOf(weight) {
   return i >= 0 ? i + 1 : null;
 }
 
+const SHA_RE = /^[0-9a-f]{7,40}$/;
+
 /**
  * Converte o corpo enviado pelo template de webhook (cluster/rollouts-notifications.yaml)
  * em eventos. Devolve [] quando o gatilho não corresponde a um fato registrado
  * (ex.: passo concluído que não é de análise, ou cluster sem deployId no contexto).
+ * Gera só os fatos que o runner também grava, com o mesmo corpo:
+ * deploy.canary.step e deploy.rollback. O deploy.finished é só do runner.
  */
 export async function fromArgoNotification(body, now = new Date()) {
   const c = (body && body.context) || {};
-  if (!c.deployId || !/^[0-9a-f]{7,40}$/.test(c.sourceCommit || '')) return [];
+  if (!c.deployId || !SHA_RE.test(c.sourceCommit || '')) return [];
   const ctx = {
     repository: c.repository,
     workflow: c.workflow,
@@ -155,42 +204,27 @@ export async function fromArgoNotification(body, now = new Date()) {
   const s = body.status || {};
   const steps = Array.isArray(body.steps) ? body.steps : [];
   const idx = Number(s.currentStepIndex);
-  const subject = c.sourceCommit;
-  const base = { ctx, time: now, subject };
+  const base = { ctx, time: now, subject: c.sourceCommit };
+  const stepEvent = async (weight, analysis_status) => (stepOf(weight) ? [await canaryStep({ ...base, data: { step: stepOf(weight), weight, analysis_status } })] : []);
 
   switch (body.trigger) {
     case 'on-rollout-step-completed': {
       const done = idx - 1; // o controller já avançou para o próximo passo
       if (!Number.isInteger(done) || done < 0 || !steps[done] || !steps[done].analysis) return [];
-      const weight = weightAt(steps, done);
-      if (!stepOf(weight)) return [];
-      return [await canaryStep({ ...base, data: { step: stepOf(weight), weight, analysis_status: 'successful', error_rate: null, healthz: null, threshold: ERROR_RATE_LIMIT, observed_by: 'argo-notifications' } })];
+      return stepEvent(weightAt(steps, done), 'successful');
     }
-    case 'on-analysis-run-failed': {
-      const weight = weightAt(steps, Number.isInteger(idx) ? idx : steps.length - 1);
-      if (!stepOf(weight)) return [];
-      return [await canaryStep({ ...base, data: { step: stepOf(weight), weight, analysis_status: 'failed', error_rate: null, healthz: null, threshold: ERROR_RATE_LIMIT, observed_by: 'argo-notifications' } })];
-    }
+    case 'on-analysis-run-failed':
+    case 'on-analysis-run-error':
+      return stepEvent(weightAt(steps, Number.isInteger(idx) ? idx : steps.length - 1), body.trigger === 'on-analysis-run-failed' ? 'failed' : 'error');
     case 'on-rollout-aborted':
+      if (!SHA_RE.test(c.deployCommit || '') || !SHA_RE.test(c.stableCommit || '')) return [];
       return [
         await rollback({
           ...base,
           time: isoTime(s.abortedAt) || now,
-          data: {
-            trigger: 'G9',
-            error_rate: null,
-            threshold: ERROR_RATE_LIMIT,
-            from_version: s.currentPodHash || 'canary',
-            to_version: s.stableRS || 'stable',
-            restored_at: null,
-            aborted_at: isoTime(s.abortedAt),
-            reason: s.message ? String(s.message).slice(0, 2000) : undefined,
-            observed_by: 'argo-notifications',
-          },
+          data: { trigger: 'G9', threshold: ERROR_RATE_LIMIT, from_version: c.deployCommit.slice(0, 12), to_version: c.stableCommit.slice(0, 12) },
         }),
       ];
-    case 'on-rollout-completed':
-      return [await deployFinished({ ...base, data: { result: 'success', lead_time_s: null, restored_at: null, observed_by: 'argo-notifications' } })];
     default:
       return [];
   }

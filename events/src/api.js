@@ -1,8 +1,8 @@
 /** API de leitura do dashboard (GET /api/...). Todas exigem autenticação (ver auth.js). */
 import { computeDoraFromEvents } from './lib/dora.js';
-import { deployEvents, eventsByPrefix, eventsByTypes, gateCounts, gatesFor, lastGateFailures, meta } from './store.js';
+import { conflictCount, deliveries, deployEvents, eventsByPrefix, eventsByTypes, gateCounts, gatesFor, lastGateFailures, meta } from './store.js';
 
-const DEPLOY_TYPES = ['deploy.started', 'deploy.canary.step', 'deploy.rollback', 'deploy.finished'];
+const DEPLOY_TYPES = ['deploy.started', 'deploy.canary.step', 'deploy.canary.measured', 'deploy.rollback', 'deploy.finished'];
 export const PERIODS = [7, 30, 90];
 
 export function periodDays(url) {
@@ -19,7 +19,11 @@ export async function doraApi(db, days, now = new Date()) {
   return computeDoraFromEvents(events, { now, windowDays: days });
 }
 
-/** Resumo de cada deploy (o deploy.finished mais recente decide o resultado). */
+/**
+ * Resumo de cada deploy, juntando os eventos por deployid (o deploy.finished
+ * mais recente decide o resultado; a taxa de erro vem das medições do runner,
+ * deploy.canary.measured, ou do deploy.finished).
+ */
 export function summarizeDeploys(events) {
   const byId = new Map();
   for (const e of events) {
@@ -27,8 +31,8 @@ export function summarizeDeploys(events) {
     if (e.type === 'deploy.started') d.started = d.started && Date.parse(d.started.time) <= Date.parse(e.time) ? d.started : e;
     if (e.type === 'deploy.finished') d.finished = d.finished && Date.parse(d.finished.time) > Date.parse(e.time) ? d.finished : e;
     if (e.type === 'deploy.rollback') d.rollback = e;
-    if (e.type === 'deploy.canary.step') {
-      d.steps++;
+    if (e.type === 'deploy.canary.step') d.steps++;
+    if (e.type === 'deploy.canary.measured') {
       const r = e.data.error_rate;
       if (typeof r === 'number' && (d.max_error_rate === null || r > d.max_error_rate)) d.max_error_rate = r;
     }
@@ -53,7 +57,9 @@ export function summarizeDeploys(events) {
         finished_at: finishedAt,
         duration_s: duration === null ? null : Math.round(duration),
         lead_time_s: typeof f.lead_time_s === 'number' ? f.lead_time_s : null,
-        max_error_rate: d.max_error_rate ?? (d.rollback ? d.rollback.data.error_rate : null) ?? f.error_rate ?? null,
+        max_error_rate: d.max_error_rate ?? f.error_rate ?? null,
+        rolled_back_at: d.rollback ? d.rollback.time : null,
+        restored_at: f.restored_at || null,
         runid: (d.started && d.started.runid) || (d.finished && d.finished.runid) || null,
         backfill: Boolean(s.backfill || f.backfill),
       };
@@ -73,10 +79,42 @@ export async function deployTimelineApi(db, deployid) {
   const [summary] = summarizeDeploys(events);
   const runIds = events.map((e) => e.runid);
   const gates = summary.source_commit ? await gatesFor(db, { runIds, subject: summary.source_commit }) : [];
+  // junção para leitura (nada é alterado na base): medição -> etapa, deploy.finished -> rollback
+  const measured = new Map(events.filter((e) => e.type === 'deploy.canary.measured').map((e) => [e.data.step_event_id, e]));
+  const finishedFor = (rb) =>
+    events.filter((e) => e.type === 'deploy.finished' && (e.data.rollback_event_id === rb.id || (!e.data.rollback_event_id && e.runattempt === rb.runattempt))).pop();
+  const merged = new Set();
   const timeline = [...gates, ...events]
     .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
-    .map((e) => ({ id: e.id, type: e.type, time: e.time, runid: e.runid || null, runattempt: e.runattempt || null, pr: e.pr || null, data: e.data }));
+    .map((e) => {
+      const item = { id: e.id, type: e.type, time: e.time, runid: e.runid || null, runattempt: e.runattempt || null, pr: e.pr || null, data: e.data };
+      if (e.type === 'deploy.canary.step' && measured.has(e.id)) {
+        const m = measured.get(e.id);
+        merged.add(m.id);
+        item.measured = { id: m.id, error_rate: m.data.error_rate ?? null, healthz: m.data.healthz ?? null, analysis_run: m.data.analysis_run || null };
+      }
+      if (e.type === 'deploy.rollback') {
+        const f = finishedFor(e);
+        item.outcome = { error_rate: (f && f.data.error_rate) ?? summary.max_error_rate ?? null, restored_at: (f && f.data.restored_at) || null, finished_id: f ? f.id : null };
+      }
+      return item;
+    })
+    .filter((e) => !merged.has(e.id));
   return { deploy: summary, timeline };
+}
+
+/** Verificação das duas fontes: canal da 1ª cópia de cada evento e as repetições (scripts/verify-events.js). */
+export async function deliveriesApi(db, deployid) {
+  const d = await deliveries(db, deployid);
+  if (!d) return null;
+  const byEvent = new Map(d.events.map((e) => [e.id, { ...e, repeats: [] }]));
+  for (const r of d.repeats) byEvent.get(r.event_id).repeats.push({ outcome: r.outcome, channel: r.channel, received_at: r.received_at });
+  return {
+    deployid,
+    events: [...byEvent.values()],
+    duplicates: d.repeats.filter((r) => r.outcome === 'duplicate').length,
+    conflicts: d.repeats.filter((r) => r.outcome === 'conflict').length,
+  };
 }
 
 export async function gatesApi(db, days, now = new Date()) {
@@ -131,5 +169,6 @@ export async function aiApi(db, days, now = new Date()) {
 
 export async function metaApi(db, now = new Date()) {
   const m = await meta(db);
-  return { now: now.toISOString(), total_events: m.total, last_event_at: m.last_event_at, last_received_at: m.last_received_at };
+  const conflicts = await conflictCount(db, sinceIso(30, now));
+  return { now: now.toISOString(), total_events: m.total, last_event_at: m.last_event_at, last_received_at: m.last_received_at, conflicts_30d: conflicts };
 }

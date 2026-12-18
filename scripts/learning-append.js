@@ -46,12 +46,12 @@ async function main(argv = process.argv.slice(2), env = process.env) {
     const common = ['--deploy-id', deployId, '--source-commit', source];
     const dry = args['dry-run'] ? ['--dry-run'] : [];
     if (status === 'rollback') {
-      await emit.main(['rollback', ...common, '--error-rate', String(args.value ?? ''), '--from', deployCommit.slice(0, 12), '--to', 'estavel',
-        ...passthrough(args, ['restored-at', 'aborted-at', 'started-at']), ...(args.message ? ['--reason', args.message] : []), ...dry], env);
+      // o rollback é o fato (abort); taxa de erro e restored_at vão no deploy.finished, que aponta para ele
+      await emit.main(['rollback', ...common, '--from', deployCommit.slice(0, 12), '--to', 'estavel', ...passthrough(args, ['aborted-at']), ...dry], env);
     }
     const result = status === 'success' ? 'success' : status === 'rollback' ? 'aborted' : 'failure';
     return emit.main(['deploy-finished', ...common, '--result', result, '--error-rate', String(args.value ?? ''),
-      '--github-deployment-id', String(args['deployment-id'] ?? ''), ...passthrough(args, ['restored-at', 'started-at']), ...dry], env);
+      '--github-deployment-id', String(args['deployment-id'] ?? ''), ...passthrough(args, ['restored-at', 'started-at']), ...(status === 'rollback' ? ['--rollback'] : []), ...dry], env);
   }
   console.error('uso: learning-append.js gates|deploy ...');
   return 2;

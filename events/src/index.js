@@ -5,15 +5,15 @@
  *   POST /hooks/argo-rollouts    webhook do Argo Rollouts notifications, Bearer EVENTS_TOKEN
  *   GET  /                       dashboard (login)
  *   GET  /login, POST /login, POST /logout
- *   GET  /api/dora|deploys|deploys/:id|gates|ai|meta   (?days=7|30|90)
+ *   GET  /api/dora|deploys|deploys/:id|deploys/:id/deliveries|gates|ai|meta   (?days=7|30|90)
  *   GET  /healthz
  */
 import schema from '../schema/event.v1.json';
 import { createValidator } from './lib/validate.js';
 import { fromArgoNotification } from './lib/events.js';
 import { insertEvents } from './store.js';
-import { aiApi, deployTimelineApi, deploysApi, doraApi, gatesApi, metaApi, periodDays } from './api.js';
-import { canRead, createSession, hasWriteToken, safeEqual, sessionCookie } from './auth.js';
+import { aiApi, deliveriesApi, deployTimelineApi, deploysApi, doraApi, gatesApi, metaApi, periodDays } from './api.js';
+import { canRead, createSession, hasWriteToken, loginBlocked, loginClient, recordLoginFailure, safeEqual, sessionCookie } from './auth.js';
 import { APP_JS, DASHBOARD_HTML, LOGIN_HTML } from './dashboard.js';
 
 // (só o default export: o runtime trata todo export nomeado como handler)
@@ -69,8 +69,25 @@ async function postEvents(request, env) {
       return json({ error: 'evento inválido', index: Array.isArray(body) ? i : undefined, id: events[i] && events[i].id, field: r.field, message: r.message }, 400);
     }
   }
-  const { written } = await insertEvents(env.DB, events);
-  return json({ accepted: events.length, written, ignored: events.length - written }, 202);
+  return ingestResponse(await insertEvents(env.DB, events, { channel: 'api' }), events.length);
+}
+
+/**
+ * 202: tudo gravado ou duplicata idêntica (idempotente). 409: algum id já
+ * existia com OUTRO corpo; os demais eventos do lote foram gravados e a cópia
+ * recusada ficou registrada em event_repeats (nada é sobrescrito).
+ */
+function ingestResponse(r, accepted, extra = {}) {
+  const body = { accepted, written: r.written, ignored: r.duplicates.length, ...extra };
+  if (r.conflicts.length === 0) return json(body, 202);
+  return json(
+    {
+      error: 'id já gravado com outro conteúdo (a base é append-only; informação nova vai num evento novo)',
+      ...body,
+      conflicts: r.conflicts,
+    },
+    409,
+  );
 }
 
 async function argoHook(request, env) {
@@ -82,15 +99,21 @@ async function argoHook(request, env) {
     const r = validate(e);
     if (!r.ok) return json({ error: 'notificação gerou evento inválido', field: r.field, message: r.message }, 400);
   }
-  const { written } = await insertEvents(env.DB, events);
-  return json({ accepted: events.length, written, ignored: events.length - written, trigger: body && body.trigger }, 202);
+  return ingestResponse(await insertEvents(env.DB, events, { channel: 'argo-hook' }), events.length, { trigger: body && body.trigger });
 }
 
 async function login(request, env) {
   if ((env.AUTH_MODE || 'password') !== 'password') return json({ error: 'login por senha desativado (AUTH_MODE=access)' }, 404);
+  const client = loginClient(request);
+  const limit = await loginBlocked(env.DB, client);
+  if (limit.blocked) {
+    const min = Math.ceil(limit.retryAfter / 60);
+    return html(LOGIN_HTML.replace('<!--erro-->', `<p class="erro" role="alert">Muitas tentativas. Tente de novo em ${min} min.</p>`), 429, { 'retry-after': String(limit.retryAfter) });
+  }
   const form = await request.formData().catch(() => null);
   const password = form ? form.get('password') : null;
   if (!env.DASHBOARD_PASSWORD || !(await safeEqual(String(password || ''), env.DASHBOARD_PASSWORD))) {
+    await recordLoginFailure(env.DB, client);
     return html(LOGIN_HTML.replace('<!--erro-->', '<p class="erro" role="alert">Senha incorreta.</p>'), 401);
   }
   return new Response(null, { status: 303, headers: { location: '/', 'set-cookie': sessionCookie(await createSession(env)), ...SECURITY_HEADERS } });
@@ -102,6 +125,11 @@ async function api(request, env, url) {
   const path = url.pathname.replace(/\/+$/, '');
   if (path === '/api/dora') return json(await doraApi(env.DB, days));
   if (path === '/api/deploys') return json(await deploysApi(env.DB, days));
+  if (path.startsWith('/api/deploys/') && path.endsWith('/deliveries')) {
+    const id = decodeURIComponent(path.slice('/api/deploys/'.length, -'/deliveries'.length));
+    const d = await deliveriesApi(env.DB, id);
+    return d ? json(d) : json({ error: 'deploy não encontrado' }, 404);
+  }
   if (path.startsWith('/api/deploys/')) {
     const t = await deployTimelineApi(env.DB, decodeURIComponent(path.slice('/api/deploys/'.length)));
     return t ? json(t) : json({ error: 'deploy não encontrado' }, 404);

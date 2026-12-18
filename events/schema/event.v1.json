@@ -16,6 +16,7 @@
         "pipeline.run.finished",
         "deploy.started",
         "deploy.canary.step",
+        "deploy.canary.measured",
         "deploy.rollback",
         "deploy.finished"
       ]
@@ -47,6 +48,10 @@
     {
       "if": { "properties": { "type": { "const": "deploy.canary.step" } } },
       "then": { "required": ["deployid"], "properties": { "data": { "$ref": "#/$defs/canaryStep" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "deploy.canary.measured" } } },
+      "then": { "required": ["deployid"], "properties": { "data": { "$ref": "#/$defs/canaryMeasured" } } }
     },
     {
       "if": { "properties": { "type": { "const": "deploy.rollback" } } },
@@ -111,34 +116,46 @@
         "backfill": { "type": "boolean" }
       }
     },
+    "eventId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$" },
     "canaryStep": {
+      "description": "Fato comum às duas fontes (Argo Rollouts notifications e runner): corpo idêntico, sem campos extras.",
       "type": "object",
-      "required": ["step", "weight", "analysis_status", "error_rate", "healthz"],
+      "required": ["step", "weight", "analysis_status", "threshold"],
+      "additionalProperties": false,
       "properties": {
         "step": { "type": "integer", "minimum": 1, "maximum": 3 },
         "weight": { "enum": [20, 50, 100] },
-        "analysis_status": { "enum": ["successful", "failed", "error", "inconclusive", "running", "pending", "unknown"] },
+        "analysis_status": { "enum": ["successful", "failed", "error", "inconclusive"] },
+        "threshold": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "canaryMeasured": {
+      "description": "Medição do runner numa etapa; aponta para o deploy.canary.step (step_event_id).",
+      "type": "object",
+      "required": ["step", "weight", "error_rate", "healthz", "step_event_id"],
+      "additionalProperties": false,
+      "properties": {
+        "step": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "weight": { "enum": [20, 50, 100] },
         "error_rate": { "$ref": "#/$defs/rateOrNull" },
         "healthz": { "enum": ["ok", "fail", null] },
-        "threshold": { "type": "number" },
-        "analysis_run": { "type": "string" },
-        "observed_by": { "enum": ["e2e", "argo-notifications"] }
+        "threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+        "analysis_status": { "enum": ["successful", "failed", "error", "inconclusive"] },
+        "analysis_run": { "type": "string", "maxLength": 253 },
+        "step_event_id": { "$ref": "#/$defs/eventId" }
       }
     },
     "rollback": {
+      "description": "Fato comum às duas fontes; time = instante do abort. Taxa de erro e restored_at vão no deploy.finished.",
       "type": "object",
-      "required": ["trigger", "error_rate", "threshold", "from_version", "to_version", "restored_at"],
+      "required": ["trigger", "threshold", "from_version", "to_version"],
+      "additionalProperties": false,
       "properties": {
         "trigger": { "const": "G9" },
-        "error_rate": { "$ref": "#/$defs/rateOrNull" },
         "threshold": { "type": "number", "minimum": 0, "maximum": 1 },
-        "from_version": { "type": "string", "minLength": 1 },
-        "to_version": { "type": "string", "minLength": 1 },
-        "restored_at": { "$ref": "#/$defs/isoOrNull" },
-        "aborted_at": { "$ref": "#/$defs/isoOrNull" },
-        "started_at": { "$ref": "#/$defs/isoOrNull" },
-        "reason": { "type": "string", "maxLength": 2000 },
-        "observed_by": { "enum": ["e2e", "argo-notifications", "backfill"] }
+        "from_version": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "to_version": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "backfill": { "type": "boolean" }
       }
     },
     "deployFinished": {
@@ -155,7 +172,8 @@
         "source_commit": { "$ref": "#/$defs/sha" },
         "github_deployment_id": { "anyOf": [{ "type": "integer" }, { "type": "null" }] },
         "log_url": { "$ref": "#/$defs/urlOrNull" },
-        "observed_by": { "enum": ["e2e", "argo-notifications", "backfill"] },
+        "rollback_event_id": { "$ref": "#/$defs/eventId" },
+        "observed_by": { "enum": ["e2e", "backfill"] },
         "backfill": { "type": "boolean" }
       }
     }

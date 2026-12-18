@@ -6,6 +6,8 @@
  *
  *   EVENTS_URL=http://127.0.0.1:8787 EVENTS_TOKEN=... node events/scripts/sample-events.js
  * Marcados com runid >= 900000000 e repositório "exemplo/esteira-agentica".
+ * Rode UMA vez por base: os horários são relativos a agora, então uma 2ª rodada
+ * gera os mesmos ids com outro conteúdo e a base responde 409 (append-only).
  */
 import * as ev from '../src/lib/events.js';
 
@@ -49,12 +51,14 @@ async function release(runId, minAgo, sha, deploySha, { fail = false } = {}) {
   out.push(await ev.deployStarted({ ctx: d, time: at(minAgo - 2), subject: sha, data: { version: `sandbox-${sha.slice(0, 7)}`, image_digest: `sha256:${hex('e', 64)}`, image: `ghcr.io/${repo}@sha256:${hex('e', 64)}`, source_commit: sha, deploy_commit: deploySha, scenario: fail ? 'incident' : 'release' } }));
   const steps = fail ? [[20, 'successful', 0.012], [50, 'failed', 0.593]] : [[20, 'successful', 0.004], [50, 'successful', 0.006], [100, 'successful', 0.003]];
   for (const [i, [w, s, r]] of steps.entries()) {
-    out.push(await ev.canaryStep({ ctx: d, time: at(minAgo - 3 - i), subject: sha, data: { step: i + 1, weight: w, analysis_status: s, error_rate: r, healthz: 'ok', threshold: 0.05, analysis_run: `web-${i + 1}`, observed_by: 'e2e' } }));
+    const m = { step: i + 1, weight: w, analysis_status: s, error_rate: r, healthz: 'ok', threshold: 0.05, analysis_run: `web-${i + 1}` };
+    out.push(await ev.canaryStep({ ctx: d, time: at(minAgo - 3 - i), subject: sha, data: m }));
+    out.push(await ev.canaryMeasured({ ctx: d, time: at(minAgo - 3 - i), subject: sha, data: m }));
   }
   const started = at(minAgo - 3);
   if (fail) {
     out.push(await gate({ ...c, workflow: 'e2e-cluster.yml' }, minAgo - 5, sha, { gate: 'G9', status: 'fail', reason: 'erro máx. 59.30% (limite 5%), ROLLBACK: passo 2: métrica error-rate failed', measured: 0.593, threshold: 0.05, stage: 'deploy', error_signature: '53db466693189ef9', deploy_commit: deploySha }));
-    out.push(await ev.rollback({ ctx: d, time: at(minAgo - 5), subject: sha, data: { trigger: 'G9', error_rate: 0.593, threshold: 0.05, from_version: deploySha.slice(0, 12), to_version: hex('9', 12), restored_at: at(minAgo - 5), aborted_at: at(minAgo - 5.1), started_at: started, observed_by: 'e2e' } }));
+    out.push(await ev.rollback({ ctx: d, time: at(minAgo - 4.9), subject: sha, data: { trigger: 'G9', threshold: 0.05, from_version: deploySha.slice(0, 12), to_version: hex('9', 12) } }));
     out.push(await ev.deployFinished({ ctx: d, time: at(minAgo - 5), subject: sha, data: { result: 'aborted', lead_time_s: null, restored_at: at(minAgo - 5), started_at: started, error_rate: 0.593, observed_by: 'e2e' } }));
   } else {
     out.push(await gate({ ...c, workflow: 'e2e-cluster.yml' }, minAgo - 7, sha, { gate: 'G9', status: 'pass', reason: 'erro máx. 0.60% (limite 5%), 0 falha(s) de /healthz, 3 análise(s)', measured: 0.006, threshold: 0.05, stage: 'deploy', deploy_commit: deploySha }));
@@ -68,13 +72,14 @@ await send('/events', prEvents);
 const ok = await release(900000002, 120, hex('2'), hex('3'));
 await send('/events', ok.events);
 const bad = await release(900000003, 60, hex('4'), hex('5'), { fail: true });
-// Argo Rollouts notifications para o mesmo deploy: mesmos ids -> ignorados (e2e é mais completo)
+// o runner grava o incidente; o Argo Rollouts notifications manda os mesmos fatos (mesmo id e
+// corpo): duplicatas ignoradas, registradas em event_repeats (canal argo-hook)
 const argo = (trigger, status) => ({
   trigger, rollout: 'web', namespace: 'sandbox',
-  context: { deployId: bad.d.deployId, runId: String(bad.d.runId), runAttempt: '1', repository: repo, workflow: 'release.yml', sourceCommit: hex('4'), deployCommit: hex('5') },
+  context: { deployId: bad.d.deployId, runId: String(bad.d.runId), runAttempt: '1', repository: repo, workflow: 'release.yml', sourceCommit: hex('4'), deployCommit: hex('5'), stableCommit: hex('9') },
   status: { currentStepIndex: 5, phase: 'Degraded', stableRS: '9999', currentPodHash: '5555', ...status },
   steps: [{ setWeight: 20 }, { pause: {} }, { analysis: {} }, { setWeight: 50 }, { pause: {} }, { analysis: {} }, { setWeight: 100 }, { analysis: {} }],
 });
+await send('/events', bad.events);
 await send('/hooks/argo-rollouts', argo('on-analysis-run-failed', {}));
 await send('/hooks/argo-rollouts', argo('on-rollout-aborted', { abort: true, abortedAt: at(54.9), message: 'RolloutAborted' }));
-await send('/events', bad.events);
