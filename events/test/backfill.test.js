@@ -24,6 +24,7 @@ describe('backfill (learning-data + GitHub Deployments)', () => {
     const t = await (await call(`/api/deploys/${rb.deployid}`, { headers: { cookie } })).json();
     expect(t.deploy).toMatchObject({ result: 'aborted', rollback: true });
     expect(t.deploy.max_error_rate).toBeGreaterThan(0.05);
-    expect(t.timeline.map((e) => e.type)).toEqual(expect.arrayContaining(['deploy.started', 'deploy.rollback', 'deploy.finished', 'pipeline.gate.finished']));
+    expect(t.timeline.filter((e) => e.data.stage === 'deploy').every((e) => t.timeline.some((x) => x.type === 'deploy.finished' && x.runid === e.runid))).toBe(true);
+    expect(t.timeline.map((e) => e.type)).toEqual(expect.arrayContaining(['deploy.started', 'deploy.rollback', 'deploy.finished']));
   });
 });

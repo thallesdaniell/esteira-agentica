@@ -51,7 +51,9 @@ describe('dashboard: login por senha (AUTH_MODE=password)', () => {
     const env = { DASHBOARD_PASSWORD: PASSWORD };
     const good = await createSession(env);
     expect(await verifySession(good, env)).toBe(true);
-    expect(await verifySession(good.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')), env)).toBe(false);
+    const [exp, sig] = good.split('.');
+    // troca o 1º caractere da assinatura (o último pode mexer só nos bits de padding)
+    expect(await verifySession(`${exp}.${sig[0] === 'A' ? 'B' : 'A'}${sig.slice(1)}`, env)).toBe(false);
     expect(await verifySession(`9999999999.${good.split('.')[1]}`, env)).toBe(false);
     expect(await verifySession(good, { DASHBOARD_PASSWORD: 'outra' })).toBe(false);
     const old = await createSession(env, Date.now() - 8 * 24 * 3600 * 1000);

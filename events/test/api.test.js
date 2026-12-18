@@ -90,6 +90,8 @@ describe('GET /api/deploys e linha do tempo', () => {
     expect(gates.map((g) => g.data.gate).sort()).toEqual(['G1', 'G2', 'W2']);
     expect(gates.find((g) => g.data.gate === 'G2').data.reason).toContain('no-unused-vars');
     expect((await call('/api/deploys/nao-existe', { headers: { cookie } })).status).toBe(404);
+    // G9 de outro deploy do mesmo commit não entra na linha do tempo
+    expect(t3.timeline.some((e) => e.type === 'pipeline.gate.finished' && e.data.stage === 'deploy' && e.runid !== 9003)).toBe(false);
   });
 });
 

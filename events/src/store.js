@@ -62,7 +62,8 @@ export async function gatesFor(db, { runIds = [], subject = null }) {
     .prepare(`SELECT event FROM events WHERE type = 'pipeline.gate.finished' AND (subject = ?1${runClause}) ORDER BY time ASC LIMIT 500`)
     .bind(subject || '-', ...ids)
     .all();
-  return parse(results).filter((e) => e.data.stage !== 'pr' || ids.includes(e.runid));
+  // mesmo run: sempre; só pelo commit: gates do release (o G9 e o PR de outro run não são deste deploy)
+  return parse(results).filter((e) => ids.includes(e.runid) || e.data.stage === 'release');
 }
 
 export async function gateCounts(db, since) {

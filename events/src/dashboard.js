@@ -28,8 +28,8 @@ tbody tr.click{cursor:pointer}tbody tr.click:hover,tbody tr.sel{background:color
 code{font:12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace}.wrap{overflow-x:auto}
 .tl{list-style:none;margin:0;padding:0}.tl li{display:grid;grid-template-columns:150px 1fr;gap:4px 12px;padding:8px 0;border-bottom:1px dashed var(--line)}
 .tl .t{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}.chart{position:relative;height:260px}
-.vazio{color:var(--muted);padding:12px 0}a{color:var(--accent)}
-@media (max-width:640px){.tl li{grid-template-columns:1fr}.hide-sm{display:none}.kpi .v{font-size:22px}}
+.vazio{color:var(--muted);padding:12px 0}.motivo{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}a{color:var(--accent)}
+@media (max-width:640px){main{padding:12px 16px}section{padding:12px}table{font-size:13px}th,td{padding:6px 4px}.kpis{grid-template-columns:1fr 1fr}.tl li{grid-template-columns:1fr}.hide-sm{display:none}.kpi .v{font-size:22px}}
 `;
 
 export const LOGIN_HTML = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -47,10 +47,10 @@ export const DASHBOARD_HTML = `<!doctype html><html lang="pt-BR"><head><meta cha
 <form method="post" action="/logout" id="sair"><button class="periodo" style="border:0;background:none;color:var(--muted);cursor:pointer;font:inherit">sair</button></form></div></header>
 <main>
 <section aria-labelledby="h-dora"><h2 id="h-dora">DORA</h2><div class="kpis" id="dora"></div><p class="muted" id="dora-nota"></p></section>
-<section aria-labelledby="h-deploys"><h2 id="h-deploys">Deploys</h2><div class="wrap"><table><thead><tr><th>Início</th><th>Versão</th><th>Commit</th><th>Resultado</th><th>Duração</th><th class="hide-sm">Erro máx.</th></tr></thead><tbody id="deploys"></tbody></table></div><p class="muted">Clique num deploy para ver a linha do tempo.</p></section>
+<section aria-labelledby="h-deploys"><h2 id="h-deploys">Deploys</h2><div class="wrap"><table><thead><tr><th>Início</th><th class="hide-sm">Versão</th><th>Commit</th><th>Resultado</th><th>Duração</th><th class="hide-sm">Erro máx.</th></tr></thead><tbody id="deploys"></tbody></table></div><p class="muted">Clique num deploy para ver a linha do tempo.</p></section>
 <section aria-labelledby="h-tl" id="sec-tl" hidden><h2 id="h-tl">Linha do tempo</h2><div id="tl-head" class="muted"></div><ul class="tl" id="tl"></ul></section>
 <section aria-labelledby="h-gates"><h2 id="h-gates">Gates</h2><div class="chart"><canvas id="gates-chart" aria-label="Aprovações e reprovações por gate" role="img"></canvas></div>
-<h2 style="margin-top:14px">Últimas reprovações</h2><div class="wrap"><table><thead><tr><th>Quando</th><th>Gate</th><th>Motivo</th><th>PR</th><th>Evidência</th></tr></thead><tbody id="falhas"></tbody></table></div></section>
+<h2 style="margin-top:14px">Últimas reprovações</h2><div class="wrap"><table><thead><tr><th>Quando</th><th>Gate</th><th>Motivo</th><th class="hide-sm">PR</th><th>Evidência</th></tr></thead><tbody id="falhas"></tbody></table></div></section>
 <section aria-labelledby="h-ia"><h2 id="h-ia">Recomendações da IA</h2><div id="ia"></div></section>
 </main>
 <script src="${CHART_JS.src}" integrity="${CHART_JS.integrity}" crossorigin="anonymous"></script>
@@ -99,7 +99,7 @@ export const APP_JS = `'use strict';
     if (!r.deploys.length) { tb.replaceChildren(el('tr', {}, [el('td', { colspan: '6', class: 'vazio', text: 'Nenhum deploy no período.' })])); return; }
     tb.replaceChildren.apply(tb, r.deploys.map(function (d) {
       var tr = el('tr', { class: 'click', tabindex: '0', 'data-id': d.deployid }, [
-        el('td', { text: fmtTime(d.started_at) }), el('td', { text: d.version || '–' }), el('td', {}, [el('code', { text: short(d.source_commit) })]),
+        el('td', { text: fmtTime(d.started_at) }), el('td', { class: 'hide-sm', text: d.version || '–' }), el('td', {}, [el('code', { text: short(d.source_commit) })]),
         el('td', {}, [badge(d.result), d.rollback ? el('span', { class: 'muted', text: ' rollback' }) : null]), el('td', { text: fmtDur(d.duration_s) }), el('td', { class: 'hide-sm', text: pct(d.max_error_rate) })]);
       tr.addEventListener('click', function () { openTimeline(d.deployid, tr); });
       tr.addEventListener('keydown', function (e) { if (e.key === 'Enter') openTimeline(d.deployid, tr); });
@@ -146,7 +146,7 @@ export const APP_JS = `'use strict';
     tb.replaceChildren.apply(tb, g.failures.map(function (f) {
       var u = safeUrl(f.evidence_url);
       return el('tr', {}, [el('td', { text: fmtTime(f.time) }), el('td', {}, [el('strong', { text: f.gate }), el('div', { class: 'muted', text: f.stage })]),
-        el('td', { text: f.reason || '' }), el('td', { text: f.pr ? '#' + f.pr : '–' }), el('td', {}, [u ? el('a', { href: u, rel: 'noopener', target: '_blank', text: 'abrir' }) : '–'])]);
+        el('td', {}, [el('span', { class: 'motivo', title: f.reason || '', text: f.reason || '' })]), el('td', { class: 'hide-sm', text: f.pr ? '#' + f.pr : '–' }), el('td', {}, [u ? el('a', { href: u, rel: 'noopener', target: '_blank', text: 'abrir' }) : '–'])]);
     }));
   }
 
@@ -174,6 +174,8 @@ export const APP_JS = `'use strict';
   });
   if (document.body.getAttribute('data-auth') === 'access') $('sair').hidden = true;
   load();
-  setInterval(load, 60000);
+  // D1 Free cobra linhas LIDAS: atualiza a cada 5 min e só com a aba visível
+  setInterval(function () { if (document.visibilityState === 'visible') load(); }, 300000);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') load(); });
 })();
 `;

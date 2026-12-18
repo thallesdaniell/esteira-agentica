@@ -96,3 +96,18 @@ describe('POST /events', () => {
     expect((await call('/events')).status).toBe(405);
   });
 });
+
+describe('módulo do Worker', () => {
+  it('só tem o export default (o workerd recusa exports nomeados que não são handlers)', async () => {
+    const mod = await import('../src/index.js');
+    expect(Object.keys(mod)).toEqual(['default']);
+  });
+
+  it('AUTH_MODE=access desliga o login por senha', async () => {
+    const mod = await import('../src/index.js');
+    const res = await mod.default.fetch(new Request('https://x/login', { method: 'POST', body: new URLSearchParams({ password: 'x' }) }), { AUTH_MODE: 'access' });
+    expect(res.status).toBe(404);
+    const page = await mod.default.fetch(new Request('https://x/', { redirect: 'manual' }), { AUTH_MODE: 'access' });
+    expect(page.status).toBe(303);
+  });
+});

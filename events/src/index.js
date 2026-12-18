@@ -13,11 +13,12 @@ import { createValidator } from './lib/validate.js';
 import { fromArgoNotification } from './lib/events.js';
 import { insertEvents } from './store.js';
 import { aiApi, deployTimelineApi, deploysApi, doraApi, gatesApi, metaApi, periodDays } from './api.js';
-import { COOKIE, canRead, createSession, hasWriteToken, safeEqual, sessionCookie } from './auth.js';
+import { canRead, createSession, hasWriteToken, safeEqual, sessionCookie } from './auth.js';
 import { APP_JS, DASHBOARD_HTML, LOGIN_HTML } from './dashboard.js';
 
-export const MAX_BATCH = 500;
-export const MAX_BODY_BYTES = 1024 * 1024;
+// (só o default export: o runtime trata todo export nomeado como handler)
+const MAX_BATCH = 500;
+const MAX_BODY_BYTES = 1024 * 1024;
 const validate = createValidator(schema);
 
 const SECURITY_HEADERS = {
@@ -144,4 +145,3 @@ export default {
   },
 };
 
-export { COOKIE };
