@@ -3,9 +3,23 @@
 # CODEOWNERS como regra obrigatória (exige branch protection, indisponível).
 # O arquivo continua útil: o dono é sugerido/solicitado como revisor
 # automaticamente e a regra fica pronta para quando o plano permitir.
+#
+# Risco residual (docs/gates.md): quem tem escrita pode mudar a política e o
+# arquivo canônico no MESMO PR. O G7 compara os manifests com os dados do
+# próprio commit, então isso só é bloqueado com CODEOWNERS obrigatório nestes
+# caminhos + branch protection. Na empresa: review obrigatório do dono aqui.
 /deploy/   @thallesdaniell
 /.github/  @thallesdaniell
 /policy/   @thallesdaniell
 /argocd/   @thallesdaniell
+# valores canônicos do G9 e de argocd/ (critério do G9 e confiança do Argo CD)
+/policy/data/                    @thallesdaniell
+/deploy/analysis-template.yaml   @thallesdaniell
+/deploy/rollout.yaml             @thallesdaniell
 /scripts/promote.sh   @thallesdaniell
 /scripts/bootstrap.sh @thallesdaniell
+/scripts/check-argocd.sh @thallesdaniell
+/scripts/e2e.sh       @thallesdaniell
+/scripts/gates-catalog.js @thallesdaniell
+/scripts/lib/g9-canonical.js @thallesdaniell
+/docs/gates.md        @thallesdaniell

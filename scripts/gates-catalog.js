@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const p = require('./lib/parsers');
 const { checkLockfileLicenses } = require('./lib/licenses');
+const g9c = require('./lib/g9-canonical');
 
 /**
  * Catálogo executável dos gates. É a fonte única usada pelos workflows de PR
@@ -135,7 +136,7 @@ const GATES = {
     stage: 'pr',
     blocking: true,
     criterion:
-      'kubeconform válido (strict) e conftest/OPA sem violação: limits de CPU e memória, runAsNonRoot, imagem só ghcr.io/thallesdaniell/esteira-agentica por digest (sha256)',
+      'kubeconform válido (strict) e conftest/OPA sem violação: limits de CPU e memória, runAsNonRoot, imagem só ghcr.io/thallesdaniell/esteira-agentica por digest (sha256); integridade da configuração de deploy (AnalysisTemplate e Rollout iguais aos valores canônicos do G9, FAULT_RATE ausente ou "0", AppProject com signatureKeys = chave do release, Application em env/sandbox); tabela do G9 em docs/gates.md igual a policy/data/g9.json',
     tool: 'kubeconform + conftest',
     versionCmd: ['conftest', '--version'],
     steps: [
@@ -146,13 +147,24 @@ const GATES = {
       },
       {
         label: 'conftest verify',
-        cmd: ['conftest', 'verify', '--policy', 'policy/', '--no-color'],
+        cmd: ['conftest', 'verify', '--policy', 'policy/', '--data', 'policy/data', '--no-color'],
         parse: (r) => p.parseConftestVerify(r.stdout, r.code),
       },
       {
+        // um documento por vez: workloads, integridade do G9, FAULT_RATE e argocd/
         label: 'conftest test',
-        cmd: ['conftest', 'test', 'deploy/', '--policy', 'policy/', '--output', 'json', '--no-color'],
+        cmd: ['conftest', 'test', 'deploy/', 'argocd/', '--policy', 'policy/', '--data', 'policy/data', '--output', 'json', '--no-color'],
         parse: (r) => p.parseConftest(r.stdout),
+      },
+      {
+        // o conjunto: AnalysisTemplate, Rollout, AppProject e Application existem uma vez
+        label: 'conftest presença',
+        cmd: ['conftest', 'test', 'deploy/', 'argocd/', '--combine', '--namespace', 'presence', '--policy', 'policy/', '--data', 'policy/data', '--output', 'json', '--no-color'],
+        parse: (r) => p.parseConftest(r.stdout),
+      },
+      {
+        label: 'tabela do G9',
+        fn: () => g9c.checkDocs(readOr(g9c.DOCS_FILE), JSON.parse(readOr(g9c.DATA_FILE, '{}')).g9),
       },
     ],
     unit: 'manifests inválidos + violações',
@@ -222,7 +234,7 @@ const GATES = {
     name: 'Análise do canary',
     stage: 'deploy',
     blocking: true,
-    criterion: 'taxa de erro <= 5% e /healthz OK em cada passo do canary (20%, 50%, 100%); falha aborta e faz rollback',
+    criterion: g9c.criterionText(JSON.parse(readOr(g9c.DATA_FILE, '{}')).g9),
     tool: 'Argo Rollouts AnalysisTemplate + Prometheus',
     steps: [], // executado pelo Argo Rollouts no cluster; evidência gerada por scripts/e2e.sh
     unit: 'taxa de erro máxima observada',

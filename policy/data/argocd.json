@@ -1,0 +1,12 @@
+{
+  "argocd": {
+    "_comment": "Valores canônicos de argocd/ (Application e AppProject). A política G7 (policy/argocd.rego) exige estes valores; scripts/check-argocd.sh (chamado pelo bootstrap.sh e pelo e2e.sh) roda a mesma política antes de instalar.",
+    "project": "sandbox",
+    "application": "web",
+    "release_key_ids": ["8DEEEB6F97019A48"],
+    "repo_url": "https://github.com/thallesdaniell/esteira-agentica.git",
+    "target_revision": "env/sandbox",
+    "path": "deploy",
+    "destination_namespace": "sandbox"
+  }
+}

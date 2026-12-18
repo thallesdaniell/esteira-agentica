@@ -116,3 +116,14 @@ test_cronjob_checked if {
 test_services_ignored if {
 	count(deny) == 0 with input as {"kind": "Service", "metadata": {"name": "s"}, "spec": {}}
 }
+
+# falha fechada: sem --data policy/data, qualquer documento reprova
+test_missing_canonical_data_denied if {
+	some msg in deny with input as base with data.g9 as null
+	contains(msg, "dados canônicos do G9 ausentes")
+}
+
+test_missing_argocd_data_denied if {
+	some msg in deny with input as base with data.argocd as null
+	contains(msg, "dados canônicos de argocd/ ausentes")
+}

@@ -127,6 +127,11 @@ jobs:
     if: needs.gates.result == 'success' && needs.image.result == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # mesmo grupo dos cenários unsigned e incident do e2e-cluster.yml: nunca
+    # escrevem em env/sandbox ao mesmo tempo; nenhum cancela o que já roda
+    concurrency:
+      group: env-sandbox
+      cancel-in-progress: false
     outputs:
       deploy_sha: ${{ steps.promote.outputs.deploy_sha }}
       base_sha: ${{ steps.promote.outputs.base_sha }}

@@ -1,0 +1,43 @@
+{
+  "g9": {
+    "_comment": "Valores canônicos do G9 (análise do canary). Fonte única: a política G7 (policy/deploy_integrity.rego) exige que deploy/analysis-template.yaml e deploy/rollout.yaml sejam exatamente isto, e scripts/g9-table.js gera a tabela de docs/gates.md a partir deste arquivo. Mudar um valor aqui é mudar o critério do G9: exige revisão do dono (CODEOWNERS).",
+    "analysis_template": {
+      "name": "canary-health",
+      "arg": "canary-hash",
+      "metrics": {
+        "error-rate": {
+          "description": "taxa de erro 5xx dos pods canary",
+          "max_error_rate": 0.05,
+          "successCondition": "result[0] <= 0.05",
+          "min_count": 3,
+          "failureLimit": 0,
+          "interval": "10s",
+          "provider": "prometheus",
+          "query": "(sum(rate(http_errors_total{namespace=\"sandbox\",app=\"web\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s])) or vector(0)) / sum(rate(http_requests_total{namespace=\"sandbox\",app=\"web\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s]))"
+        },
+        "healthz": {
+          "description": "GET /healthz no serviço canary responde {\"status\":\"ok\"}",
+          "successCondition": "result == \"ok\"",
+          "min_count": 3,
+          "failureLimit": 0,
+          "interval": "10s",
+          "provider": "web",
+          "url": "http://web-canary.sandbox.svc.cluster.local/healthz",
+          "jsonPath": "{$.status}"
+        }
+      }
+    },
+    "rollout": {
+      "name": "web",
+      "analysis_weights": [20, 50, 100],
+      "analysis_step": {
+        "templates": [{ "templateName": "canary-health" }],
+        "args": [{ "name": "canary-hash", "valueFrom": { "podTemplateHashValue": "Latest" } }]
+      }
+    },
+    "fault_rate": {
+      "env": "FAULT_RATE",
+      "allowed": ["0"]
+    }
+  }
+}
