@@ -50,7 +50,7 @@ direto no `env/sandbox`. Detalhes, testes e o risco residual em
 | G4 | SAST | Semgrep sem ERROR | PR, release |
 | G5 | dependências | `npm audit --audit-level=high` limpo | PR, release |
 | G6 | segredos | gitleaks sem achados | PR, release |
-| G7 | manifests e política | kubeconform válido + OPA (limits, runAsNonRoot, imagem só do app e por digest) | PR, release |
+| G7 | manifests e política | kubeconform válido + OPA (limits, runAsNonRoot, imagem só do app e por digest; integridade da configuração de deploy: AnalysisTemplate/Rollout = valores canônicos do G9 em `policy/data/g9.json`, `FAULT_RATE` ausente ou `"0"`, AppProject só com a chave do release, Application em `env/sandbox`) | PR, release |
 | G8 | imagem | Trivy sem CRITICAL/HIGH com correção (só depois de G1-G7 verdes) | release |
 | G9 | canary | erro <= 5% e `/healthz` ok em cada passo | deploy (rollback automático) |
 | W1, W2, W3 | SBOM, tamanho > 150 MB, licenças | só avisam | n/a |
@@ -134,8 +134,14 @@ use o cluster persistente acima.
 - **unsigned**: com o Argo CD em `env/sandbox`, faz push direto de um commit **sem assinatura** (Rollout sem `limits`) no branch e exige que ele não sincronize e que o Argo CD mostre o erro de verificação; depois devolve o branch.
 - **incident**: publica `incident/<run>` = promoção atual + `FAULT_RATE` alto, assinado com uma chave **efêmera** confiável só naquele kind, e espera abort + rollback.
 - **smoke**: sobe e confere Synced + Healthy em `env/sandbox` (push na `main` que mexa na infraestrutura do sandbox). Com `target_ref` sem a assinatura do release (ex.: um SHA da `main`) o Argo CD recusa e o job falha mostrando o erro.
+- **smoke com `expect: refused`** (teste negativo): `target_ref` sem a assinatura do release; o job fica **verde** quando o Argo CD recusa a revisão e nada é aplicado (`refused.json`), e vermelho se ela sincronizar.
 
-Localmente: `SCENARIO=canary ./scripts/e2e.sh` (ou `unsigned`, `incident`, `smoke`).
+Antes de instalar, o `bootstrap.sh` (e portanto o e2e) roda `scripts/check-argocd.sh`: a mesma política do
+G7 sobre `argocd/` (AppProject só com a chave do release, Application em `env/sandbox`); se divergir, aborta
+com a regra que falhou. `unsigned` e `incident` usam o grupo de concurrency `env-sandbox`, o mesmo do
+`promote`, e o e2e confere o topo de `env/sandbox` logo antes de esperar a sincronização.
+
+Localmente: `SCENARIO=canary ./scripts/e2e.sh` (ou `unsigned`, `incident`, `smoke`; `SCENARIO=smoke EXPECT=refused TARGET_REF=<sha da main> ./scripts/e2e.sh`). Precisa de `conftest` no PATH.
 
 ## Simular falha de gate
 
@@ -244,7 +250,8 @@ deploy/              manifests (Rollout, Services, AnalysisTemplate, loadgen); n
                      placeholder, copiados para env/sandbox com o digest real pelo promote
 argocd/              Application (segue env/sandbox), AppProject (signatureKeys) e a chave pública do release
 cluster/             values dos charts (Argo CD, Rollouts, Prometheus)
-policy/              política OPA do G7 + testes
+policy/              política OPA do G7 + testes (workloads, integridade do G9, argocd/, presença);
+                     policy/data/ com os valores canônicos (g9.json gera a tabela do G9 em docs/gates.md)
 docs/                gates.md, evidence-schema.md, learning-data.md, dora.md
 ```
 

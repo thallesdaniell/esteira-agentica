@@ -12,6 +12,9 @@
 #   smoke     sobe o sandbox em TARGET_REF (padrão env/sandbox) e espera Synced +
 #             Healthy. Se a revisão não tiver a assinatura do release, o Argo CD
 #             recusa e o teste falha mostrando o erro de verificação.
+#             Com EXPECT=refused (teste NEGATIVO) o resultado se inverte: o teste
+#             passa quando o Argo CD recusa TARGET_REF por falta da assinatura do
+#             release (e nada é aplicado) e falha se a revisão sincronizar.
 #   canary    sobe em BASE_REF (padrão: promoção assinada anterior ao alvo), troca o
 #             Argo CD para env/sandbox (alvo) e espera 20% -> 50% -> 100% com análise.
 #   unsigned  TESTE DE BLOQUEIO: com o Argo CD em env/sandbox, faz push direto de um
@@ -21,12 +24,20 @@
 #   incident  publica incident/<run> = promoção atual + FAULT_RATE alto, assinado com
 #             uma chave EFÊMERA confiável só neste cluster (a chave do release só
 #             assina promoções aprovadas); espera abort da análise + rollback.
-# Variáveis: SCENARIO, TARGET_REF, BASE_REF, FAULT_RATE (0.6), RECORD=1 (GitHub
+# Concorrência com o promote: unsigned e incident usam o mesmo grupo de
+# concurrency do job promote (env-sandbox, ver e2e-cluster.yml/release.yml), e
+# o teste confere o topo de env/sandbox logo antes de esperar a sincronização:
+# se um promote andou o branch durante o setup (run 50337947540 esperou 15 min
+# por 5c07e30 enquanto o Argo CD já estava em 11855f8), segue o topo novo se
+# for assinado pelo release ou falha na hora com a causa.
+# Variáveis: SCENARIO, EXPECT (success|refused; refused só com smoke), TARGET_REF,
+#   BASE_REF, FAULT_RATE (0.6), RECORD=1 (GitHub
 #   Deployment + learning-data), ENV_BRANCH (env/sandbox), GITHUB_TOKEN (ver bootstrap.sh),
 #   RELEASE_PUBKEY_FILE / ALLOW_TEST_KEY (teste local com chave própria).
 set -euo pipefail
 
 SCENARIO="${SCENARIO:-canary}"
+EXPECT_INPUT="${EXPECT:-success}"
 ENV_BRANCH="${ENV_BRANCH:-env/sandbox}"
 TARGET_REF="${TARGET_REF:-}"
 BASE_REF="${BASE_REF:-}"
@@ -39,6 +50,12 @@ RELEASE_PUBKEY_FILE="${RELEASE_PUBKEY_FILE:-$ROOT/argocd/release-signing-key.asc
 export RELEASE_PUBKEY_FILE
 mkdir -p "$REPORT_DIR"
 cd "$ROOT"
+case "$EXPECT_INPUT" in success|refused) ;; *) echo "EXPECT inválido: $EXPECT_INPUT (success|refused)" >&2; exit 2 ;; esac
+if [[ "$EXPECT_INPUT" == refused && "$SCENARIO" != smoke ]]; then
+  echo "EXPECT=refused só vale para SCENARIO=smoke (unsigned já é um teste de recusa)" >&2; exit 2
+fi
+# argocd/ conferido com a política do G7 antes de qualquer push ou instalação
+"$ROOT/scripts/check-argocd.sh"
 
 log() { printf '\n==> [%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 kc() { kubectl -n "$NS" "$@"; }
@@ -71,6 +88,10 @@ promo() { # promo <commit> <campo>: lê promotion.json do commit de promoção (
 resolve() { # branch do remoto ou SHA
   if git rev-parse --verify --quiet "refs/remotes/origin/$1" >/dev/null; then git rev-parse "refs/remotes/origin/$1"; else git rev-parse "$1^{commit}"; fi
 }
+fresh_env_head() { # topo de env/sandbox no remoto AGORA (não o do fetch do início)
+  git fetch --quiet origin "+refs/heads/$ENV_BRANCH:refs/remotes/origin/$ENV_BRANCH" 2>/dev/null || true
+  git rev-parse "refs/remotes/origin/$ENV_BRANCH"
+}
 
 git fetch --quiet origin '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null || true
 if ! git rev-parse --verify --quiet "refs/remotes/origin/$ENV_BRANCH" >/dev/null && [[ -z "$TARGET_REF" || "$TARGET_REF" == "$ENV_BRANCH" ]]; then
@@ -80,6 +101,7 @@ if ! git rev-parse --verify --quiet "refs/remotes/origin/$ENV_BRANCH" >/dev/null
 fi
 BASE=""
 EXPECT=success
+[[ "$EXPECT_INPUT" == refused ]] && EXPECT=refused
 ARGO_REVISION=""   # o que vai no spec.source.targetRevision depois da base
 
 case "$SCENARIO" in
@@ -133,7 +155,12 @@ SOURCE_SHA="$(promo "${TARGET}" source_commit)"; [[ -z "$SOURCE_SHA" && -n "$BAS
 TARGET_IMAGE="$(promo "${TARGET}" image)"; [[ -z "$TARGET_IMAGE" && -n "$BASE" ]] && TARGET_IMAGE="$(promo "$BASE" image)"
 export GATE_SOURCE_COMMIT="$SOURCE_SHA" GATE_DEPLOY_COMMIT="$TARGET"
 log "cenário=$SCENARIO base=${BASE:-<nenhuma>} alvo=$TARGET código=${SOURCE_SHA:-?} imagem=${TARGET_IMAGE:-?} esperado=$EXPECT"
-if release_signed "$TARGET"; then log "alvo ${TARGET:0:12}: assinado pela chave do release"
+if release_signed "$TARGET"; then
+  log "alvo ${TARGET:0:12}: assinado pela chave do release"
+  if [[ "$EXPECT" == refused ]]; then
+    echo "::error::expect=refused, mas ${TARGET:0:12} ($TARGET_REF) TEM a assinatura do release: o Argo CD não vai recusar. Use um ref sem a assinatura (ex.: um commit da main)" >&2
+    exit 1
+  fi
 else log "alvo ${TARGET:0:12}: SEM a assinatura do release (o Argo CD deve recusar$([[ $SCENARIO == incident ]] && echo '; incident usa a chave efêmera'))"; fi
 
 if [[ -n "$BASE" ]]; then FIRST_REVISION="$BASE"
@@ -157,15 +184,23 @@ app_field() { app | node -e '
   console.log(f[process.argv[1]] ?? "");' "$1"; }
 
 wait_synced_healthy() {
-  local rev="$1" deadline=$(( $(date +%s) + ${2:-600} )) sig_since=""
+  local rev="$1" deadline=$(( $(date +%s) + ${2:-600} )) sig_since="" other_since=""
   log "aguardando Application sincronizada em ${rev:0:12} e Rollout Healthy"
   while (( $(date +%s) < deadline )); do
-    local synced phase sigerr
+    local synced phase sigerr hist
     synced="$(app_field sync)"; phase="$(kc get rollout web -o jsonpath='{.status.phase}' 2>/dev/null || true)"
-    sigerr="$(app_field errors)"
+    sigerr="$(app_field errors)"; hist="$(app_field history_rev)"
     echo "  app=$synced health=$(app_field health) rollout=$phase${sigerr:+ ERRO: $sigerr}"
     # verificação GPG recusou a revisão: não adianta esperar (o Argo CD só tenta de novo)
     if [[ -n "$sigerr" ]]; then sig_since="${sig_since:-$(date +%s)}"; (( $(date +%s) - sig_since >= 60 )) && return 1; else sig_since=""; fi
+    # o branch andou (promote concorrente) e o Argo CD aplicou OUTRA revisão: falha já, com a causa
+    if [[ -n "$hist" && "$hist" != "$rev" && "$synced" == "Synced/$hist" ]]; then
+      other_since="${other_since:-$(date +%s)}"
+      if (( $(date +%s) - other_since >= 30 )); then
+        echo "::error::o Argo CD sincronizou ${hist:0:12}, não ${rev:0:12}: $ENV_BRANCH mudou durante o teste (promote concorrente?). Rode de novo." >&2
+        return 1
+      fi
+    else other_since=""; fi
     if [[ "$synced" == "Synced/$rev" && "$(app_field history_rev)" == "$rev" && "$phase" == "Healthy" ]]; then return 0; fi
     sleep 10
   done
@@ -181,6 +216,57 @@ dump() {
 }
 
 app_version() { kubectl get --raw "/api/v1/namespaces/$NS/services/web:80/proxy/" 2>/dev/null || echo '{}'; }
+
+# ---------------------------------------------------------------- expect=refused
+# Teste NEGATIVO: termina success quando o Argo CD RECUSA a revisão (prova o
+# bloqueio) e falha se ela sincronizar. Mesmo critério do cenário unsigned.
+if [[ "$EXPECT" == refused ]]; then
+  log "expect=refused: o Argo CD precisa recusar ${TARGET:0:12} (sem a assinatura do release) e não aplicar nada"
+  SEEN=""; SIGERR=""; BLOCKED_SINCE=""; RESULT=fail
+  deadline=$(( $(date +%s) + 300 ))
+  while (( $(date +%s) < deadline )); do
+    sync="$(app_field sync)"; op="$(app_field op_phase)"; tried="$(app_field synced_rev)"; hist="$(app_field history_rev)"; err="$(app_field errors)"
+    rollout="$(kc get rollout web -o name 2>/dev/null || true)"
+    echo "  [$(date -u +%H:%M:%S)] sync=$sync operação=$op(${tried:0:12}) último-aplicado=${hist:-<nenhum>} rollout=${rollout:-<nenhum>}${err:+ | ERRO: $err}"
+    [[ "$sync" == *"/$TARGET" || -n "$err" ]] && SEEN=1
+    [[ -n "$err" ]] && SIGERR="$err"
+    if [[ "$hist" == "$TARGET" || ( "$op" == "Succeeded" && "$tried" == "$TARGET" ) ]]; then
+      echo "::error::expect=refused, mas o Argo CD SINCRONIZOU ${TARGET:0:12}: a revisão sem a assinatura do release chegou ao cluster"; RESULT=fail; break
+    fi
+    if [[ -n "$SEEN" && -n "$SIGERR" ]]; then
+      BLOCKED_SINCE="${BLOCKED_SINCE:-$(date +%s)}"
+      (( $(date +%s) - BLOCKED_SINCE >= 60 )) && { RESULT=refused; break; }
+    fi
+    sleep 10
+  done
+  kubectl -n argocd get application web -o yaml | sed -n '/^status:/,$p' > "$REPORT_DIR/refused-application-status.yaml"
+  node -e 'const [r,t,ref,e,h]=process.argv.slice(1); console.log(JSON.stringify({test:"expect-refused",result:r,expected:"refused",target:t,target_ref:ref,argo_error:e,last_applied:h||null,checked_at:new Date().toISOString()},null,2))' \
+    "$RESULT" "$TARGET" "$TARGET_REF" "$SIGERR" "$(app_field history_rev)" > "$REPORT_DIR/refused.json"
+  cat "$REPORT_DIR/refused.json"
+  summary "### E2E (smoke, expect=refused): \`$TARGET_REF\` (\`$TARGET\`): **$([[ $RESULT == refused ]] && echo 'RECUSADO pelo Argo CD (bloqueio confirmado)' || echo 'FALHOU: sincronizou ou sem erro de verificação')**" "" \
+    "- erro mostrado pelo Argo CD: \`${SIGERR:-<nenhum>}\`" "- último aplicado: \`$(app_field history_rev || true)\`"
+  [[ "$RESULT" == refused ]] || { dump; exit 1; }
+  log "OK (expect=refused): o Argo CD recusou ${TARGET:0:12} e nada foi aplicado"
+  exit 0
+fi
+
+# o topo de env/sandbox pode ter andado durante o setup (promote concorrente)
+if [[ "$FIRST_REVISION" == "$ENV_BRANCH" ]]; then
+  HEAD_NOW="$(fresh_env_head)"
+  if [[ "$HEAD_NOW" != "$TARGET" ]]; then
+    if release_signed "$HEAD_NOW"; then
+      log "AVISO: $ENV_BRANCH andou de ${TARGET:0:12} para ${HEAD_NOW:0:12} durante o setup (promote concorrente); o alvo passa a ser o topo novo, assinado pelo release"
+      TARGET="$HEAD_NOW"
+      SOURCE_SHA="$(promo "$TARGET" source_commit)"; TARGET_IMAGE="$(promo "$TARGET" image)"
+      export GATE_SOURCE_COMMIT="$SOURCE_SHA" GATE_DEPLOY_COMMIT="$TARGET"
+    else
+      echo "::error::$ENV_BRANCH andou de ${TARGET:0:12} para ${HEAD_NOW:0:12} durante o setup e o topo novo NÃO tem a assinatura do release; abortando em vez de esperar" >&2
+      exit 1
+    fi
+  else
+    log "topo de $ENV_BRANCH conferido antes de esperar: ${TARGET:0:12}"
+  fi
+fi
 
 if ! wait_synced_healthy "$( [[ -n "$BASE" ]] && echo "$BASE" || echo "$TARGET")" 900; then
   dump
@@ -270,7 +356,8 @@ if [[ "$RECORD" == "1" ]]; then
   log "GitHub Deployment $DEP_ID criado (in_progress)"
 fi
 
-if [[ "$SCENARIO" == "canary" && "$(resolve "$ENV_BRANCH")" == "$TARGET" ]]; then ARGO_REVISION="$ENV_BRANCH"; else ARGO_REVISION="$TARGET"; fi
+# topo conferido AGORA: se um promote andou o branch, o canary fica preso ao SHA do alvo
+if [[ "$SCENARIO" == "canary" && "$(fresh_env_head)" == "$TARGET" ]]; then ARGO_REVISION="$ENV_BRANCH"; else ARGO_REVISION="$TARGET"; fi
 log "Argo CD passa a acompanhar $ARGO_REVISION (= ${TARGET:0:12}; simula o auto-sync do push do promote)"
 kubectl -n argocd patch application web --type merge -p "{\"spec\":{\"source\":{\"targetRevision\":\"$ARGO_REVISION\"}}}"
 

@@ -7,6 +7,10 @@
 #  - chamado pelo release.yml depois do promote (o push feito com
 #    GITHUB_TOKEN não dispara outros workflows, por isso a chamada direta);
 #  - em push na main que mude a infraestrutura do sandbox (smoke de env/sandbox).
+# Teste negativo: smoke com expect=refused termina VERDE quando o Argo CD recusa
+# o target_ref sem a assinatura do release (um teste que prova o bloqueio não
+# fica vermelho). Antes de instalar, scripts/check-argocd.sh confere argocd/
+# com a política do G7.
 name: e2e-cluster
 
 on:
@@ -21,6 +25,11 @@ on:
         description: commit/branch alvo (padrão env/sandbox; outro ref sem a assinatura do release é recusado pelo Argo CD)
         type: string
         default: env/sandbox
+      expect:
+        description: success, ou refused (só smoke; verde quando o Argo CD RECUSA o target_ref sem a assinatura do release)
+        type: choice
+        options: [success, refused]
+        default: success
       base_ref:
         description: versão estável (canary); vazio = promoção assinada anterior ao alvo
         type: string
@@ -52,6 +61,7 @@ on:
     paths:
       - scripts/bootstrap.sh
       - scripts/e2e.sh
+      - scripts/check-argocd.sh
       - cluster/**
       - argocd/**
       - .github/workflows/e2e-cluster.yml
@@ -68,9 +78,15 @@ concurrency:
 
 jobs:
   e2e:
-    name: kind + Argo CD + Rollouts (${{ inputs.scenario || 'smoke' }})
+    name: kind + Argo CD + Rollouts (${{ inputs.scenario || 'smoke' }}${{ inputs.expect == 'refused' && ', expect=refused' || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # unsigned (push em env/sandbox) e incident (parte do topo de env/sandbox) entram
+    # no MESMO grupo do job promote do release.yml, sem cancelar o que já roda: um
+    # espera o outro. Os demais cenários usam um grupo próprio do run (sem fila).
+    concurrency:
+      group: ${{ contains(fromJSON('["unsigned","incident"]'), inputs.scenario) && 'env-sandbox' || format('e2e-{0}', github.run_id) }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
@@ -78,6 +94,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Cache do conftest (política do G7 sobre argocd/)
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/esteira-tools
+          key: e2e-tools-${{ runner.os }}-${{ hashFiles('scripts/install-tools.sh') }}
+      - name: Instalar conftest (scripts/check-argocd.sh)
+        run: scripts/install-tools.sh conftest
       - name: Cache dos charts Helm
         uses: actions/cache@v6
         with:
@@ -88,6 +111,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GHCR_USER: ${{ github.actor }}
           SCENARIO: ${{ inputs.scenario || 'smoke' }}
+          EXPECT: ${{ inputs.expect || 'success' }}
           TARGET_REF: ${{ inputs.target_ref || 'env/sandbox' }}
           BASE_REF: ${{ inputs.base_ref }}
           FAULT_RATE: ${{ inputs.fault_rate || '0.6' }}

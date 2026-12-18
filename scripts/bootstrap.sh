@@ -8,6 +8,10 @@
 # importa) e o AppProject "sandbox" (argocd/project.yaml) lista o keyID em
 # signatureKeys. Commit sem essa assinatura não sincroniza.
 #
+# Antes de instalar, scripts/check-argocd.sh roda a política do G7 sobre
+# argocd/ (AppProject com exatamente a chave do release, Application em
+# env/sandbox no project sandbox, repo deste projeto) e aborta se divergir.
+#
 # Variáveis de ambiente:
 #   GITHUB_TOKEN ou GH_TOKEN  token para (a) o Argo CD ler o repo privado e
 #                             (b) o kubelet puxar a imagem privada do GHCR.
@@ -192,6 +196,7 @@ register_app() {
       "$ROOT/argocd/application.yaml" | kubectl apply -f -
 }
 
+"$ROOT/scripts/check-argocd.sh"
 ensure_tools
 resolve_keys
 create_cluster
