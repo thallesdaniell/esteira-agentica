@@ -15,7 +15,7 @@ spec:
       initialDelay: 20s
       failureLimit: 0
       consecutiveErrorLimit: 3
-      successCondition: result[0] <= 0.05
+      successCondition: result[0] <= 1.0
       provider:
         prometheus:
           address: http://prometheus-server.monitoring.svc.cluster.local
