@@ -47,12 +47,12 @@ Limitações que continuam valendo enquanto o plano não muda:
 | G3 | Cobertura | bloqueia | PR + release | linhas >= 80% em `src/` e `scripts/lib/` | cobertura nativa do Node (`--experimental-test-coverage`) | `G3.json`, `G3.log` |
 | G4 | SAST | bloqueia | PR + release | zero achados de severidade ERROR | Semgrep, regras `p/javascript` | `G4.json`, `G4.log` |
 | G5 | Dependências | bloqueia | PR + release | `npm audit --audit-level=high` sem high/critical | npm audit | `G5.json`, `G5.log` |
-| G6 | Segredos | bloqueia | PR + release | zero achados | gitleaks (histórico git + árvore) | `G6.json`, `G6.log`, `gitleaks-*.json` (redigidos) |
+| G6 | Segredos | bloqueia | PR + release | zero achados | gitleaks (histórico do commit avaliado + árvore) | `G6.json`, `G6.log`, `gitleaks-*.json` (redigidos) |
 | G7 | Manifests e política | bloqueia | PR + release | kubeconform `-strict` válido **e** conftest sem violação (limits de CPU e memória, `runAsNonRoot`, imagem sem `latest`) | kubeconform + conftest/OPA (`policy/`) | `G7.json`, `G7.log` |
 | G8 | Scan da imagem | bloqueia | release | zero vulnerabilidades CRITICAL ou HIGH **com correção disponível** | Trivy (`--ignore-unfixed`) | `G8.json`, `G8.log` |
 | G9 | Análise do canary | bloqueia | deploy | taxa de erro <= 5% e `/healthz` OK em cada passo (20%, 50%, 100%) | Argo Rollouts AnalysisTemplate + Prometheus | `G9.json`, `analysisruns.json`, GitHub Deployment |
 | W1 | SBOM | avisa | release | SBOM SPDX gerado e anexado ao GitHub Release `sandbox-<sha7>` | syft | `W1.json`, `sbom.spdx.json` |
-| W2 | Tamanho da imagem | avisa | release | imagem <= 150 MB | `docker image inspect` | `W2.json` |
+| W2 | Tamanho da imagem | avisa | release | imagem <= 150 MB descomprimida | `docker history` (soma das camadas) | `W2.json` |
 | W3 | Licenças | avisa | PR + release | toda dependência do `package-lock.json` com licença da lista permitida | `scripts/lib/licenses.js` | `W3.json` |
 
 "Avisa" quer dizer que o gate gera evidência e aparece como `warn` (aviso no job e status com prefixo
@@ -90,11 +90,18 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 - **Ferramenta**: `npm audit --audit-level=high --json`.
 
 ### G6. Segredos (bloqueia no PR e no release)
-- **Verifica**: todo o histórico git do checkout (`gitleaks git`, `fetch-depth: 0`) e a árvore de
-  trabalho (`gitleaks dir`).
+- **Verifica**: todo o histórico do commit avaliado (`gitleaks git --log-opts=HEAD`, com `fetch-depth: 0`)
+  e a árvore de trabalho (`gitleaks dir`). No PR, HEAD é o merge do PR com a `main`. No release, é a `main`.
 - **Critério**: zero achados nos dois passos.
 - **Ferramenta**: gitleaks com `--redact`. O segredo nunca aparece no log nem no JSON.
 - Para um falso positivo, use `.gitleaksignore` com o fingerprint. É uma mudança revisável no PR.
+- **Lição registrada**: na primeira versão o passo de histórico rodava sem `--log-opts`, e o gitleaks
+  usa `git log --all`. Como o checkout com `fetch-depth: 0` traz todos os branches, o segredo de
+  exemplo do PR de demonstração (aberto, sem merge) bloqueou o release da `main`
+  ([run 50202536609](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50202536609)).
+  O gate falhou fechado, que é o comportamento certo para um bloqueante, mas o escopo estava errado. O
+  critério não mudou ("zero achados"); mudou só o que é varrido: o histórico do commit que vai para
+  produção.
 
 ### G7. Manifests e política (bloqueia no PR e no release)
 - **Verifica**: `deploy/` e `argocd/`.
@@ -129,9 +136,10 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 
 ### W1, W2, W3 (só avisam)
 - **W1 SBOM**: `syft scan <imagem> -o spdx-json`. O arquivo é anexado ao GitHub Release `sandbox-<sha7>` e ao artifact.
-- **W2 Tamanho**: `docker image inspect --format {{.Size}}` > 150 MB vira aviso. No Docker Engine com o
-  containerd image store (Docker Desktop recente), esse número inclui as camadas comprimidas e fica
-  maior que no runner do Actions.
+- **W2 Tamanho**: soma dos tamanhos **descomprimidos** das camadas (`docker history --human=false`).
+  É o espaço que a imagem ocupa no nó. Mede igual em qualquer image store; `docker image inspect .Size`
+  variava: o runner do Actions reportava 53 MB (camadas comprimidas) e o Docker Desktop com o
+  containerd store, 192 MB (comprimidas + descomprimidas). Mais de 150 MB vira aviso.
 - **W3 Licenças**: lê as licenças do `package-lock.json`. Lista permitida: MIT, ISC, Apache-2.0,
   BSD-2-Clause, BSD-3-Clause, 0BSD, BlueOak-1.0.0, CC0-1.0, CC-BY-4.0, Python-2.0 e Unlicense.
   Expressões `OR` e `AND` são avaliadas.
@@ -151,6 +159,7 @@ Cada gate grava `gates-report/<gate>.json` no schema documentado em
 |---|---|---|---|
 | G3 | "cobertura" (sem ferramenta) | cobertura nativa do Node 22 | evita dependência extra (c8/nyc) |
 | G5 | npm audit (ou Trivy fs) | npm audit | o pedido permite; o lockfile já é a fonte |
+| W2 | (sem ferramenta) | `docker history` em vez de `docker image inspect` | medida estável entre image stores (ver W2 acima) |
 | W3 | (sem ferramenta) | `scripts/lib/licenses.js` (lê o lockfile v3) | zero dependências; o lockfile traz a licença de cada pacote |
 | Imagem base | distroless ou alpine | alpine 3.23 com só o binário do node, **sem busybox** | a distroless `nodejs22-debian12` tinha 1 CRITICAL e 7 HIGH corrigíveis (libssl3, libc6) e não passaria no G8. O alpine com busybox tinha 3 HIGH corrigíveis ainda sem pacote publicado. Remover o busybox (o app não usa shell) zerou os achados |
 

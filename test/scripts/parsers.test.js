@@ -123,4 +123,7 @@ test('W1 parseSbom e W2 parseImageSize só avisam', () => {
   assert.equal(big.status, 'warn');
   assert.equal(big.value, 200);
   assert.equal(p.parseImageSize('x').status, 'warn');
+  // saída do docker history: uma camada por linha, somadas
+  assert.equal(p.parseImageSize(`${100 * 1024 * 1024}\n${60 * 1024 * 1024}\n0\n`).value, 160);
+  assert.equal(p.parseImageSize('').status, 'warn');
 });

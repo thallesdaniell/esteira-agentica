@@ -110,13 +110,16 @@ const GATES = {
     name: 'Segredos',
     stage: 'pr',
     blocking: true,
-    criterion: 'gitleaks sem nenhum achado (histórico git completo + árvore de trabalho)',
+    criterion: 'gitleaks sem nenhum achado (todo o histórico do commit avaliado + árvore de trabalho)',
     tool: 'gitleaks',
     versionCmd: ['gitleaks', 'version'],
     steps: [
       {
         label: 'histórico',
-        cmd: ['gitleaks', 'git', '--no-banner', '--redact', '--exit-code', '0', '--report-format', 'json', '--report-path', `${REPORT_DIR}/gitleaks-git.json`, '.'],
+        // --log-opts=HEAD: só o histórico alcançável pelo commit avaliado. Sem isso o
+        // gitleaks usa `git log --all` e um segredo num PR aberto (não mergeado)
+        // bloquearia o release da main (aconteceu: ver docs/gates.md, G6).
+        cmd: ['gitleaks', 'git', '--no-banner', '--redact', '--exit-code', '0', '--log-opts=HEAD', '--report-format', 'json', '--report-path', `${REPORT_DIR}/gitleaks-git.json`, '.'],
         parse: () => p.parseGitleaks(readOr(`${REPORT_DIR}/gitleaks-git.json`)),
       },
       {
@@ -191,12 +194,12 @@ const GATES = {
     stage: 'release',
     blocking: false,
     needsImage: true,
-    criterion: `imagem com até ${IMAGE_MAX_MB} MB (só avisa)`,
-    tool: 'docker image inspect',
+    criterion: `imagem com até ${IMAGE_MAX_MB} MB descomprimida (só avisa)`,
+    tool: 'docker history (soma das camadas)',
     versionCmd: ['docker', '--version'],
     steps: [
       {
-        cmd: (ctx) => ['docker', 'image', 'inspect', ctx.image, '--format', '{{.Size}}'],
+        cmd: (ctx) => ['docker', 'history', '--human=false', '--format', '{{.Size}}', ctx.image],
         parse: (r) => p.parseImageSize(r.stdout, IMAGE_MAX_MB),
       },
     ],
