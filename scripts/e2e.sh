@@ -166,6 +166,8 @@ kc get rollout web -o yaml > "$REPORT_DIR/rollout-final.yaml"
 G9_OUT="$(node scripts/g9-report.js --runs "$REPORT_DIR/analysisruns.json" --outcome "$OUTCOME" --since "$STARTED_AT")"
 echo "$G9_OUT"
 G9_VALUE="$(echo "$G9_OUT" | sed -n 's/^G9_VALUE=//p')"
+# mensagem estável para a assinatura do erro: só as métricas que falharam (sem valores medidos)
+G9_ERRORS="$(node -e 'const r=require(process.argv[1]); console.log((r.errors||[]).join("\n"))' "$REPORT_DIR/G9.json")"
 
 if [[ "$OUTCOME" == "success" ]]; then
   DESC="canary 20/50/100 aprovado pela análise (erro máx. ${G9_VALUE:-?})"
@@ -179,7 +181,7 @@ if [[ "$RECORD" == "1" ]]; then
   node scripts/record-deployment.js finish --id "$DEP_ID" --state "$OUTCOME" --description "$DESC"
   node scripts/learning-append.js gates --dir "$REPORT_DIR" || echo "aviso: learning-data indisponível"
   node scripts/learning-append.js deploy --status "$LEARN" --commit "$SOURCE_SHA" --value "${G9_VALUE}" \
-    --message "$([[ $LEARN == success ]] || echo "$DESC")" --deployment-id "$DEP_ID" --image "$TARGET_IMAGE" \
+    --message "$([[ $LEARN == success ]] || echo "rollback G9: $G9_ERRORS")" --deployment-id "$DEP_ID" --image "$TARGET_IMAGE" \
     || echo "aviso: learning-data indisponível"
 fi
 

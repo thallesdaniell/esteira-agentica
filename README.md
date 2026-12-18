@@ -136,18 +136,35 @@ GitHub Deployments do ambiente `sandbox` e os runs do Actions e regenera
 
 Para rodar à mão: `GITHUB_REPOSITORY=thallesdaniell/esteira-agentica GH_TOKEN=$(gh auth token) node scripts/dora.js`.
 
+## Evidência desta entrega
+
+| O que | Onde |
+|---|---|
+| PR com todos os gates verdes, merge e deploy pelo Argo CD até 100% (canary 20/50/100) | PR [#4](https://github.com/thallesdaniell/esteira-agentica/pull/4) → release [50202975533](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50202975533) (1.0.0 → 1.1.0, Deployment success) |
+| PR bloqueado: teste falhando + segredo de exemplo (aberto de propósito) | PR [#3](https://github.com/thallesdaniell/esteira-agentica/pull/3), run [50204057524](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50204057524) |
+| Gate bloqueando o release de verdade (G6) | release [50202536609](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50202536609); ver G6 em [docs/gates.md](docs/gates.md) |
+| Deploy com `FAULT_RATE=0.6` abortado pela análise, com rollback automático e Deployment `failure` | e2e-cluster [50203992290](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50203992290) |
+| Métricas DORA | [docs/dora.md](docs/dora.md) |
+
 ## Minutos de Actions
 
 Conta gratuita, repositório privado: 2.000 min/mês. O GitHub cobra cada job arredondado para cima
 em minutos. Medição real (ver [runs](https://github.com/thallesdaniell/esteira-agentica/actions)):
 
 <!-- minutos:inicio -->
-| Execução | Jobs | Minutos faturados (medidos) |
-|---|---|---|
-| `pr` (gates G1-G7) | 1 | _a medir_ |
-| `release` (gates + imagem/G8 + promote + e2e canary) | 4 | _a medir_ |
-| `e2e-cluster` incident (manual) | 1 | _a medir_ |
-| `dora` (diário) | 1 | _a medir_ |
+| Execução | Jobs (duração real) | Minutos faturados | Run medido |
+|---|---|---|---|
+| `pr` (G1-G7 + W3) | 1 job, 28-51 s | **1** | [50201299291](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50201299291), [50204057524](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50204057524) |
+| `release` com canary | gates 28 s + imagem/G8 90 s + promote 10 s + e2e canary 303 s | **10** (1 + 2 + 1 + 6) | [50202975533](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50202975533) |
+| `release` primeiro deploy (sem canary) | 46 s + 119 s + 11 s + 133 s | **7** | [50201522864](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50201522864) |
+| `release` bloqueado por gate | gates + imagem (promote e e2e pulados) | **3** | [50202536609](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50202536609) |
+| `e2e-cluster` incident (manual) | 1 job, 187 s | **4** | [50203992290](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50203992290) |
+| `e2e-cluster` smoke sem release publicado | 1 job, 8 s | **1** | [50201522760](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50201522760) |
+| `dora` (diário) | 1 job, < 1 min | **1** (~30/mês) | ver Actions → dora |
+
+O GitHub arredonda cada job para cima (minuto inteiro). Em número de bolso: cada PR custa 1 min por push e
+cada merge que vira deploy custa ~10 min. Os 2.000 min/mês dão algo como 150 merges com deploy mais
+os pushes de PR. O bootstrap do kind (cluster + Argo CD + Rollouts + Prometheus) leva ~1,5-2 min dos 5 min do e2e.
 <!-- minutos:fim -->
 
 Economias aplicadas: um job só para G1-G7 (em vez de um por gate); cache de npm, das ferramentas dos gates,
