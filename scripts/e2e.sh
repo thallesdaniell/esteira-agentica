@@ -65,8 +65,8 @@ last_signed() {
   done
   return 0
 }
-promo() { # promo <commit> <campo>: lê promotion.json do commit de promoção
-  git show "$1:promotion.json" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s)[process.argv[1]]??"")}catch{console.log("")}})' "$2"
+promo() { # promo <commit> <campo>: lê promotion.json do commit de promoção ("" se não houver)
+  { git show "$1:promotion.json" 2>/dev/null || true; } | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s)[process.argv[1]]??"")}catch{console.log("")}})' "$2"
 }
 resolve() { # branch do remoto ou SHA
   if git rev-parse --verify --quiet "refs/remotes/origin/$1" >/dev/null; then git rev-parse "refs/remotes/origin/$1"; else git rev-parse "$1^{commit}"; fi
@@ -157,13 +157,15 @@ app_field() { app | node -e '
   console.log(f[process.argv[1]] ?? "");' "$1"; }
 
 wait_synced_healthy() {
-  local rev="$1" deadline=$(( $(date +%s) + ${2:-600} ))
+  local rev="$1" deadline=$(( $(date +%s) + ${2:-600} )) sig_since=""
   log "aguardando Application sincronizada em ${rev:0:12} e Rollout Healthy"
   while (( $(date +%s) < deadline )); do
     local synced phase sigerr
     synced="$(app_field sync)"; phase="$(kc get rollout web -o jsonpath='{.status.phase}' 2>/dev/null || true)"
     sigerr="$(app_field errors)"
     echo "  app=$synced health=$(app_field health) rollout=$phase${sigerr:+ ERRO: $sigerr}"
+    # verificação GPG recusou a revisão: não adianta esperar (o Argo CD só tenta de novo)
+    if [[ -n "$sigerr" ]]; then sig_since="${sig_since:-$(date +%s)}"; (( $(date +%s) - sig_since >= 60 )) && return 1; else sig_since=""; fi
     if [[ "$synced" == "Synced/$rev" && "$(app_field history_rev)" == "$rev" && "$phase" == "Healthy" ]]; then return 0; fi
     sleep 10
   done
