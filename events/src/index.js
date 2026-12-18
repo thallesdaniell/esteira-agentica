@@ -7,6 +7,7 @@
  *   GET  /login, POST /login, POST /logout
  *   GET  /api/dora|deploys|deploys/:id|deploys/:id/deliveries|gates|ai|meta   (?days=7|30|90)
  *   GET  /healthz
+ *   GET  /fonts/outfit-latin.woff2   fonte dos títulos (pública, OFL)
  */
 import schema from '../schema/event.v1.json';
 import { createValidator } from './lib/validate.js';
@@ -15,6 +16,7 @@ import { insertEvents } from './store.js';
 import { aiApi, deliveriesApi, deployTimelineApi, deploysApi, doraApi, gatesApi, metaApi, periodDays } from './api.js';
 import { canRead, createSession, hasWriteToken, loginBlocked, loginClient, recordLoginFailure, safeEqual, sessionCookie } from './auth.js';
 import { APP_JS, DASHBOARD_HTML, LOGIN_HTML } from './dashboard.js';
+import { outfitWoff2 } from './fonts/outfit.js';
 
 // (só o default export: o runtime trata todo export nomeado como handler)
 const MAX_BATCH = 500;
@@ -27,7 +29,7 @@ const SECURITY_HEADERS = {
   'x-frame-options': 'DENY',
 };
 const CSP =
-  "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 function json(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), {
@@ -149,6 +151,9 @@ export default {
       if (pathname === '/healthz') return json({ status: 'ok' });
       if (pathname === '/events' && method === 'POST') return await postEvents(request, env);
       if (pathname === '/hooks/argo-rollouts' && method === 'POST') return await argoHook(request, env);
+      if (pathname === '/fonts/outfit-latin.woff2' && method === 'GET') {
+        return new Response(outfitWoff2(), { headers: { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=31536000, immutable', ...SECURITY_HEADERS } });
+      }
       if (pathname === '/login' && method === 'GET') return html(LOGIN_HTML);
       if (pathname === '/login' && method === 'POST') return await login(request, env);
       if (pathname === '/logout' && method === 'POST') {
