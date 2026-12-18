@@ -26,6 +26,11 @@
 #   CLUSTER_NAME              nome do cluster kind (padrão: esteira).
 #   REPO_URL                  URL https do repositório GitOps.
 #   SKIP_APP=1                não registra a Application (útil para testes).
+#   EVENTS_URL / EVENTS_TOKEN base de eventos (docs/events.md). Com os dois, instala o
+#                             Argo Rollouts notifications (cluster/rollouts-notifications.yaml)
+#                             e cria o Secret argo-rollouts-notification-secret com o token
+#                             (só dentro do cluster; nunca no repositório). O e2e preenche o
+#                             deployid no "context" do ConfigMap antes do canary.
 set -euo pipefail
 
 CLUSTER_NAME="${CLUSTER_NAME:-esteira}"
@@ -184,6 +189,18 @@ wait_gpg_keys() {
   echo "AVISO: não confirmei a chave no repo server (seguindo; o Argo CD tenta de novo)" >&2
 }
 
+configure_notifications() {
+  if [[ -z "${EVENTS_URL:-}" || -z "${EVENTS_TOKEN:-}" ]]; then
+    log "sem EVENTS_URL/EVENTS_TOKEN: Argo Rollouts notifications desligado (o e2e ainda emite os eventos)"
+    return 0
+  fi
+  log "Argo Rollouts notifications -> base de eventos (token em Secret do cluster)"
+  kubectl -n argo-rollouts create secret generic argo-rollouts-notification-secret \
+    --from-literal=events-url="${EVENTS_URL%/}" --from-literal=events-token="$EVENTS_TOKEN" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl apply -f "$ROOT/cluster/rollouts-notifications.yaml" >/dev/null
+}
+
 register_app() {
   [[ "${SKIP_APP:-0}" == "1" ]] && return 0
   log "registrando Application web (project=sandbox, targetRevision=$TARGET_REVISION)"
@@ -199,5 +216,6 @@ install_platform
 configure_secrets
 register_project
 wait_gpg_keys
+configure_notifications
 register_app
 log "sandbox pronto. Acompanhe com: kubectl -n $APP_NAMESPACE get rollout web -w"
