@@ -59,7 +59,10 @@ test('as quatro métricas com dados fixos', () => {
   assert.equal(d.metrics.time_to_restore.samples, 1);
   assert.equal(d.metrics.time_to_restore.median_minutes, 3);
   assert.equal(d.metrics.time_to_restore.failures_without_restored_at, 1);
-  assert.equal(d.metrics.time_to_restore.class, 'elite');
+  // 5 deploys reais em 30 dias: abaixo de 10 deploys -> amostra pequena no lugar da classe
+  assert.equal(d.metrics.time_to_restore.band, 'elite');
+  assert.equal(d.metrics.time_to_restore.class, 'amostra pequena (5 deploys em 30 dias)');
+  assert.deepEqual(d.sample, { real_deploys: 5, observed_days: 30, small: true, label: 'amostra pequena (5 deploys em 30 dias)', min_days: 14, min_real_deploys: 10 });
   assert.deepEqual(d.restores[0], { failure_id: 3, started_at: '2026-12-13T09:55:00Z', restored_at: '2026-12-13T09:58:00.000Z', hours: 0.05 });
   // correção: 09:55 -> próximo success 11:00 = 65 min, um incidente só (d3 + d4)
   assert.equal(d.metrics.time_to_fix.samples, 1);
@@ -72,7 +75,8 @@ test('frequência divide pelos dias realmente observados (mínimo 1 dia)', () =>
   assert.equal(two.metrics.deployment_frequency.observed_days, 2);
   assert.equal(two.metrics.deployment_frequency.per_day, 1);
   assert.equal(two.metrics.deployment_frequency.per_week, 7);
-  assert.equal(two.metrics.deployment_frequency.class, 'elite');
+  assert.equal(two.metrics.deployment_frequency.band, 'elite');
+  assert.equal(two.metrics.deployment_frequency.class, 'amostra pequena (2 deploys em 2 dias)');
   // 1 hora depois do primeiro deploy: mínimo de 1 dia
   const one = computeDora({ deployments: deployments.slice(0, 1), now: new Date('2026-12-10T11:00:00Z') });
   assert.equal(one.metrics.deployment_frequency.observed_days, 1);
@@ -139,5 +143,52 @@ test('summarizeRuns e markdown com pipeline', () => {
   assert.match(md, /Tempo de restauração \(DORA\) \| 3 min/);
   assert.match(md, /Tempo até a correção \| 65 min/);
   assert.match(md, /\| Frequência de deploy \| >= 1\/dia \| >= 1\/semana \| >= 1\/mês \| < 1\/mês \|/);
-  assert.match(md, /1 falha\(s\) sem `restored_at`/);
+  assert.match(md, /1 falha\(s\) real\(is\) sem `restored_at`/);
+  assert.match(md, /\*\*Amostra pequena \(5 deploys em 30 dias\)\*\*/);
+  assert.match(md, /menos de \*\*14 dias observados\*\* OU menos de \*\*10 deploys reais\*\*/);
+});
+
+// 12 deploys reais em 20 dias (1 rollback real) + 3 rollbacks de teste (incident: simulados)
+function manyDeploys() {
+  const out = [];
+  for (let i = 0; i < 12; i++) {
+    const day = String(10 + i).padStart(2, '0');
+    const state = i === 5 ? 'failure' : 'success';
+    const desc = i === 5 ? 'rollback G9 aborted_at=2026-12-15T10:01:00Z restored_at=2026-12-15T10:02:00Z' : undefined;
+    out.push(dep(100 + i, `r${i}`, `2026-11-${day}T10:00:00Z`, [[state, `2026-11-${day}T10:03:00Z`, desc]]));
+  }
+  for (let i = 0; i < 3; i++) {
+    const d = dep(200 + i, `s${i}`, `2026-11-2${i}T12:00:00Z`, [['failure', `2026-11-2${i}T12:01:00Z`, `rollback G9 aborted_at=2026-11-2${i}T12:00:40Z restored_at=2026-11-2${i}T12:00:50Z`]]);
+    d.description = `incident ${i}abcdef`;
+    out.push(d);
+  }
+  return out;
+}
+
+test('real x simulado: rollbacks de teste (incident) ficam fora da taxa de falha e da classificação', () => {
+  const d = computeDora({ deployments: manyDeploys(), now: new Date('2026-11-30T00:00:00Z'), windowDays: 30 });
+  assert.deepEqual(d.totals, { deployments: 12, success: 11, failure: 1, rollback: 1, open_incident: null });
+  assert.equal(d.metrics.change_failure_rate.percent, 8.3);
+  assert.equal(d.sample.small, false);
+  assert.equal(d.metrics.change_failure_rate.class, 'elite');
+  assert.deepEqual(d.simulated, { deployments: 3, success: 0, failure: 3, rollback: 3, time_to_restore: { median_hours: 0.014, median_minutes: 0.8, samples: 3 } });
+  assert.equal(d.events.filter((e) => e.simulated).length, 3);
+  const md = renderDoraMarkdown(d);
+  assert.match(md, /Simulados .*: 3 deploys, 3 rollbacks de teste; restauração mediana 0.8 min\./);
+  assert.match(md, /\| Taxa de falha em mudanças \| 8.3% \| elite \|/);
+  assert.match(md, /failure \(rollback\) · simulado/);
+  assert.doesNotMatch(md, /Amostra pequena \(/);
+});
+
+test('amostra pequena: < 14 dias OU < 10 deploys reais (simulados não contam)', () => {
+  const all = manyDeploys();
+  // 12 reais, mas só 10 dias observados
+  const curto = computeDora({ deployments: all.slice(0, 10).concat(all.slice(12)), now: new Date('2026-11-20T10:00:00Z') });
+  assert.equal(curto.sample.small, true);
+  assert.match(curto.sample.label, /^amostra pequena \(\d+ deploys em 10 dias\)$/);
+  // 9 reais + 3 simulados em ~19,6 dias: simulados não completam a amostra
+  const poucos = computeDora({ deployments: all.slice(0, 9).concat(all.slice(12)), now: new Date('2026-11-30T00:00:00Z') });
+  assert.equal(poucos.sample.real_deploys, 9);
+  assert.equal(poucos.sample.label, 'amostra pequena (9 deploys em 19 dias)');
+  assert.equal(poucos.metrics.lead_time_for_changes.class, 'sem dados');
 });
