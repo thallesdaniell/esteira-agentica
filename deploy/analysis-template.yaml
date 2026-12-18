@@ -19,10 +19,12 @@ spec:
       provider:
         prometheus:
           address: http://prometheus-server.monitoring.svc.cluster.local
+          # Sem nenhum 5xx a série de erros não existe: "or vector(0)" vira 0.
+          # Sem tráfego no canary o denominador é vazio => medição Error (não passa).
           query: |
-            sum(rate(http_errors_total{app="web",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s]))
+            (sum(rate(http_errors_total{namespace="sandbox",app="web",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s])) or vector(0))
             /
-            sum(rate(http_requests_total{app="web",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s]))
+            sum(rate(http_requests_total{namespace="sandbox",app="web",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s]))
     - name: healthz
       interval: 10s
       count: 3
@@ -30,6 +32,6 @@ spec:
       successCondition: result == "ok"
       provider:
         web:
-          url: http://web-canary/healthz
+          url: http://web-canary.sandbox.svc.cluster.local/healthz
           timeoutSeconds: 5
           jsonPath: "{$.status}"

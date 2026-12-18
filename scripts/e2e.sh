@@ -136,8 +136,8 @@ while (( $(date +%s) < deadline )); do
   phase="$(kc get rollout web -o jsonpath='{.status.phase}')"
   abort="$(kc get rollout web -o jsonpath='{.status.abort}')"
   step="$(kc get rollout web -o jsonpath='{.status.currentStepIndex}')"
-  weight="$(kc get rollout web -o jsonpath='{.status.canary.weights.canary.weight}' 2>/dev/null || true)"
-  echo "  [$(date -u +%H:%M:%S)] phase=$phase step=$step weight=${weight:-?} stable=$stable canary=$cur abort=${abort:-false}"
+  ready_canary="$(kc get rs -l "rollouts-pod-template-hash=$cur" -o jsonpath='{.items[0].status.readyReplicas}' 2>/dev/null || true)"
+  echo "  [$(date -u +%H:%M:%S)] phase=$phase passo=$step pods-canary-prontos=${ready_canary:-0}/5 estável=$stable canary=$cur abort=${abort:-false}"
   if [[ "$abort" == "true" ]]; then OUTCOME=failure; break; fi
   if [[ "$cur" != "$STABLE_HASH" && "$stable" == "$cur" && "$phase" == "Healthy" ]]; then OUTCOME=success; break; fi
   sleep 5
