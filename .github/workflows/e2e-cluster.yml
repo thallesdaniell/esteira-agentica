@@ -33,6 +33,10 @@ on:
         description: registrar GitHub Deployment e base de eventos
         type: boolean
         default: true
+      verify_events:
+        description: conferir na base publicada que o canary/rollback chegou pelo runner E pelo Argo Rollouts notifications e que a duplicata foi ignorada (canary/incident; precisa de EVENTS_URL/EVENTS_TOKEN)
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       scenario:
@@ -88,6 +92,7 @@ jobs:
           path: ~/.cache/helm
           key: helm-${{ hashFiles('scripts/bootstrap.sh') }}
       - name: E2E
+        id: e2e
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GHCR_USER: ${{ github.actor }}
@@ -101,6 +106,14 @@ jobs:
           EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
           EVENTS_WORKFLOW: ${{ inputs.caller != '' && format('{0}.yml', inputs.caller) || 'e2e-cluster.yml' }}
         run: scripts/e2e.sh
+      # Só no dispatch manual com verify_events: falha (vermelho) se as duas fontes não forem confirmadas.
+      # Não é gate: o release não passa este input e nunca roda este passo.
+      - name: Verificar a base de eventos (runner + Argo Rollouts notifications)
+        if: always() && inputs.verify_events && steps.e2e.outputs.deploy_id != ''
+        env:
+          EVENTS_URL: ${{ vars.EVENTS_URL }}
+          EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
+        run: node scripts/verify-events.js --deploy-id "${{ steps.e2e.outputs.deploy_id }}" --scenario "${{ inputs.scenario }}" --timeout-s 180
       - uses: actions/upload-artifact@v7
         if: always()
         with:
