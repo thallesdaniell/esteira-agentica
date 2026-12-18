@@ -1,0 +1,117 @@
+{
+ "note": "recorte de docs/dora.json (GitHub Deployments) para testes",
+ "events": [
+  {
+   "id": 8650978435,
+   "sha": "578eb6f29c94deb009ab8ca78b0f0602ff059bce",
+   "state": "success",
+   "rollback": false,
+   "at": "2026-12-18T01:33:55Z",
+   "started_at": "2026-12-18T01:33:54Z",
+   "aborted_at": null,
+   "restored_at": null
+  },
+  {
+   "id": 8651136518,
+   "sha": "167fcb9672e222bcf043bb20379fecf7bf067f66",
+   "state": "success",
+   "rollback": false,
+   "at": "2026-12-18T01:46:17Z",
+   "started_at": "2026-12-18T01:43:43Z",
+   "aborted_at": null,
+   "restored_at": null
+  },
+  {
+   "id": 8651228361,
+   "sha": "167fcb9672e222bcf043bb20379fecf7bf067f66",
+   "state": "failure",
+   "rollback": true,
+   "at": "2026-12-18T01:50:01Z",
+   "started_at": "2026-12-18T01:49:20Z",
+   "aborted_at": null,
+   "restored_at": null
+  },
+  {
+   "id": 8651361608,
+   "sha": "d2965485ec63b1cb8aaf2abf5b71566b319e3808",
+   "state": "success",
+   "rollback": false,
+   "at": "2026-12-18T02:00:16Z",
+   "started_at": "2026-12-18T01:57:45Z",
+   "aborted_at": null,
+   "restored_at": null
+  },
+  {
+   "id": 8659245410,
+   "sha": "7da0beb7133db01f4e1e69db0e6c023e9d80e749",
+   "state": "success",
+   "rollback": false,
+   "at": "2026-12-18T09:42:44Z",
+   "started_at": "2026-12-18T09:40:10Z",
+   "aborted_at": null,
+   "restored_at": null
+  },
+  {
+   "id": 8659358494,
+   "sha": "7da0beb7133db01f4e1e69db0e6c023e9d80e749",
+   "state": "failure",
+   "rollback": true,
+   "at": "2026-12-18T09:46:27Z",
+   "started_at": "2026-12-18T09:45:42Z",
+   "aborted_at": null,
+   "restored_at": null
+  },
+  {
+   "id": 8660497707,
+   "sha": "4cdbd8c8120b046461a6f8bc56ecc5ecd1c2e694",
+   "state": "success",
+   "rollback": false,
+   "at": "2026-12-18T10:38:29Z",
+   "started_at": "2026-12-18T10:38:29Z",
+   "aborted_at": null,
+   "restored_at": null
+  },
+  {
+   "id": 8660790031,
+   "sha": "5afd4fad6a1fdc43fde72e9e0af4bf2a9b59d7de",
+   "state": "success",
+   "rollback": false,
+   "at": "2026-12-18T10:54:32Z",
+   "started_at": "2026-12-18T10:51:51Z",
+   "aborted_at": null,
+   "restored_at": null
+  },
+  {
+   "id": 8660984322,
+   "sha": "5afd4fad6a1fdc43fde72e9e0af4bf2a9b59d7de",
+   "state": "failure",
+   "rollback": true,
+   "at": "2026-12-18T11:02:04Z",
+   "started_at": "2026-12-18T11:01:23Z",
+   "aborted_at": "2026-12-18T11:01:59.000Z",
+   "restored_at": "2026-12-18T11:02:03.000Z"
+  }
+ ],
+ "lead_times": [
+  {
+   "sha": "578eb6f29c94deb009ab8ca78b0f0602ff059bce",
+   "hours": 0.24
+  },
+  {
+   "sha": "167fcb9672e222bcf043bb20379fecf7bf067f66",
+   "hours": 0.13
+  },
+  {
+   "sha": "d2965485ec63b1cb8aaf2abf5b71566b319e3808",
+   "hours": 0.14
+  },
+  {
+   "sha": "4cdbd8c8120b046461a6f8bc56ecc5ecd1c2e694",
+   "hours": 0.11
+  },
+  {
+   "sha": "5afd4fad6a1fdc43fde72e9e0af4bf2a9b59d7de",
+   "hours": 0.15
+  }
+ ]
+}

@@ -188,7 +188,9 @@ function renderDoraMarkdown(d, { runs } = {}) {
     '# Métricas DORA (sandbox)',
     '',
     `> Gerado automaticamente por \`scripts/dora.js\` em ${d.generated_at}. Janela: últimos ${d.window_days} dias.`,
-    '> Fonte: GitHub Deployments do ambiente `sandbox` (um por deploy, status success/failure; rollback = failure)',
+    d.source === 'events'
+      ? '> Fonte: base de eventos (`deploy.started`/`deploy.rollback`/`deploy.finished`, docs/events.md; rollback = failure)'
+      : '> Fonte: GitHub Deployments do ambiente `sandbox` (um por deploy, status success/failure; rollback = failure)',
     '> e runs do GitHub Actions. Não edite à mão.',
     '',
     '| Métrica | Valor | Classe | Como é calculada |',

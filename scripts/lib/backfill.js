@@ -1,0 +1,189 @@
+'use strict';
+
+/**
+ * Backfill (uma vez) da base de eventos com o histórico que já existe:
+ *  - branch learning-data (data/gates.jsonl e data/deploys.jsonl, docs/learning-data.md);
+ *  - GitHub Deployments do ambiente sandbox (API, ou docs/dora.json offline).
+ * Puro (sem rede nem git): testado em test/scripts/backfill.test.js.
+ *
+ * Ids determinísticos: rodar de novo não duplica nada. Um gate do
+ * learning-data recebe o MESMO id que o emit-event.js daria ao mesmo gate
+ * (repo + run + tentativa + estágio + gate). Deploys do histórico usam
+ * deployid "gh-<id do GitHub Deployment>".
+ */
+
+const { shared } = require('./events');
+
+const STAGES = new Set(['pr', 'release', 'deploy', 'local']);
+const SHA_RE = /^[0-9a-f]{7,40}$/;
+
+function iso(v) {
+  return v && Number.isFinite(Date.parse(v)) ? new Date(Date.parse(v)).toISOString() : null;
+}
+
+function parseJsonl(text) {
+  return String(text || '')
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => JSON.parse(l));
+}
+
+const wfName = (w) => (w ? (String(w).endsWith('.yml') ? w : `${w}.yml`) : null);
+const https = (u) => (typeof u === 'string' && u.startsWith('https://') ? u : null);
+
+async function gateEventsFromLearning(lines, { thresholds = {} } = {}) {
+  const out = [];
+  for (const l of lines) {
+    if (l.kind !== 'gate' || !/^(G[1-9]|W[1-3])$/.test(l.gate || '')) continue;
+    const subject = l.source_commit || l.commit;
+    if (!SHA_RE.test(subject || '') || !l.run_id) continue;
+    const toolError = l.status === 'error';
+    const status = toolError ? 'fail' : ['pass', 'fail', 'warn', 'skip'].includes(l.status) ? l.status : null;
+    if (!status) continue;
+    const passed = status === 'pass' || status === 'skip';
+    out.push(
+      await shared.gateFinished({
+        ctx: { repository: l.repository, workflow: wfName(l.workflow), runId: l.run_id, runAttempt: l.run_attempt || 1, pr: l.pr },
+        time: l.date,
+        subject,
+        data: {
+          gate: l.gate,
+          status,
+          reason: passed
+            ? `${status} (importado do learning-data)`
+            : `${toolError ? 'ferramenta falhou' : status}; motivo detalhado não registrado no learning-data (assinatura ${l.error_signature || 'n/d'}; ver evidência)`,
+          measured: typeof l.measured_value === 'number' ? l.measured_value : null,
+          threshold: thresholds[l.gate] ?? null,
+          error_signature: /^[0-9a-f]{16}$/.test(l.error_signature || '') ? l.error_signature : null,
+          duration_s: null,
+          stage: STAGES.has(l.stage) ? l.stage : 'release',
+          evidence_url: https(l.log_url),
+          blocking: typeof l.blocking === 'boolean' ? l.blocking : undefined,
+          tool_error: toolError || undefined,
+          log_url: https(l.log_url),
+          deploy_commit: SHA_RE.test(l.deploy_commit || '') ? l.deploy_commit : null,
+          backfill: true,
+        },
+      }),
+    );
+  }
+  return out;
+}
+
+/**
+ * Junta GitHub Deployments e linhas "deploy" do learning-data pelo id do deployment.
+ * deployments: [{ id, sha, created_at, state, rollback, at, started_at, aborted_at, restored_at, deploy_commit?, image?, run_id? }]
+ *   (formato de docs/dora.json "events" ou normalizado da API por normalizeApiDeployment)
+ * leadHoursBySha: { sha: horas } (docs/dora.json "lead_times") ou firstCommitBySha (ISO).
+ */
+async function deployEventsFromHistory({ deployments = [], learningDeploys = [], leadHoursBySha = {}, firstCommitBySha = {}, repository = null }) {
+  const learn = new Map(learningDeploys.filter((l) => l.kind === 'deploy' && l.deployment_id).map((l) => [Number(l.deployment_id), l]));
+  const byId = new Map(deployments.map((d) => [Number(d.id), d]));
+  // deploys que só existem no learning-data (sem GitHub Deployment listado)
+  for (const [id, l] of learn) {
+    if (!byId.has(id)) {
+      byId.set(id, {
+        id,
+        sha: l.source_commit || l.commit,
+        state: l.status === 'success' ? 'success' : 'failure',
+        rollback: l.status === 'rollback',
+        at: l.date,
+        started_at: l.started_at || null,
+        aborted_at: l.aborted_at || null,
+        restored_at: l.restored_at || null,
+      });
+    }
+  }
+  const out = [];
+  for (const [id, d] of [...byId].sort((a, b) => a[0] - b[0])) {
+    const l = learn.get(id) || {};
+    const sha = l.source_commit || d.sha || l.commit;
+    if (!SHA_RE.test(sha || '')) continue;
+    const deployCommit = SHA_RE.test(l.deploy_commit || '') ? l.deploy_commit : SHA_RE.test(d.deploy_commit || '') ? d.deploy_commit : null;
+    const image = l.image || d.image || null;
+    const digest = image && /@(sha256:[0-9a-f]{64})$/.exec(image);
+    const ctx = { repository: l.repository || repository, workflow: wfName(l.workflow) || 'release.yml', runId: l.run_id || d.run_id, runAttempt: l.run_attempt || 1, deployId: `gh-${id}` };
+    const startedAt = iso(l.started_at) || iso(d.started_at) || iso(d.created_at) || iso(d.at);
+    const finishedAt = iso(d.at) || iso(l.date);
+    const restoredAt = iso(l.restored_at) || iso(d.restored_at);
+    const abortedAt = iso(l.aborted_at) || iso(d.aborted_at);
+    const rollback = Boolean(d.rollback) || l.status === 'rollback';
+    const result = d.state === 'success' ? 'success' : rollback ? 'aborted' : 'failure';
+    const rate = typeof l.measured_value === 'number' ? Math.min(1, Math.max(0, l.measured_value)) : null;
+    let lead = null;
+    if (result === 'success') {
+      if (typeof leadHoursBySha[sha] === 'number') lead = Math.round(leadHoursBySha[sha] * 3600);
+      else if (firstCommitBySha[sha] && finishedAt) lead = Math.max(0, Math.round((Date.parse(finishedAt) - Date.parse(firstCommitBySha[sha])) / 1000));
+    }
+    out.push(
+      await shared.deployStarted({
+        ctx,
+        time: startedAt || finishedAt,
+        subject: sha,
+        data: { version: `sandbox-${sha.slice(0, 7)}`, image_digest: digest ? digest[1] : null, image, source_commit: sha, deploy_commit: deployCommit, github_deployment_id: id, backfill: true },
+      }),
+    );
+    if (d.state !== 'success' && d.state !== 'failure') continue; // ainda em andamento: só o início
+    if (rollback) {
+      out.push(
+        await shared.rollback({
+          ctx,
+          time: restoredAt || finishedAt,
+          subject: sha,
+          data: {
+            trigger: 'G9',
+            error_rate: rate,
+            threshold: shared.ERROR_RATE_LIMIT,
+            from_version: (deployCommit || sha).slice(0, 12),
+            to_version: 'versão estável anterior',
+            restored_at: restoredAt,
+            aborted_at: abortedAt,
+            started_at: startedAt,
+            observed_by: 'backfill',
+          },
+        }),
+      );
+    }
+    out.push(
+      await shared.deployFinished({
+        ctx,
+        time: finishedAt,
+        subject: sha,
+        data: {
+          result,
+          lead_time_s: lead,
+          restored_at: restoredAt,
+          started_at: startedAt,
+          duration_s: startedAt && finishedAt ? Math.max(0, Math.round((Date.parse(finishedAt) - Date.parse(startedAt)) / 1000)) : null,
+          error_rate: rate,
+          source_commit: sha,
+          github_deployment_id: id,
+          log_url: https(l.log_url),
+          observed_by: 'backfill',
+          backfill: true,
+        },
+      }),
+    );
+  }
+  return out;
+}
+
+/** GitHub Deployment da API (com statuses) -> formato de docs/dora.json "events". */
+function normalizeApiDeployment(d, outcome) {
+  const o = outcome(d) || {};
+  return {
+    id: d.id,
+    sha: (d.payload && d.payload.source_sha) || d.sha,
+    deploy_commit: d.payload && d.payload.deploy_commit,
+    image: d.payload && d.payload.image,
+    created_at: d.created_at,
+    state: o.state || null,
+    rollback: Boolean(o.rollback),
+    at: o.at || null,
+    started_at: o.started_at || d.created_at,
+    aborted_at: o.aborted_at || null,
+    restored_at: o.restored_at || null,
+  };
+}
+
+module.exports = { parseJsonl, gateEventsFromLearning, deployEventsFromHistory, normalizeApiDeployment };

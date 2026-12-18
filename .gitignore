@@ -4,3 +4,4 @@ gates-report/
 coverage/
 *.log
 .DS_Store
+events-pending/
