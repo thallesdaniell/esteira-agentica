@@ -1,6 +1,6 @@
 # Métricas DORA (sandbox)
 
-> Gerado automaticamente por `scripts/dora.js` em 2026-12-18T11:03:05.765Z. Janela: últimos 30 dias.
+> Gerado automaticamente por `scripts/dora.js` em 2026-12-18T15:48:56.131Z. Janela: últimos 30 dias.
 > Fonte: GitHub Deployments do ambiente `sandbox` (um por deploy, status success/failure; rollback = failure)
 > e runs do GitHub Actions. Não edite à mão.
 
@@ -50,5 +50,5 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 |---|---|---|---|
 | dora | 2 | 2 | 0.4 min |
 | e2e-cluster | 11 | 9 | 2.7 min |
-| pr | 10 | 6 | 0.7 min |
+| pr | 11 | 7 | 0.7 min |
 | release | 9 | 6 | 4.8 min |
