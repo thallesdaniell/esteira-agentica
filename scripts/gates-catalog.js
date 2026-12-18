@@ -110,13 +110,16 @@ const GATES = {
     name: 'Segredos',
     stage: 'pr',
     blocking: true,
-    criterion: 'gitleaks sem nenhum achado (histórico git completo + árvore de trabalho)',
+    criterion: 'gitleaks sem nenhum achado (todo o histórico do commit avaliado + árvore de trabalho)',
     tool: 'gitleaks',
     versionCmd: ['gitleaks', 'version'],
     steps: [
       {
         label: 'histórico',
-        cmd: ['gitleaks', 'git', '--no-banner', '--redact', '--exit-code', '0', '--report-format', 'json', '--report-path', `${REPORT_DIR}/gitleaks-git.json`, '.'],
+        // --log-opts=HEAD: só o histórico alcançável pelo commit avaliado. Sem isso o
+        // gitleaks usa `git log --all` e um segredo num PR aberto (não mergeado)
+        // bloquearia o release da main (aconteceu: ver docs/gates.md, G6).
+        cmd: ['gitleaks', 'git', '--no-banner', '--redact', '--exit-code', '0', '--log-opts=HEAD', '--report-format', 'json', '--report-path', `${REPORT_DIR}/gitleaks-git.json`, '.'],
         parse: () => p.parseGitleaks(readOr(`${REPORT_DIR}/gitleaks-git.json`)),
       },
       {
