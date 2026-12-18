@@ -47,7 +47,7 @@ Limitações que continuam valendo enquanto o plano não muda:
 | G3 | Cobertura | bloqueia | PR + release | linhas >= 80% em `src/` e `scripts/lib/` | cobertura nativa do Node (`--experimental-test-coverage`) | `G3.json`, `G3.log` |
 | G4 | SAST | bloqueia | PR + release | zero achados de severidade ERROR | Semgrep, regras `p/javascript` | `G4.json`, `G4.log` |
 | G5 | Dependências | bloqueia | PR + release | `npm audit --audit-level=high` sem high/critical | npm audit | `G5.json`, `G5.log` |
-| G6 | Segredos | bloqueia | PR + release | zero achados | gitleaks (histórico git + árvore) | `G6.json`, `G6.log`, `gitleaks-*.json` (redigidos) |
+| G6 | Segredos | bloqueia | PR + release | zero achados | gitleaks (histórico do commit avaliado + árvore) | `G6.json`, `G6.log`, `gitleaks-*.json` (redigidos) |
 | G7 | Manifests e política | bloqueia | PR + release | kubeconform `-strict` válido **e** conftest sem violação (limits de CPU e memória, `runAsNonRoot`, imagem sem `latest`) | kubeconform + conftest/OPA (`policy/`) | `G7.json`, `G7.log` |
 | G8 | Scan da imagem | bloqueia | release | zero vulnerabilidades CRITICAL ou HIGH **com correção disponível** | Trivy (`--ignore-unfixed`) | `G8.json`, `G8.log` |
 | G9 | Análise do canary | bloqueia | deploy | taxa de erro <= 5% e `/healthz` OK em cada passo (20%, 50%, 100%) | Argo Rollouts AnalysisTemplate + Prometheus | `G9.json`, `analysisruns.json`, GitHub Deployment |
@@ -90,11 +90,18 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 - **Ferramenta**: `npm audit --audit-level=high --json`.
 
 ### G6. Segredos (bloqueia no PR e no release)
-- **Verifica**: todo o histórico git do checkout (`gitleaks git`, `fetch-depth: 0`) e a árvore de
-  trabalho (`gitleaks dir`).
+- **Verifica**: todo o histórico do commit avaliado (`gitleaks git --log-opts=HEAD`, com `fetch-depth: 0`)
+  e a árvore de trabalho (`gitleaks dir`). No PR, HEAD é o merge do PR com a `main`. No release, é a `main`.
 - **Critério**: zero achados nos dois passos.
 - **Ferramenta**: gitleaks com `--redact`. O segredo nunca aparece no log nem no JSON.
 - Para um falso positivo, use `.gitleaksignore` com o fingerprint. É uma mudança revisável no PR.
+- **Lição registrada**: na primeira versão o passo de histórico rodava sem `--log-opts`, e o gitleaks
+  usa `git log --all`. Como o checkout com `fetch-depth: 0` traz todos os branches, o segredo de
+  exemplo do PR de demonstração (aberto, sem merge) bloqueou o release da `main`
+  ([run 50202536609](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50202536609)).
+  O gate falhou fechado, que é o comportamento certo para um bloqueante, mas o escopo estava errado. O
+  critério não mudou ("zero achados"); mudou só o que é varrido: o histórico do commit que vai para
+  produção.
 
 ### G7. Manifests e política (bloqueia no PR e no release)
 - **Verifica**: `deploy/` e `argocd/`.
