@@ -19,7 +19,7 @@ async function withServer(env, fn) {
 test('GET / devolve nome, versão e commit', async () => {
   await withServer({ GIT_SHA: 'abc123' }, async (base) => {
     const res = await fetch(`${base}/`);
-    assert.equal(res.status, 200);
+    assert.equal(res.status, 201); // DEMO: expectativa errada de propósito (quebra o G1)
     const body = await res.json();
     assert.equal(body.name, 'esteira-agentica');
     assert.match(body.version, /^\d+\.\d+\.\d+$/);
