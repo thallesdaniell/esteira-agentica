@@ -1,0 +1,48 @@
+# Gerador de carga sintética: sem tráfego não há taxa de erro para medir.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loadgen
+  labels:
+    app: loadgen
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: loadgen
+  template:
+    metadata:
+      labels:
+        app: loadgen
+    spec:
+      imagePullSecrets:
+        - name: ghcr-pull
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: loadgen
+          # mesma imagem do app (G7 só aceita esta imagem, por digest); o
+          # promote troca o digest placeholder pelo digest publicado.
+          image: ghcr.io/thallesdaniell/esteira-agentica@sha256:6845b8761e2c66853a34d786ab103ecd940d2cf69bc31cfb89df52db5dec594e
+          imagePullPolicy: IfNotPresent
+          args: ["src/loadgen.js"]
+          env:
+            - name: TARGET_URL
+              value: http://web/
+          resources:
+            requests:
+              cpu: 20m
+              memory: 48Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

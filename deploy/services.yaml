@@ -1,0 +1,38 @@
+# "web" seleciona todos os pods (estáveis + canary): o tráfego se divide na
+# proporção de réplicas. web-stable/web-canary são gerenciados pelo Argo
+# Rollouts (seletor por hash) e usados pela análise do canary.
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-stable
+spec:
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-canary
+spec:
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
