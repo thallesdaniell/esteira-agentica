@@ -30,7 +30,7 @@ on:
         type: string
         default: '0.6'
       record:
-        description: registrar GitHub Deployment e learning-data
+        description: registrar GitHub Deployment e base de eventos
         type: boolean
         default: true
   workflow_call:
@@ -47,6 +47,10 @@ on:
       record:
         type: boolean
         default: true
+      caller:
+        description: workflow que chamou (release); vazio = este workflow grava o próprio pipeline.run.finished
+        type: string
+        default: ''
   push:
     branches: [main]
     paths:
@@ -57,7 +61,7 @@ on:
       - .github/workflows/e2e-cluster.yml
 
 permissions:
-  contents: write     # branch incident/<run>, teste unsigned em env/sandbox e learning-data
+  contents: write     # branch incident/<run> e teste unsigned em env/sandbox
   deployments: write  # registro do deploy (DORA)
   packages: read      # imagePullSecret do GHCR
   actions: read
@@ -92,11 +96,59 @@ jobs:
           BASE_REF: ${{ inputs.base_ref }}
           FAULT_RATE: ${{ inputs.fault_rate || '0.6' }}
           RECORD: ${{ (inputs.record && contains(fromJSON('["canary","incident"]'), inputs.scenario || 'smoke')) && '1' || '0' }}
+          # base de eventos (docs/events.md): e2e + Argo Rollouts notifications (token vira Secret só no kind)
+          EVENTS_URL: ${{ vars.EVENTS_URL }}
+          EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
+          EVENTS_WORKFLOW: ${{ inputs.caller != '' && format('{0}.yml', inputs.caller) || 'e2e-cluster.yml' }}
         run: scripts/e2e.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: gates-report-deploy
           path: gates-report/
+          retention-days: 30
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: events-pending-e2e
+          path: events-pending/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # Rodado sozinho (dispatch ou push): reenvia pendentes e grava pipeline.run.finished.
+  # Chamado pelo release, quem faz isso é o job events do release.
+  events:
+    needs: e2e
+    if: always() && inputs.caller == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    env:
+      EVENTS_URL: ${{ vars.EVENTS_URL }}
+      EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: events-pending-*
+          path: events-pending
+      - name: Reenviar eventos pendentes
+        run: node scripts/emit-event.js resend --dir events-pending
+      - name: pipeline.run.finished
+        run: |
+          started="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --jq .run_started_at || true)"
+          node scripts/emit-event.js run-finished --workflow e2e-cluster.yml --conclusion "${{ needs.e2e.result }}" --started-at "$started" --jobs "e2e=${{ needs.e2e.result }}"
+      - name: Eventos que continuam pendentes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: events-pending-retry
+          path: events-pending/
           retention-days: 30
           if-no-files-found: ignore
