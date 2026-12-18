@@ -120,12 +120,36 @@ falhou por timeout: ele resolveu `env/sandbox` em `5c07e30`, o release
 minutos. Correções:
 - os cenários `unsigned` (push em `env/sandbox`) e `incident` (parte do topo de `env/sandbox`) rodam no
   grupo de concurrency `env-sandbox`, o mesmo do job `promote`, com `cancel-in-progress: false`: um espera o
-  outro terminar, ninguém cancela o que já roda. Limite do GitHub: o grupo guarda só **um** pendente; se
-  chegar um terceiro, o pendente anterior é cancelado (não o que está rodando);
+  outro terminar, ninguém cancela o que já roda;
 - antes de esperar a sincronização o e2e busca de novo o topo de `env/sandbox`: se andou e o topo novo tem a
   assinatura do release, o teste segue o topo novo; se não tem, falha na hora com a causa. Durante a espera,
   se o Argo CD sincronizar outra revisão, falha em 30 s dizendo que o branch mudou (em vez de 15 min de
   timeout). O canary também confere o topo na hora de trocar o `targetRevision`.
+
+**Limite do GitHub e por que um grupo por run.** Um grupo de concurrency tem no máximo **um** run (ou job)
+em execução e **um** pendente; quando chega outro, o pendente anterior é cancelado, com qualquer valor de
+`cancel-in-progress` (essa opção só protege o que já está rodando). Com o grupo único `e2e-cluster` no nível
+do workflow, um e2e manual disparado enquanto outro rodava podia cancelar o canary pendente chamado pelo
+release, e o deploy ficava sem G9. Por isso:
+- `e2e-cluster.yml` usa `e2e-cluster-${{ github.run_id }}` (no `workflow_call` o `run_id` é o do release que
+  chamou): cada run tem o seu grupo e não há fila entre e2e;
+- o job `e2e` do canary e do smoke usa `e2e-<run_id>`, também próprio do run: não entra na fila de ninguém,
+  então nenhum e2e pendente o cancela;
+- só quem escreve em ou parte de `env/sandbox` compartilha `env-sandbox` (`cancel-in-progress: false`): o job
+  `promote` do release e os cenários `unsigned` e `incident`. Nesse grupo o limite continua valendo: se o
+  `promote` estiver pendente e chegar um terceiro (outro `unsigned`/`incident`), o `promote` pendente é
+  cancelado e o release fica vermelho, sem promover; basta rodar de novo depois. Disparar esses cenários
+  um de cada vez evita o caso;
+- **o `unsigned` segura `env-sandbox` pelo job inteiro**, inclusive no bootstrap do kind (~10 min no total):
+  a concurrency do GitHub é pega antes do job começar e o cluster vive dentro do job, então não dá para pegar o
+  lock só depois do bootstrap sem separar o e2e em jobs (o kind não sobrevive entre jobs). Um release que
+  chegue ao `promote` nesse intervalo espera até ~10 min. Aceito: o `unsigned` é um teste manual e raro.
+
+**Release só de push na `main` (intencional).** O `release.yml` não tem `workflow_dispatch`: antes, um
+dispatch a partir de outro branch rodava o release com `github.ref` desse branch e podia promover um SHA que
+não está na `main`. Hoje o release só sai de um push na `main` (e o `promote` ainda confere
+`github.ref == refs/heads/main` e que o SHA está na `main`). Consequência: a prova de concorrência entre o
+release e o e2e (e a prova do canary no release) exige um push na `main`; não dá para disparar à mão.
 
 ### Risco residual (conta gratuita) e recomendação para a empresa
 
