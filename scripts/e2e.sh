@@ -272,13 +272,17 @@ STARTED_AT="$(now)"
 DEP_ID=""
 # deployid = run + commit de promoção: o MESMO que o job promote calculou no release
 DEPLOY_ID="$(node scripts/emit-event.js deploy-id --run-id "${GITHUB_RUN_ID:-local}" --deploy-commit "$TARGET")"
+[[ -n "${GITHUB_OUTPUT:-}" ]] && echo "deploy_id=$DEPLOY_ID" >> "$GITHUB_OUTPUT"
 if [[ "$RECORD" == "1" ]]; then
-  # duplicata do deploy.started do promote é ignorada (mesmo id); cobre também incident/dispatch manual
-  emit deploy-started --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" --image "$TARGET_IMAGE" --scenario "$SCENARIO"
+  # chamado pelo release, o deploy.started já foi gravado pelo job promote (mesmo id, outro corpo:
+  # gravar de novo daria 409, a base é append-only); incident/dispatch manual grava aqui
+  if [[ "${EVENTS_WORKFLOW:-}" != "release.yml" ]]; then
+    emit deploy-started --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" --image "$TARGET_IMAGE" --scenario "$SCENARIO"
+  fi
   if [[ -n "${EVENTS_URL:-}" ]] && kubectl -n argo-rollouts get configmap argo-rollouts-notification-configmap >/dev/null 2>&1; then
-    # o Argo Rollouts notifications passa a mandar este deployid (mesmos ids que o e2e)
-    CTX="$(printf 'deployId: "%s"\nrunId: "%s"\nrunAttempt: "%s"\nrepository: "%s"\nworkflow: "%s"\nsourceCommit: "%s"\ndeployCommit: "%s"\n' \
-      "$DEPLOY_ID" "${GITHUB_RUN_ID:-}" "${GITHUB_RUN_ATTEMPT:-1}" "${GITHUB_REPOSITORY:-}" "${EVENTS_WORKFLOW:-}" "$SOURCE_SHA" "$TARGET")"
+    # o Argo Rollouts notifications passa a mandar este deployid com o MESMO repo/workflow/run do runner:
+    # deploy.canary.step e deploy.rollback das duas fontes saem com o mesmo id e o mesmo corpo
+    CTX="$(node scripts/emit-event.js argo-context --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" --stable-commit "$BASE")"
     kubectl -n argo-rollouts patch configmap argo-rollouts-notification-configmap --type merge \
       -p "$(node -e 'console.log(JSON.stringify({data:{context:process.argv[1]}}))' "$CTX")" >/dev/null || true
   fi
@@ -341,8 +345,6 @@ kc get rollout web -o yaml > "$REPORT_DIR/rollout-final.yaml"
 G9_OUT="$(node scripts/g9-report.js --runs "$REPORT_DIR/analysisruns.json" --outcome "$OUTCOME" --since "$STARTED_AT")"
 echo "$G9_OUT"
 G9_VALUE="$(echo "$G9_OUT" | sed -n 's/^G9_VALUE=//p')"
-# mensagem estável para a assinatura do erro: só as métricas que falharam (sem valores medidos)
-G9_ERRORS="$(node -e 'const r=require(process.argv[1]); console.log((r.errors||[]).join("\n"))' "$REPORT_DIR/G9.json")"
 
 if [[ "$OUTCOME" == "success" ]]; then
   DESC="canary 20/50/100 aprovado pela análise (erro máx. ${G9_VALUE:-?})"
@@ -361,13 +363,14 @@ if [[ "$RECORD" == "1" ]]; then
   emit gates --dir "$REPORT_DIR/g9-only" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET"
   emit canary --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --runs "$REPORT_DIR/analysisruns.json" --since "$STARTED_AT"
   if [[ "$LEARN" == "rollback" ]]; then
-    emit rollback --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --error-rate "${G9_VALUE}" --threshold 0.05 \
-      --from "${TARGET:0:12}" --to "${BASE:0:12}" --started-at "$STARTED_AT" --aborted-at "$ABORTED_AT" --restored-at "$RESTORED_AT" \
-      --reason "rollback G9: $G9_ERRORS"
+    # mesmo fato que o Argo Rollouts notifications manda (on-rollout-aborted); taxa e restored_at vão no deploy.finished
+    emit rollback --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --threshold 0.05 \
+      --from "${TARGET:0:12}" --to "${BASE:0:12}" --aborted-at "$ABORTED_AT"
+    ROLLBACK_FLAG="--rollback"
   fi
   RESULT="$([[ "$OUTCOME" == success ]] && echo success || { [[ "${ROLLED_BACK:-0}" == 1 ]] && echo aborted || echo failure; })"
   emit deploy-finished --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --result "$RESULT" --lead-time auto \
-    --started-at "$STARTED_AT" --restored-at "$RESTORED_AT" --github-deployment-id "$DEP_ID" --error-rate "${G9_VALUE}"
+    --started-at "$STARTED_AT" --restored-at "$RESTORED_AT" --github-deployment-id "$DEP_ID" --error-rate "${G9_VALUE}" ${ROLLBACK_FLAG:-}
 fi
 
 summary "### E2E ($SCENARIO): desfecho \`$OUTCOME\` (esperado \`$EXPECT\`)" "" \
