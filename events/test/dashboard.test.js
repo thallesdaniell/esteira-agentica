@@ -48,11 +48,32 @@ describe('dashboard: visual e acessibilidade', () => {
 
   it('mantém filtro 7/30/90, linha do tempo, hora da atualização e Recomendações da IA', () => {
     for (const d of ['7', '30', '90']) expect(DASHBOARD_HTML).toContain(`data-days="${d}"`);
-    for (const s of ['Linha do tempo', 'id="atualizado"', 'Recomendações da IA', 'Últimas reprovações', 'Pular para o conteúdo', 'role="status"']) expect(DASHBOARD_HTML).toContain(s);
+    for (const s of ['Linha do tempo', 'id="atualizado"', 'Recomendações da IA', 'Reprovações', 'Pular para o conteúdo', 'role="status"']) expect(DASHBOARD_HTML).toContain(s);
     expect(APP_JS).toContain('Atualizado às ');
     // motivo completo: nada de cortar o texto do motivo
     expect(DASHBOARD_HTML).not.toContain('line-clamp');
     expect(DASHBOARD_HTML).not.toMatch(/\.motivo\{[^}]*overflow:hidden/);
+  });
+
+  it('marco 2: seções recolhíveis (details/summary), DORA sempre fora delas; celular abre só linha do tempo e reprovações', () => {
+    const secoes = [...DASHBOARD_HTML.matchAll(/<details class="secao" open data-celular="(aberto|fechado)"><summary><h2 id="h-([a-z]+)">/g)].map((m) => [m[2], m[1]]);
+    expect(secoes).toEqual([['deploys', 'fechado'], ['tl', 'aberto'], ['gates', 'fechado'], ['falhas', 'aberto'], ['ia', 'fechado']]);
+    // os quatro números DORA ficam fora de qualquer details
+    const dora = DASHBOARD_HTML.slice(DASHBOARD_HTML.indexOf('c-dora'), DASHBOARD_HTML.indexOf('c-deploys'));
+    expect(dora).not.toContain('<details');
+    expect(APP_JS).toContain("matchMedia('(max-width:599px)')");
+    // estados novos com palavra e ícone
+    for (const w of ["'Simulado'", "'Amostra pequena'", 'simulado:', 'amostra:']) expect(APP_JS).toContain(w);
+    expect(APP_JS).toContain('reprovações antigas');
+    expect(APP_JS).toContain('sem motivo registrado (histórico anterior à base)');
+    // a ordem da linha do tempo vem da API (causal), o cliente não reordena por time
+    expect(APP_JS).not.toMatch(/timeline\.slice\(\)\.sort/);
+  });
+
+  it('chip Simulado: contraste AA no cartão e no cartão DORA', () => {
+    expect(contrast(T.meiaNoite, T.menta)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(T.menta, T.meiaNoite)).toBeGreaterThanOrEqual(4.5);
+    expect(DASHBOARD_HTML).toContain('.chip.simulado{background:transparent;color:var(--meia-noite);border:1.5px dashed');
   });
 
   it('fonte Outfit servida pelo Worker, sem CDN de fontes', async () => {

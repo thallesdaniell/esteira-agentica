@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { env } from 'cloudflare:workers';
 import * as ev from '../src/lib/events.js';
-import { computeDoraFromEvents, deployOutcomes, median, classify } from '../src/lib/dora.js';
-import { call, ctx, gateEvent, login, post, SHA } from './helpers.js';
+import { computeDoraFromEvents, deployOutcomes, median, classify, SMALL_SAMPLE } from '../src/lib/dora.js';
+import { call, ctx, gateEvent, login, post, rows, SHA } from './helpers.js';
 
 const H = 3600 * 1000;
 const NOW = Date.now();
@@ -60,7 +60,10 @@ describe('GET /api/dora', () => {
     expect(d.totals).toMatchObject({ deployments: 3, success: 2, failure: 1, rollback: 1, open_incident: null });
     expect(d.metrics.change_failure_rate.percent).toBe(33.3);
     expect(d.metrics.lead_time_for_changes).toMatchObject({ median_hours: 0.75, samples: 2 });
-    expect(d.metrics.time_to_restore).toMatchObject({ median_minutes: 1, samples: 1, class: 'elite' });
+    // 3 deploys reais: amostra pequena no lugar da classe (a faixa calculada fica em band)
+    expect(d.metrics.time_to_restore).toMatchObject({ median_minutes: 1, samples: 1, band: 'elite', class: 'amostra pequena (3 deploys em 30 dias)' });
+    expect(d.sample).toMatchObject({ small: true, real_deploys: 3, min_days: 14, min_real_deploys: 10 });
+    expect(d.simulated).toMatchObject({ deployments: 0, rollback: 0 });
     expect(d.metrics.deployment_frequency.observed_days).toBe(30); // primeiro deploy há 40 dias: limitado à janela
     expect(d.metrics.time_to_fix.samples).toBe(1);
   });
@@ -171,5 +174,92 @@ describe('lib/dora (puro)', () => {
     expect(d.totals.open_incident).toEqual({ since: f.time, deployment_id: 'd-5' });
     expect(d.metrics.time_to_restore.failures_without_restored_at).toBe(1);
     expect(d.totals.rollback).toBe(0);
+  });
+});
+
+describe('marco 2: simulado, ordem causal e reprovações sem motivo', () => {
+  const T0 = Date.parse('2026-12-18T11:00:00Z');
+  const at = (s) => new Date(T0 + s * 1000).toISOString();
+  const simCtx = ctx({ runId: 9100, deployId: ev.deployId(9100, sha('7')), simulated: true });
+
+  async function incidente() {
+    const c = simCtx;
+    return [
+      await ev.deployStarted({ ctx: c, time: at(0), subject: SHA, data: { version: 'sandbox-inc', image_digest: null, source_commit: SHA, deploy_commit: sha('7'), scenario: 'incident' } }),
+      await ev.canaryStep({ ctx: c, time: at(30), subject: SHA, data: { step: 1, weight: 20, analysis_status: 'failed' } }),
+      // G9 gravado DEPOIS do fim (relatório no fim do e2e), mas a análise falhou em t=30s
+      await ev.gateFinished({ ctx: c, time: at(60), subject: SHA, data: { gate: 'G9', status: 'fail', reason: 'erro máx. 59,3% (limite 5%), ROLLBACK', measured: 0.593, threshold: 0.05, error_signature: '53db466693189ef9', duration_s: 40, stage: 'deploy', evidence_url: null, occurred_at: at(30) } }),
+      // abort no MESMO segundo da falha da análise: desempate põe a reprovação antes do rollback
+      await ev.rollback({ ctx: c, time: at(30), subject: SHA, data: { from_version: sha('7').slice(0, 12), to_version: sha('6').slice(0, 12) } }),
+      await ev.deployFinished({ ctx: c, time: at(45), subject: SHA, data: { result: 'aborted', lead_time_s: null, restored_at: at(40), started_at: at(0), error_rate: 0.593 } }),
+    ];
+  }
+
+  beforeAll(async () => {
+    const res = await post('/events', [
+      ...(await incidente()),
+      // histórico importado sem motivo (learning-data só guardou a assinatura)
+      await gateEvent({ gate: 'G6', status: 'fail', reason: 'fail; motivo detalhado não registrado no learning-data', error_signature: 'fedcba9876543210', backfill: true }, { runId: 9101 }),
+    ]);
+    expect(res.status).toBe(202);
+  });
+
+  it('envelope: simulated=true aceito pelo schema; schemaversion continua "1"', async () => {
+    const [e] = await rows("json_extract(event, '$.simulated') = 1 AND type = 'deploy.started'");
+    expect(JSON.parse(e.event)).toMatchObject({ simulated: true, schemaversion: '1' });
+    const bad = { ...(await incidente())[0], simulated: 'sim' };
+    expect((await post('/events', [bad])).status).toBe(400);
+  });
+
+  it('append-only: o mesmo id sem simulated (outro corpo) recebe 409 e não muda a linha gravada', async () => {
+    const [started] = await incidente();
+    const real = { ...started };
+    delete real.simulated;
+    const res = await post('/events', [real]);
+    expect(res.status).toBe(409);
+    const [kept] = await rows('id = ?1', started.id);
+    expect(JSON.parse(kept.event).simulated).toBe(true);
+  });
+
+  it('DORA: o rollback de teste fica fora da taxa de falha real e aparece em simulated', async () => {
+    const d = await get('/api/dora?days=90');
+    expect(d.totals).toMatchObject({ deployments: 4, failure: 1 });
+    expect(d.simulated).toMatchObject({ deployments: 1, failure: 1, rollback: 1, time_to_restore: { samples: 1, median_minutes: 0.7 } });
+    expect(d.events.find((e) => e.simulated)).toMatchObject({ id: simCtx.deployId, state: 'failure' });
+    const { deploys } = await get('/api/deploys?days=90');
+    expect(deploys.find((x) => x.deployid === simCtx.deployId)).toMatchObject({ simulated: true, result: 'aborted' });
+    expect(deploys.filter((x) => x.simulated)).toHaveLength(1);
+  });
+
+  it('linha do tempo em ordem causal: análise falhou -> rollback -> fim, mesmo com o G9 gravado por último', async () => {
+    const t = await get(`/api/deploys/${simCtx.deployId}`);
+    // (gates do release do mesmo commit também entram, antes; aqui só os do run do incidente)
+    expect(t.timeline.filter((e) => e.runid === 9100).map((e) => e.type)).toEqual(['deploy.started', 'deploy.canary.step', 'pipeline.gate.finished', 'deploy.rollback', 'deploy.finished']);
+    const g9 = t.timeline.find((e) => e.type === 'pipeline.gate.finished' && e.runid === 9100);
+    expect(g9.at).toBe(at(30)); // momento do fato
+    expect(g9.time).toBe(at(60)); // momento da gravação (preservado)
+    expect(t.timeline.filter((e) => e.runid === 9100).every((e) => e.simulated)).toBe(true);
+    const ats = t.timeline.map((e) => Date.parse(e.at));
+    expect([...ats].sort((a, b) => a - b)).toEqual(ats);
+  });
+
+  it('desempate no mesmo instante: gate.finished, depois rollback, depois finished', () => {
+    const mk = (type, id, data = {}) => ({ type, id, time: at(10), data });
+    const order = [mk('deploy.finished', 'c'), mk('deploy.rollback', 'b'), mk('pipeline.gate.finished', 'z', { occurred_at: at(10) })].sort(ev.causalCompare).map((e) => e.type);
+    expect(order).toEqual(['pipeline.gate.finished', 'deploy.rollback', 'deploy.finished']);
+    expect(ev.occurredAt(mk('pipeline.gate.finished', 'x', { occurred_at: 'inválido' }))).toBe(Date.parse(at(10)));
+  });
+
+  it('reprovações: só as com motivo em destaque; as antigas sem motivo agrupadas', async () => {
+    const g = await get('/api/gates?days=90');
+    expect(g.failures.every((f) => f.has_reason)).toBe(true);
+    expect(g.failures.map((f) => f.gate)).toEqual(['G9', 'G2']);
+    expect(g.failures[0]).toMatchObject({ simulated: true, at: at(30) });
+    expect(g.failures_without_reason.count).toBe(1);
+    expect(g.failures_without_reason.items[0]).toMatchObject({ gate: 'G6', has_reason: false });
+  });
+
+  it('regra de amostra pequena é uma constante só (14 dias, 10 deploys reais)', () => {
+    expect(SMALL_SAMPLE).toEqual({ min_days: 14, min_real_deploys: 10 });
   });
 });

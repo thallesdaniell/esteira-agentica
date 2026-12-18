@@ -13,6 +13,14 @@
  * "Aviso" fica abaixo de 3:1 sobre a menta e por isso o gráfico tem legenda,
  * dica ao passar o mouse e tabela. Contrastes do texto conferidos em
  * test/dashboard.test.js.
+ *
+ * Marco 2: DORA só com deploys reais (os simulados, falha injetada, à parte com
+ * o chip "Simulado": contorno tracejado + ícone de frasco + palavra, fora da
+ * paleta de status); "amostra pequena" no lugar do nível quando a regra
+ * SMALL_SAMPLE (lib/dora.js) vale; seções em <details> (no celular abertas só a
+ * linha do tempo do último deploy e as reprovações com motivo; no desktop,
+ * todas); reprovações antigas sem motivo numa linha recolhível; linha do tempo
+ * na ordem causal que a API devolve (hora do fato, não da gravação).
  */
 
 export const CHART_JS = {
@@ -177,6 +185,33 @@ details.numeros .tabela{margin-top:var(--e2)}
 .ia-kpis dt{font-size:var(--t14);color:var(--texto-suave);font-weight:600}
 .ia-kpis dd{margin:0;font-family:var(--fonte-titulo);font-weight:800;font-size:var(--t36);line-height:1.1}
 .ia-kpis dd small{display:block;font-family:var(--fonte);font-weight:400;font-size:var(--t14);color:var(--texto-suave)}
+/* Seções recolhíveis (details/summary): o DORA fica sempre aberto, fora delas */
+details.secao>summary{display:flex;align-items:center;gap:var(--e3);list-style:none;cursor:pointer;min-height:var(--alvo);border-radius:var(--raio-1);margin:calc(-1 * var(--e1)) 0 var(--e3)}
+details.secao>summary::-webkit-details-marker{display:none}
+details.secao>summary h2{font-size:var(--t24)}
+details.secao:not([open])>summary{margin-bottom:calc(-1 * var(--e1))}
+.resumo{margin-left:auto;font-size:var(--t14);font-weight:600;color:var(--texto-suave);text-align:right;font-variant-numeric:tabular-nums}
+.seta{width:22px;height:22px;flex:none;color:var(--meia-noite)}
+details[open]>summary>.seta{transform:rotate(180deg)}
+/* Simulado: falha injetada de propósito; não é estado de status, por isso contorno tracejado */
+.chip.simulado{background:transparent;color:var(--meia-noite);border:1.5px dashed var(--meia-noite);padding:1px 9px 1px 6px}
+.palco .chip.simulado{color:var(--menta);border-color:var(--menta)}
+.nivel.amostra{color:var(--palco-suave);font-weight:600}
+.nivel.amostra svg{width:14px;height:14px;flex:none}
+.sim-det{display:flex;flex-wrap:wrap;align-items:center;gap:var(--e1) var(--e2);margin-top:var(--e2);font-size:var(--t14);color:var(--palco-suave)}
+.amostra-nota{margin:0 0 var(--e4);font-size:var(--t14);color:var(--palco-suave);max-width:60ch}
+.amostra-nota strong{color:var(--menta)}
+/* Reprovações antigas, sem motivo (histórico anterior à base): uma linha recolhível */
+.antigas{margin-top:var(--e2);background:rgba(255,255,255,.35);border-radius:var(--raio-2);padding:0 var(--e4)}
+.antigas summary{cursor:pointer;min-height:var(--alvo);display:flex;align-items:center;gap:var(--e2);font-size:var(--t14);font-weight:600;color:var(--texto-suave);list-style:none;padding:var(--e1) 0}
+.antigas summary::-webkit-details-marker{display:none}
+.antigas summary svg{width:16px;height:16px;flex:none}
+.antigas summary .seta{width:18px;height:18px;margin-left:auto}
+.antigas ul{list-style:none;margin:0 0 var(--e3);padding:0;font-size:var(--t14)}
+.antigas li{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--e1) var(--e3);padding:var(--e2) 0;border-top:1px solid var(--grade)}
+.antigas li .gate{font-weight:800;font-family:var(--fonte-titulo)}
+.antigas li time{color:var(--texto-suave);font-variant-numeric:tabular-nums}
+.linha time .grav{display:block;font-weight:400;color:var(--texto-suave);font-size:var(--t12);line-height:1.2}
 .oculto{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 /* Celular: a tabela de deploys vira linhas empilhadas */
 @media (max-width:599px){
@@ -215,8 +250,8 @@ details.numeros .tabela{margin-top:var(--e2)}
 .c-falhas{grid-column:span 7}
 .kpi .num{font-size:3.75rem}
 }
-@media (prefers-reduced-motion:no-preference){.periodo button,.deploys tbody tr{transition:background-color 120ms ease,color 120ms ease}}
-@media (forced-colors:active){.chip,.marco,.periodo button[aria-pressed=true]{border:1px solid CanvasText}}
+@media (prefers-reduced-motion:no-preference){.periodo button,.deploys tbody tr{transition:background-color 120ms ease,color 120ms ease}.seta{transition:transform 160ms ease}}
+@media (forced-colors:active){.chip,.marco,.periodo button[aria-pressed=true]{border:1px solid CanvasText}.chip.simulado{border-style:dashed}}
 `;
 
 const LOGO = `<svg class="logo" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><path d="M6 20h28" stroke="${T.meiaNoite}" stroke-width="3" stroke-linecap="round"/><circle cx="7" cy="20" r="5" fill="${T.meiaNoite}"/><circle cx="20" cy="20" r="5" fill="${T.meiaNoite}"/><circle class="bola" cx="33" cy="20" r="6"/></svg>`;
@@ -253,17 +288,15 @@ export const DASHBOARD_HTML = `<!doctype html><html lang="pt-BR"><head><meta cha
 </div>
 </header>
 <main id="conteudo" class="bento" tabindex="-1">
-<section class="cartao palco c-dora" aria-labelledby="h-dora"><div class="dora-cab"><h2 id="h-dora">DORA</h2><p class="sub" id="dora-janela"></p></div><dl class="kpis" id="dora"></dl><div id="dora-alerta"></div><p class="nota" id="dora-nota"></p></section>
-<section class="cartao c-deploys deploys" aria-labelledby="h-deploys"><h2 id="h-deploys">Deploys</h2>
-<table class="tabela"><caption class="oculto">Deploys do período, do mais recente ao mais antigo. Escolha um para ver a linha do tempo.</caption><thead><tr><th scope="col">Início</th><th scope="col">Versão</th><th scope="col">Resultado</th><th scope="col" class="n">Duração</th><th scope="col" class="n">Erro máx.</th></tr></thead><tbody id="deploys"></tbody></table>
-<p class="dica">Escolha um deploy para ver a linha do tempo.</p></section>
-<section class="cartao c-tl" aria-labelledby="h-tl" id="sec-tl" tabindex="-1"><h2 id="h-tl">Linha do tempo</h2><div class="tl-cab" id="tl-head"></div><ol class="linha" id="tl"><li><span></span><span></span><p class="vazio">Escolha um deploy na lista.</p></li></ol></section>
-<section class="cartao c-gates" aria-labelledby="h-gates"><h2 id="h-gates">Gates</h2>
-<ul class="legenda" id="gates-legenda" aria-hidden="true"></ul>
+<section class="cartao palco c-dora" aria-labelledby="h-dora"><div class="dora-cab"><h2 id="h-dora">DORA</h2><p class="sub" id="dora-janela"></p></div><p class="amostra-nota" id="dora-amostra" hidden></p><dl class="kpis" id="dora"></dl><div id="dora-alerta"></div><p class="nota" id="dora-nota"></p></section>
+<section class="cartao c-deploys deploys" aria-labelledby="h-deploys"><details class="secao" open data-celular="fechado"><summary><h2 id="h-deploys">Deploys</h2><span class="resumo" id="r-deploys"></span><svg class="seta" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><table class="tabela"><caption class="oculto">Deploys do período, do mais recente ao mais antigo. Escolha um para ver a linha do tempo.</caption><thead><tr><th scope="col">Início</th><th scope="col">Versão</th><th scope="col">Resultado</th><th scope="col" class="n">Duração</th><th scope="col" class="n">Erro máx.</th></tr></thead><tbody id="deploys"></tbody></table>
+<p class="dica">Escolha um deploy para ver a linha do tempo.</p></details></section>
+<section class="cartao c-tl" aria-labelledby="h-tl" id="sec-tl" tabindex="-1"><details class="secao" open data-celular="aberto"><summary><h2 id="h-tl">Linha do tempo</h2><span class="resumo" id="r-tl"></span><svg class="seta" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="tl-cab" id="tl-head"></div><ol class="linha" id="tl"><li><span></span><span></span><p class="vazio">Escolha um deploy na lista.</p></li></ol></details></section>
+<section class="cartao c-gates" aria-labelledby="h-gates"><details class="secao" open data-celular="fechado"><summary><h2 id="h-gates">Gates</h2><span class="resumo" id="r-gates"></span><svg class="seta" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><ul class="legenda" id="gates-legenda" aria-hidden="true"></ul>
 <div class="grafico" id="gates-box"><canvas id="gates-chart" role="img" aria-label="Aprovações e reprovações por gate"></canvas></div>
-<details class="numeros"><summary>Ver números em tabela</summary><table class="tabela"><thead><tr><th scope="col">Gate</th><th scope="col" class="n">Aprovado</th><th scope="col" class="n">Reprovado</th><th scope="col" class="n">Aviso</th><th scope="col" class="n">Aprovação</th></tr></thead><tbody id="gates-tabela"></tbody></table></details></section>
-<section class="cartao c-falhas" aria-labelledby="h-falhas"><h2 id="h-falhas">Últimas reprovações</h2><ol class="falhas" id="falhas"></ol></section>
-<section class="cartao c-ia" aria-labelledby="h-ia"><h2 id="h-ia">Recomendações da IA</h2><div id="ia"></div></section>
+<details class="numeros"><summary>Ver números em tabela</summary><table class="tabela"><thead><tr><th scope="col">Gate</th><th scope="col" class="n">Aprovado</th><th scope="col" class="n">Reprovado</th><th scope="col" class="n">Aviso</th><th scope="col" class="n">Aprovação</th></tr></thead><tbody id="gates-tabela"></tbody></table></details></details></section>
+<section class="cartao c-falhas" aria-labelledby="h-falhas"><details class="secao" open data-celular="aberto"><summary><h2 id="h-falhas">Reprovações</h2><span class="resumo" id="r-falhas"></span><svg class="seta" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><ol class="falhas" id="falhas"></ol><div id="falhas-antigas"></div></details></section>
+<section class="cartao c-ia" aria-labelledby="h-ia"><details class="secao" open data-celular="fechado"><summary><h2 id="h-ia">Recomendações da IA</h2><span class="resumo" id="r-ia"></span><svg class="seta" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div id="ia"></div></details></section>
 </main>
 </div>
 <script src="${CHART_JS.src}" integrity="${CHART_JS.integrity}" crossorigin="anonymous"></script>
@@ -286,7 +319,9 @@ export const APP_JS = `'use strict';
     rollback: 'M3.5 4v3.5H7M3.8 7.2A5 5 0 1 1 3.4 10',
     aviso: 'M8 3v6.2M8 12.2v.3',
     neutro: 'M4 8h8',
-    andamento: 'M8 4.5V8l2.5 1.5M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0'
+    andamento: 'M8 4.5V8l2.5 1.5M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0',
+    simulado: 'M6 2.5h4M6.8 2.5v4L3.4 12.4c-.4.7.1 1.6.9 1.6h7.4c.8 0 1.3-.9.9-1.6L9.2 6.5v-4M5 10h6',
+    amostra: 'M4.5 2.5h7M4.5 13.5h7M5.5 2.5v2.2L8 8l-2.5 3.3v2.2M10.5 2.5v2.2L8 8l2.5 3.3v2.2'
   };
   function icon(kind) {
     var s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('aria-hidden', 'true'); s.setAttribute('focusable', 'false');
@@ -309,6 +344,8 @@ export const APP_JS = `'use strict';
     return ['neutro', s || 'sem análise'];
   }
   function chip(st) { var k = st[0] === 'andamento' ? 'neutro' : st[0]; return el('span', { class: 'chip ' + k }, [icon(st[0]), st[1]]); }
+  // Falha injetada de propósito (cenário incident, FAULT_RATE): fora do DORA, sempre com a palavra
+  function simChip() { return el('span', { class: 'chip simulado', title: 'Falha injetada de propósito para testar o rollback; fora das métricas DORA' }, [icon('simulado'), 'Simulado']); }
   function marco(st) { return el('span', { class: 'marco ' + st[0] }, [icon(st[0])]); }
 
   function n(v, d) { return Number(v).toLocaleString('pt-BR', { maximumFractionDigits: d === undefined ? 1 : d }); }
@@ -344,39 +381,53 @@ export const APP_JS = `'use strict';
     var nome = lv ? cls.charAt(0).toUpperCase() + cls.slice(1) : 'Sem dados';
     return el('span', { class: 'nivel' }, [bars, el('span', {}, [nome, lv ? el('span', { class: 'oculto', text: ', nível ' + lv + ' de 4' }) : null])]);
   }
-  function kpi(label, parts, cls, det) {
+  // Com amostra pequena, o nível dá lugar ao aviso (o rótulo completo fica no topo do cartão)
+  function amostra(label) {
+    return el('span', { class: 'nivel amostra' }, [icon('amostra'), el('span', {}, ['Amostra pequena', el('span', { class: 'oculto', text: ': ' + label + ', sem classificação' })])]);
+  }
+  function kpi(label, parts, cls, det, sample, sim) {
     var valor = parts ? el('span', { class: 'valor' }, [el('span', { class: 'num', text: parts[0] }), el('span', { class: 'un', text: parts[1] })])
       : el('span', { class: 'valor' }, [el('span', { class: 'num', text: '–' }), el('span', { class: 'un', text: 'sem dados' })]);
-    return el('div', { class: 'kpi' }, [el('dt', { text: label }), el('dd', {}, [valor, nivel(cls), det ? el('div', { class: 'det', text: det }) : null])]);
+    var nv = sample && sample.small && cls !== 'sem dados' ? amostra(sample.label) : nivel(cls);
+    return el('div', { class: 'kpi' }, [el('dt', { text: label }), el('dd', {}, [valor, nv, det ? el('div', { class: 'det', text: det }) : null, sim ? el('div', { class: 'sim-det' }, [simChip(), sim]) : null])]);
   }
   function plural(k, um, varios) { return k + ' ' + (k === 1 ? um : varios); }
   function renderDora(d) {
     var m = d.metrics, t = d.totals, f = m.deployment_frequency, l = m.lead_time_for_changes, c = m.change_failure_rate, r = m.time_to_restore;
+    var sm = d.simulated || { deployments: 0, rollback: 0, time_to_restore: {} }, sample = d.sample || null;
     var freq = f.per_day === null ? null : f.per_day >= 1 ? [n(f.per_day, 1), 'deploys por dia'] : [n(f.per_week, 1), 'deploys por semana'];
     var rest = r.median_minutes === null ? null : durParts(r.median_minutes * 60);
+    var simRb = sm.rollback ? plural(sm.rollback, 'rollback de teste', 'rollbacks de teste') : null;
+    var simRest = sm.time_to_restore && sm.time_to_restore.median_minutes !== null && sm.time_to_restore.median_minutes !== undefined ? fmtDur(sm.time_to_restore.median_minutes * 60) : null;
     $('dora').replaceChildren(
-      kpi('Frequência de deploy', freq, f.class, freq ? plural(t.success, 'deploy com sucesso', 'deploys com sucesso') + ' em ' + plural(f.observed_days, 'dia observado', 'dias observados') : ''),
-      kpi('Lead time (mediana)', l.median_hours === null ? null : durParts(l.median_hours * 3600), l.class, plural(l.samples, 'amostra', 'amostras')),
-      kpi('Taxa de falha', c.percent === null ? null : [n(c.percent, 1), '%'], c.class, plural(t.failure, 'falha', 'falhas') + ' em ' + plural(t.deployments, 'deploy', 'deploys') + ', ' + plural(t.rollback, 'com rollback', 'com rollback')),
-      kpi('Tempo de restauração (mediana)', rest, r.class, plural(r.samples, 'amostra', 'amostras') + (r.failures_without_restored_at ? '; ' + plural(r.failures_without_restored_at, 'falha sem hora de restauração', 'falhas sem hora de restauração') : ''))
+      kpi('Frequência de deploy', freq, f.class, freq ? plural(t.success, 'deploy real com sucesso', 'deploys reais com sucesso') + ' em ' + plural(Math.max(1, Math.floor(f.observed_days)), 'dia observado', 'dias observados') : '', sample),
+      kpi('Lead time (mediana)', l.median_hours === null ? null : durParts(l.median_hours * 3600), l.class, plural(l.samples, 'amostra', 'amostras'), sample),
+      kpi('Taxa de falha real', c.percent === null ? null : [n(c.percent, 1), '%'], c.class, plural(t.failure, 'falha', 'falhas') + ' em ' + plural(t.deployments, 'deploy real', 'deploys reais'), sample, simRb ? simRb + ', fora da taxa' : null),
+      kpi('Restauração real (mediana)', rest, r.class, r.samples ? plural(r.samples, 'amostra', 'amostras') : 'sem falhas reais para restaurar', sample, simRest ? 'mediana ' + simRest + ' em ' + simRb : null)
     );
-    $('dora-janela').textContent = 'Últimos ' + d.window_days + ' dias';
+    $('dora-janela').textContent = 'Últimos ' + d.window_days + ' dias, só deploys reais';
+    var an = $('dora-amostra');
+    if (sample && sample.small) {
+      an.replaceChildren(el('strong', { text: sample.label.charAt(0).toUpperCase() + sample.label.slice(1) }), '. A classificação Elite, Alta, Média ou Baixa aparece a partir de ' + sample.min_days + ' dias observados e ' + sample.min_real_deploys + ' deploys reais.');
+      an.hidden = false;
+    } else { an.hidden = true; an.replaceChildren(); }
     var inc = t.open_incident;
     $('dora-alerta').replaceChildren(inc ? el('p', { class: 'alerta', role: 'alert' }, [icon('aviso'), 'Incidente aberto desde ' + fmtTime(inc.since) + ' (deploy ' + inc.deployment_id + ').']) : '');
-    $('dora-nota').textContent = inc ? '' : 'Nenhum incidente aberto.';
+    $('dora-nota').textContent = (inc ? '' : 'Nenhum incidente real aberto.') + (sm.deployments ? ' ' + plural(sm.deployments, 'deploy simulado', 'deploys simulados') + ' (falha injetada para testar o rollback) ficam fora das métricas.' : '');
   }
 
   // ---- Deploys
   function renderDeploys(r) {
     deploysCache = r.deploys;
     var tb = $('deploys');
+    $('r-deploys').textContent = r.deploys.length ? plural(r.deploys.length, 'deploy', 'deploys') : '';
     if (!r.deploys.length) { tb.replaceChildren(el('tr', {}, [el('td', { colspan: '5', class: 'vazio', text: 'Nenhum deploy neste período. Escolha 90 dias para ver mais.' })])); showTimeline(null); return; }
     tb.replaceChildren.apply(tb, r.deploys.map(function (d) {
       var st = deployState(d.result, d.rollback);
-      var b = el('button', { type: 'button', class: 'sel', 'aria-controls': 'sec-tl', 'aria-label': 'Ver linha do tempo do deploy de ' + fmtTime(d.started_at) + ', ' + st[1] }, [fmtTime(d.started_at)]);
+      var b = el('button', { type: 'button', class: 'sel', 'aria-controls': 'sec-tl', 'aria-label': 'Ver linha do tempo do deploy de ' + fmtTime(d.started_at) + ', ' + st[1] + (d.simulated ? ', simulado' : '') }, [fmtTime(d.started_at)]);
       var tr = el('tr', { 'data-id': d.deployid }, [
         el('td', { class: 'c-ini' }, [b]),
-        el('td', { class: 'c-ver' }, [el('span', { class: 'versao', text: d.version || d.deployid })]),
+        el('td', { class: 'c-ver' }, [el('span', { class: 'versao', text: d.version || d.deployid }), d.simulated ? ' ' : null, d.simulated ? simChip() : null]),
         el('td', { class: 'c-res' }, [chip(st)]),
         el('td', { class: 'n c-dur', text: fmtDur(d.duration_s) }),
         el('td', { class: 'n c-err', text: pct(d.max_error_rate) })]);
@@ -417,6 +468,7 @@ export const APP_JS = `'use strict';
         var o = e.outcome || {}; st = ['rollback', 'Rollback']; tit = ['Rollback automático', chip(st)];
         body.push(el('p', { text: 'Disparo: ' + (d.trigger || '–') + '. Taxa de erro ' + pct(o.error_rate) + ', acima do limite de ' + pct(d.threshold) + '.' }));
         body.push(el('p', {}, ['Versão ', el('code', { text: d.from_version || '–' }), ' voltou para ', /\\s/.test(d.to_version || '') ? (d.to_version) : el('code', { text: d.to_version || '–' }), o.restored_at ? '. Restaurado às ' + hora(new Date(o.restored_at), true) + '.' : '.']));
+        if (e.simulated) body.push(el('p', { class: 'suave', text: 'Rollback de teste: a falha foi injetada de propósito (FAULT_RATE). Fica fora do DORA.' }));
         break;
       case 'deploy.finished':
         st = deployState(d.result, false); tit = ['Deploy finalizado', chip(st)];
@@ -427,9 +479,11 @@ export const APP_JS = `'use strict';
         break;
       default: st = ['neutro']; tit = [e.type];
     }
-    var t = new Date(e.time);
+    // hora do FATO (a API já ordena por ela); se a gravação foi bem depois, mostra as duas
+    var at = e.at || e.time, t = new Date(at), gr = new Date(e.time);
+    var late = Math.abs(gr - t) >= 2000;
     return el('li', {}, [
-      el('time', { datetime: e.time }, [hora(t, true), el('small', { text: dia(t) + (e.runattempt > 1 ? ', tentativa ' + e.runattempt : '') })]),
+      el('time', { datetime: at }, [hora(t, true), el('small', { text: dia(t) + (e.runattempt > 1 ? ', tentativa ' + e.runattempt : '') }), late ? el('span', { class: 'grav', text: 'gravado ' + hora(gr, true) }) : null]),
       marco(st),
       el('div', { class: 'ev' }, [el('div', { class: 'tit' }, tit)].concat(body))]);
   }
@@ -440,18 +494,21 @@ export const APP_JS = `'use strict';
       var last = out[out.length - 1], d = e.data || {};
       var pass = e.type === 'pipeline.gate.finished' && d.status === 'pass';
       if (pass && last && last.type === 'gates.pass' && last.stage === d.stage) { last.gates.push(e); last.end = e.time; return; }
-      if (pass) { out.push({ type: 'gates.pass', time: e.time, end: e.time, stage: d.stage, gates: [e], runattempt: e.runattempt }); return; }
+      if (pass) { out.push({ type: 'gates.pass', time: e.time, at: e.at, end: e.time, stage: d.stage, gates: [e], runattempt: e.runattempt }); return; }
       out.push(e);
     });
     return out.map(function (x) { return x.type === 'gates.pass' && x.gates.length === 1 ? x.gates[0] : x; });
   }
   function showTimeline(t) {
-    if (!t) { $('tl-head').replaceChildren(); $('tl').replaceChildren(el('li', {}, [el('span'), el('span'), el('p', { class: 'vazio', text: 'Nenhum deploy neste período.' })])); return; }
+    if (!t) { $('r-tl').textContent = ''; $('tl-head').replaceChildren(); $('tl').replaceChildren(el('li', {}, [el('span'), el('span'), el('p', { class: 'vazio', text: 'Nenhum deploy neste período.' })])); return; }
     var d = t.deploy;
-    $('tl-head').replaceChildren(chip(deployState(d.result, d.rollback)), el('span', { class: 'versao', text: d.version || d.deployid }), el('span', { class: 'suave', text: 'código ' }), el('code', { class: 'versao', text: short(d.source_commit) }));
-    var items = group(t.timeline.slice().sort(function (a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : 0; }));
+    $('tl-head').replaceChildren(chip(deployState(d.result, d.rollback)), d.simulated ? simChip() : '', el('span', { class: 'versao', text: d.version || d.deployid }), el('span', { class: 'suave', text: 'código ' }), el('code', { class: 'versao', text: short(d.source_commit) }));
+    $('r-tl').textContent = fmtTime(d.started_at || d.finished_at);
+    // ordem causal vem da API (momento do fato; empate: reprovação, rollback, fim): não reordenar aqui
+    var items = group(t.timeline.slice());
     $('tl').replaceChildren.apply($('tl'), items.length ? items.map(line) : [el('li', {}, [el('span'), el('span'), el('p', { class: 'vazio', text: 'Sem eventos para este deploy.' })])]);
   }
+  function secao(id) { return document.querySelector('#' + id + ' details.secao') || {}; }
   function setHash() { try { history.replaceState(null, '', '#days=' + days + (selected ? '&deploy=' + encodeURIComponent(selected) : '')); } catch (e) {} }
   function openTimeline(id, byUser) {
     selected = id;
@@ -460,6 +517,7 @@ export const APP_JS = `'use strict';
     fetch('/api/deploys/' + encodeURIComponent(id), { credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (t) {
       if (selected !== id) return;
       showTimeline(t);
+      if (byUser) secao('sec-tl').open = true;
       if (byUser && window.matchMedia('(max-width:1023px)').matches) { $('sec-tl').focus({ preventScroll: true }); $('sec-tl').scrollIntoView({ block: 'start' }); }
     }).catch(function (e) { $('tl').replaceChildren(el('li', {}, [el('span'), el('span'), el('p', { class: 'vazio', text: 'Não foi possível carregar a linha do tempo (' + e.message + '). Tente de novo.' })])); });
   }
@@ -485,7 +543,8 @@ export const APP_JS = `'use strict';
     }) : [el('tr', {}, [el('td', { colspan: '5', class: 'vazio', text: 'Nenhum gate no período.' })])]);
     var resumo = g.gates.map(function (x) { return x.gate + ': ' + x.pass + ' aprovados, ' + x.fail + ' reprovados' + (x.warn ? ', ' + x.warn + ' avisos' : ''); }).join('; ');
     $('gates-chart').setAttribute('aria-label', g.gates.length ? 'Aprovações e reprovações por gate. ' + resumo + '.' : 'Nenhum gate no período.');
-    renderFalhas(g.failures);
+    $('r-gates').textContent = g.gates.length ? plural(g.gates.length, 'gate', 'gates') : '';
+    renderFalhas(g.failures, g.failures_without_reason || { count: 0, items: [] });
     $('gates-box').style.height = Math.max(120, g.gates.length * 34 + 36) + 'px';
     if (!window.Chart) return;
     var surface = cssVar('--menta'), muted = cssVar('--texto-suave'), grid = cssVar('--grade');
@@ -503,27 +562,45 @@ export const APP_JS = `'use strict';
             callbacks: { footer: function (items) { var x = g.gates[items[0].dataIndex]; return x && x.approval_rate !== null ? 'Aprovação ' + pct(x.approval_rate) : ''; } } } } } });
     chart.$gates = g.gates; chart.update();
   }
-  function renderFalhas(list) {
+  // Em destaque só as reprovações com motivo; as antigas sem motivo viram uma linha só, recolhível
+  function renderFalhas(list, antigas) {
     var box = $('falhas');
-    if (!list.length) { box.replaceChildren(el('li', { class: 'vazio', text: 'Nenhuma reprovação neste período.' })); return; }
+    $('r-falhas').textContent = plural(list.length, 'com motivo', 'com motivo') + (antigas.count ? ', ' + antigas.count + ' antigas' : '');
+    renderAntigas(antigas);
+    if (!list.length) { box.replaceChildren(el('li', { class: 'vazio', text: 'Nenhuma reprovação com motivo registrado neste período.' })); return; }
     var LIM = 6, items = list.map(function (f, i) {
       var u = safeUrl(f.evidence_url);
       return el('li', i < LIM ? { class: 'falha-item' } : { class: 'falha-item', hidden: '' }, [
-        el('div', { class: 'falha-cab' }, [chip(gateState('fail')), el('span', { class: 'gate', text: f.gate }), el('span', { class: 'suave', text: 'estágio ' + f.stage }), el('time', { datetime: f.time, text: fmtTime(f.time) })]),
-        el('p', { class: 'motivo', text: f.reason || 'Sem motivo registrado.' }),
+        el('div', { class: 'falha-cab' }, [chip(gateState('fail')), el('span', { class: 'gate', text: f.gate }), el('span', { class: 'suave', text: 'estágio ' + f.stage }), f.simulated ? simChip() : null, el('time', { datetime: f.at || f.time, text: fmtTime(f.at || f.time) })]),
+        el('p', { class: 'motivo', text: f.reason }),
         el('p', { class: 'falha-meta' }, [f.pr ? el('span', { text: 'PR #' + f.pr }) : el('span', { text: 'Sem PR' }), u ? el('a', { href: u, rel: 'noopener', target: '_blank', text: 'Abrir evidência' }) : el('span', { text: 'Sem evidência' })])]);
     });
     box.replaceChildren.apply(box, items);
     if (list.length > LIM) {
-      var mais = el('button', { type: 'button', class: 'mais', text: 'Mostrar todas as ' + list.length + ' reprovações' });
+      var mais = el('button', { type: 'button', class: 'mais', text: 'Mostrar todas as ' + list.length + ' reprovações com motivo' });
       mais.addEventListener('click', function () { items.forEach(function (x) { x.hidden = false; }); mais.parentNode.remove(); items[LIM].querySelector('time').setAttribute('tabindex', '-1'); items[LIM].querySelector('time').focus(); });
       box.appendChild(el('li', {}, [mais]));
     }
+  }
+  function renderAntigas(a) {
+    var box = $('falhas-antigas');
+    if (!a.count) { box.replaceChildren(); return; }
+    var seta = document.createElementNS(NS, 'svg'); seta.setAttribute('class', 'seta'); seta.setAttribute('viewBox', '0 0 16 16'); seta.setAttribute('aria-hidden', 'true');
+    var sp = document.createElementNS(NS, 'path'); sp.setAttribute('d', 'M4 6l4 4 4-4'); sp.setAttribute('fill', 'none'); sp.setAttribute('stroke', 'currentColor'); sp.setAttribute('stroke-width', '2'); sp.setAttribute('stroke-linecap', 'round'); seta.appendChild(sp);
+    var rows = a.items.map(function (f) {
+      var u = safeUrl(f.evidence_url);
+      return el('li', {}, [el('span', { class: 'gate', text: f.gate }), el('span', { text: 'estágio ' + f.stage }), f.simulated ? simChip() : null, el('time', { datetime: f.at || f.time, text: fmtTime(f.at || f.time) }), f.pr ? el('span', { text: 'PR #' + f.pr }) : null, u ? el('a', { href: u, rel: 'noopener', target: '_blank', text: 'Evidência' }) : null]);
+    });
+    if (a.count > a.items.length) rows.push(el('li', { class: 'suave', text: 'Mais ' + (a.count - a.items.length) + ' no período.' }));
+    box.replaceChildren(el('details', { class: 'antigas' }, [
+      el('summary', {}, [icon('neutro'), plural(a.count, 'reprovação antiga', 'reprovações antigas') + ' sem motivo registrado (histórico anterior à base)', seta]),
+      el('ul', {}, rows)]));
   }
 
   // ---- IA
   function renderAi(a) {
     var box = $('ia');
+    $('r-ia').textContent = a.empty ? 'sem dados' : plural(a.recommendations, 'recomendação', 'recomendações');
     if (a.empty) {
       box.replaceChildren(el('div', { class: 'ia-vazio' }, [el('strong', { text: 'Sem dados até a Entrega 2.' }), el('p', { class: 'suave', style: 'margin:0', text: 'Quando a IA começar a revisar PRs e deploys, aqui aparecem as recomendações, quantas foram aceitas e quanto custaram.' })]));
       return;
@@ -553,6 +630,13 @@ export const APP_JS = `'use strict';
       load();
     });
   });
+  // Celular: abertas só a linha do tempo do último deploy e as reprovações com motivo. Desktop: todas.
+  var celular = window.matchMedia('(max-width:599px)');
+  function aplicarSecoes() {
+    document.querySelectorAll('details.secao').forEach(function (d) { d.open = !celular.matches || d.getAttribute('data-celular') === 'aberto'; });
+  }
+  aplicarSecoes();
+  if (celular.addEventListener) celular.addEventListener('change', aplicarSecoes);
   var h = /deploy=([^&]+)/.exec(location.hash); if (h) selected = decodeURIComponent(h[1]);
   var q = /days=(7|30|90)/.exec(location.hash); if (q) { days = Number(q[1]); document.querySelectorAll('[data-days]').forEach(function (x) { x.setAttribute('aria-pressed', String(x.getAttribute('data-days') === q[1])); }); }
   if (document.body.getAttribute('data-auth') === 'access') $('sair').hidden = true;

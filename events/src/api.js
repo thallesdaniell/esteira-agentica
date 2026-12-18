@@ -1,5 +1,6 @@
 /** API de leitura do dashboard (GET /api/...). Todas exigem autenticação (ver auth.js). */
 import { computeDoraFromEvents } from './lib/dora.js';
+import { causalCompare, occurredAt } from './lib/events.js';
 import { conflictCount, deliveries, deployEvents, eventsByPrefix, eventsByTypes, gateCounts, gatesFor, lastGateFailures, meta } from './store.js';
 
 const DEPLOY_TYPES = ['deploy.started', 'deploy.canary.step', 'deploy.canary.measured', 'deploy.rollback', 'deploy.finished'];
@@ -27,7 +28,8 @@ export async function doraApi(db, days, now = new Date()) {
 export function summarizeDeploys(events) {
   const byId = new Map();
   for (const e of events) {
-    const d = byId.get(e.deployid) || { deployid: e.deployid, started: null, finished: null, rollback: null, steps: 0, max_error_rate: null };
+    const d = byId.get(e.deployid) || { deployid: e.deployid, started: null, finished: null, rollback: null, steps: 0, max_error_rate: null, simulated: false };
+    if (e.simulated === true) d.simulated = true;
     if (e.type === 'deploy.started') d.started = d.started && Date.parse(d.started.time) <= Date.parse(e.time) ? d.started : e;
     if (e.type === 'deploy.finished') d.finished = d.finished && Date.parse(d.finished.time) > Date.parse(e.time) ? d.finished : e;
     if (e.type === 'deploy.rollback') d.rollback = e;
@@ -62,6 +64,7 @@ export function summarizeDeploys(events) {
         restored_at: f.restored_at || null,
         runid: (d.started && d.started.runid) || (d.finished && d.finished.runid) || null,
         backfill: Boolean(s.backfill || f.backfill),
+        simulated: d.simulated,
       };
     })
     .sort((a, b) => Date.parse(b.started_at || b.finished_at || 0) - Date.parse(a.started_at || a.finished_at || 0));
@@ -84,10 +87,12 @@ export async function deployTimelineApi(db, deployid) {
   const finishedFor = (rb) =>
     events.filter((e) => e.type === 'deploy.finished' && (e.data.rollback_event_id === rb.id || (!e.data.rollback_event_id && e.runattempt === rb.runattempt))).pop();
   const merged = new Set();
+  // ordem causal: pelo momento do fato (occurred_at do G9, abort do rollback), não da gravação;
+  // empate: gate.finished, depois rollback, depois finished (lib/events.js, causalCompare)
   const timeline = [...gates, ...events]
-    .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
+    .sort(causalCompare)
     .map((e) => {
-      const item = { id: e.id, type: e.type, time: e.time, runid: e.runid || null, runattempt: e.runattempt || null, pr: e.pr || null, data: e.data };
+      const item = { id: e.id, type: e.type, time: e.time, at: new Date(occurredAt(e)).toISOString(), runid: e.runid || null, runattempt: e.runattempt || null, pr: e.pr || null, simulated: e.simulated === true, data: e.data };
       if (e.type === 'deploy.canary.step' && measured.has(e.id)) {
         const m = measured.get(e.id);
         merged.add(m.id);
@@ -130,9 +135,10 @@ export async function gatesApi(db, days, now = new Date()) {
   const gates = Object.values(byGate)
     .map((g) => ({ ...g, approval_rate: g.pass + g.fail ? Number((g.pass / (g.pass + g.fail)).toFixed(3)) : null }))
     .sort((a, b) => order(a.gate) - order(b.gate));
-  const failures = (await lastGateFailures(db, since)).map((e) => ({
+  const all = (await lastGateFailures(db, since, 300)).map((e) => ({
     id: e.id,
     time: e.time,
+    at: new Date(occurredAt(e)).toISOString(),
     gate: e.data.gate,
     stage: e.data.stage,
     reason: e.data.reason,
@@ -143,8 +149,22 @@ export async function gatesApi(db, days, now = new Date()) {
     pr: e.pr || null,
     runid: e.runid || null,
     subject: e.subject,
+    simulated: e.simulated === true,
+    has_reason: hasReason(e),
   }));
-  return { days, gates, failures };
+  // destaque só para as reprovações com motivo; as antigas (histórico sem motivo) viram uma linha recolhível
+  const failures = all.filter((f) => f.has_reason).slice(0, 20);
+  const old = all.filter((f) => !f.has_reason);
+  return { days, gates, failures, failures_without_reason: { count: old.length, items: old.slice(0, 50) } };
+}
+
+/**
+ * O motivo foi registrado? O histórico importado do learning-data (backfill)
+ * só guardou a assinatura do erro: o reason dele é um aviso, não o motivo.
+ */
+export function hasReason(e) {
+  const d = e.data || {};
+  return d.backfill !== true && typeof d.reason === 'string' && d.reason.trim() !== '';
 }
 
 /** Bloco "Recomendações da IA" (tipos ai.*, reservados para a Entrega 2). */
