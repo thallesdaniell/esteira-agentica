@@ -6,18 +6,39 @@
  * docs/dora.md e docs/dora.json.
  *
  *   GITHUB_TOKEN=... GITHUB_REPOSITORY=dono/repo node scripts/dora.js [--window 30] [--out docs]
+ *        [--learning-file data/deploys.jsonl | --learning-ref origin/learning-data] [--no-learning]
+ *
+ * O learning-data é obrigatório (falha fechada): registros simulated (testes do QA)
+ * saem do cálculo e registros G9 inconsistentes contam como falha (lib/dora.js
+ * applyLearning). --no-learning só para diagnóstico.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { gh, paginate } = require('./github');
-const { computeDora, renderDoraMarkdown, summarizeRuns } = require('./lib/dora');
+const { spawnSync } = require('node:child_process');
+const { computeDora, renderDoraMarkdown, summarizeRuns, applyLearning } = require('./lib/dora');
+const { parseJsonl } = require('./lib/learning');
 
 const ENVIRONMENT = process.env.DORA_ENVIRONMENT || 'sandbox';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 ? process.argv[i + 1] : fallback;
+}
+
+/** data/deploys.jsonl do learning-data: arquivo local ou ref do git (fetch antes, no dora.yml). */
+function loadLearning() {
+  if (process.argv.includes('--no-learning')) {
+    console.warn('aviso: --no-learning: registros simulados e inconsistentes NÃO são considerados');
+    return null;
+  }
+  const file = arg('learning-file');
+  if (file) return parseJsonl(fs.readFileSync(file, 'utf8'));
+  const ref = arg('learning-ref', 'origin/learning-data');
+  const r = spawnSync('git', ['show', `${ref}:data/deploys.jsonl`], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  if (r.status !== 0) throw new Error(`learning-data ilegível (${ref}:data/deploys.jsonl): ${(r.stderr || '').trim()}; rode git fetch origin learning-data ou passe --learning-file`);
+  return parseJsonl(r.stdout);
 }
 
 /** Data do primeiro commit do PR que levou este commit para a main. */
@@ -45,6 +66,7 @@ async function main() {
   const windowDays = Number(arg('window', 30));
   const outDir = arg('out', 'docs');
 
+  const learning = loadLearning();
   const raw = await paginate(`/repos/${repo}/deployments?environment=${encodeURIComponent(ENVIRONMENT)}`);
   const deployments = [];
   for (const d of raw) {
@@ -64,7 +86,12 @@ async function main() {
   const since = new Date(Date.now() - windowDays * 86400000).toISOString().slice(0, 10);
   const runs = await paginate(`/repos/${repo}/actions/runs?created=>=${since}`, 'workflow_runs', { max: 1000 });
 
-  const dora = computeDora({ deployments, firstCommitBySha, windowDays });
+  const maxErrorRate = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'policy', 'data', 'g9.json'), 'utf8')).g9.max_error_rate;
+  const applied = learning ? applyLearning(deployments, learning, { maxErrorRate }) : { deployments, excluded: [] };
+  for (const x of applied.excluded) console.log(`fora do DORA: deployment ${x.id} (${String(x.sha).slice(0, 7)}): ${x.reason}`);
+  const dora = computeDora({ deployments: applied.deployments, firstCommitBySha, windowDays });
+  dora.excluded = applied.excluded;
+  dora.learning = learning ? { records: learning.length } : null;
   dora.pipeline = summarizeRuns(runs, { windowDays });
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'dora.json'), JSON.stringify(dora, null, 2) + '\n');

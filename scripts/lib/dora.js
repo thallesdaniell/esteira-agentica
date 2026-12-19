@@ -12,6 +12,8 @@
  * scripts/lib/rollback.js). restored_at alimenta o tempo de restauração (DORA).
  */
 
+const { reconcile } = require('./learning');
+
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 
@@ -28,16 +30,48 @@ function outcome(deployment) {
   if (terminal.length === 0) return null;
   const last = terminal[terminal.length - 1];
   const rollback = /rollback/i.test(last.description || '');
+  // inconsistente no learning-data (G9 "passou" com a medição acima do limite): conta como falha
+  const inconsistent = deployment.inconsistent === true;
   return {
     id: deployment.id,
     sha: deployment.sha,
-    state: last.state === 'success' ? 'success' : 'failure',
+    state: last.state === 'success' && !inconsistent ? 'success' : 'failure',
+    inconsistent,
     rollback: last.state !== 'success' && rollback,
     at: last.created_at,
     started_at: deployment.created_at,
     aborted_at: stamp(last.description, 'aborted_at'),
     restored_at: stamp(last.description, 'restored_at'),
   };
+}
+
+/**
+ * Cruza os deployments do GitHub com o learning-data (data/deploys.jsonl):
+ *  - deployment com registro simulated: true (ex.: ataque do QA, note "qa-attack")
+ *    sai do cálculo (não é deploy real) e vai para `excluded`;
+ *  - deployment com registro G9 inconsistente (status declarado success, measured_value
+ *    acima do limite; recalculado aqui também para linhas antigas) conta como falha.
+ */
+function applyLearning(deployments, records, { maxErrorRate } = {}) {
+  const byId = new Map();
+  for (const r of records || []) {
+    if (r.kind !== 'deploy' || !r.deployment_id) continue;
+    const k = String(r.deployment_id);
+    byId.set(k, [...(byId.get(k) || []), r]);
+  }
+  const excluded = [];
+  const kept = [];
+  for (const d of deployments) {
+    const recs = byId.get(String(d.id)) || [];
+    const sim = recs.find((r) => r.simulated === true);
+    if (sim) {
+      excluded.push({ id: d.id, sha: d.sha, reason: `simulated (${sim.note || 'sem nota'})` });
+      continue;
+    }
+    const bad = recs.map((r) => reconcile(r, { maxErrorRate })).find((r) => r.status === 'inconsistent');
+    kept.push(bad ? { ...d, inconsistent: true, inconsistency: bad.inconsistency } : d);
+  }
+  return { deployments: kept, excluded };
 }
 
 function median(values) {
@@ -139,6 +173,7 @@ function computeDora({ deployments, firstCommitBySha = {}, now = new Date(), win
       success: successes.length,
       failure: failures.length,
       rollback: failures.filter((e) => e.rollback).length,
+      inconsistent: failures.filter((e) => e.inconsistent).length,
       open_incident: openFailure ? { since: openFailure.at, deployment_id: openFailure.id } : null,
     },
     metrics: {
@@ -199,7 +234,11 @@ function renderDoraMarkdown(d, { runs } = {}) {
     `| Tempo de restauração (DORA) | ${fmt(m.time_to_restore.median_minutes, ' min')} (mediana de ${m.time_to_restore.samples}) | ${m.time_to_restore.class} | início do deploy com falha → rollback concluído (\`restored_at\`, registrado pelo Argo Rollouts) |`,
     `| Tempo até a correção | ${fmt(m.time_to_fix.median_minutes, ' min')} (mediana de ${m.time_to_fix.samples}) | não classificado | início do deploy com falha → próximo deploy success |`,
     '',
-    `Deploys na janela: ${d.totals.deployments} (success ${d.totals.success}, failure ${d.totals.failure}, dos quais rollback ${d.totals.rollback}).`,
+    `Deploys na janela: ${d.totals.deployments} (success ${d.totals.success}, failure ${d.totals.failure}, dos quais rollback ${d.totals.rollback} e inconsistentes ${d.totals.inconsistent || 0}).`,
+    d.totals.inconsistent ? 'Inconsistente = o registro do G9 diz que passou, mas a taxa de erro medida passou do limite (`status: inconsistent` no learning-data): conta como falha.' : '',
+    d.excluded && d.excluded.length
+      ? `Fora do cálculo (registros de teste no learning-data, \`simulated: true\`): ${d.excluded.map((x) => `${x.id} (\`${String(x.sha).slice(0, 7)}\`, ${x.reason})`).join(', ')}.`
+      : '',
     m.time_to_restore.failures_without_restored_at
       ? `${m.time_to_restore.failures_without_restored_at} falha(s) sem \`restored_at\` (registradas antes da medição pelo Argo Rollouts, ou sem rollback confirmado) ficam fora do tempo de restauração.`
       : '',
@@ -222,7 +261,7 @@ function renderDoraMarkdown(d, { runs } = {}) {
     '|---|---|---|---|---|---|',
     ...[...d.events]
       .reverse()
-      .map((e) => `| ${e.started_at || ''} | ${e.at} | ${e.id} | \`${String(e.sha).slice(0, 7)}\` | ${e.state}${e.rollback ? ' (rollback)' : ''} | ${e.restored_at || ''} |`),
+      .map((e) => `| ${e.started_at || ''} | ${e.at} | ${e.id} | \`${String(e.sha).slice(0, 7)}\` | ${e.state}${e.rollback ? ' (rollback)' : ''}${e.inconsistent ? ' (inconsistente)' : ''} | ${e.restored_at || ''} |`),
   ];
   if (runs) {
     lines.push(
@@ -256,4 +295,4 @@ function summarizeRuns(runs, { now = new Date(), windowDays = 30 } = {}) {
     .sort((a, b) => a.workflow.localeCompare(b.workflow));
 }
 
-module.exports = { CLASS_TABLE, outcome, median, classify, computeDora, renderDoraMarkdown, summarizeRuns };
+module.exports = { CLASS_TABLE, outcome, applyLearning, median, classify, computeDora, renderDoraMarkdown, summarizeRuns };

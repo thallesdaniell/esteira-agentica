@@ -37,7 +37,11 @@
           "source": {
             "path": "deploy",
             "repoURL": "https://github.com/thallesdaniell/esteira-agentica.git",
-            "targetRevision": "env/sandbox"
+            "targetRevision": "env/sandbox",
+            "directory": {
+              "include": "{analysis-template.yaml,loadgen.yaml,rollout.yaml,services.yaml}",
+              "recurse": false
+            }
           },
           "syncPolicy": {
             "automated": {

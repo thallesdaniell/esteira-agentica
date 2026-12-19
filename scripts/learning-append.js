@@ -18,7 +18,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { gateRecord, deployRecord, toJsonl, groupByFile, publishWithRetry } = require('./lib/learning');
+const { gateRecord, deployRecord, reconcile, toJsonl, groupByFile, publishWithRetry } = require('./lib/learning');
 const { runContext } = require('./lib/context');
 
 const BRANCH = process.env.LEARNING_BRANCH || 'learning-data';
@@ -102,6 +102,16 @@ async function publish(records) {
   }
 }
 
+/** max_error_rate do G9 (policy/data/g9.json); null se ilegível (aí nada é recalculado, com aviso). */
+function loadMaxErrorRate() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'policy', 'data', 'g9.json'), 'utf8')).g9.max_error_rate;
+  } catch (err) {
+    console.log(`::warning title=learning-data::sem max_error_rate do G9 (${err.message}); status não recalculado`);
+    return null;
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const [command] = args._;
@@ -148,6 +158,12 @@ async function main() {
   if (records.length === 0) {
     console.log('nada a gravar');
     return 0;
+  }
+  // status recalculado a partir de measured_value e do limite do G9 antes de gravar
+  const maxErrorRate = loadMaxErrorRate();
+  records = records.map((r) => reconcile(r, { maxErrorRate }));
+  for (const r of records.filter((x) => x.status === 'inconsistent')) {
+    console.log(`::warning title=learning-data::${r.kind} ${r.gate} gravado como inconsistent: ${r.inconsistency}`);
   }
   if (args['dry-run']) {
     process.stdout.write(toJsonl(records));

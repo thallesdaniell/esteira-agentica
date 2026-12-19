@@ -112,7 +112,8 @@ function renderTable(g9) {
   const rows = [
     ['Critério do G9', `taxa de erro 5xx do canary <= ${pct(g9.max_error_rate)} **e** \`/healthz\` = \`ok\`, em cada análise`],
     ['Comparação', `**igualdade estrita** de cada documento de \`deploy/\` com \`manifests\` (${Object.keys(m).map(code).join(', ')}); campo a mais, a menos ou diferente reprova; documento fora da lista reprova`],
-    ['Campos livres (lista branca)', `em cada container: ${g9.free_fields.container_fields.map(code).join(', ')}; resources só requests/limits de cpu e memory, 0 < requests <= limits <= ${code(JSON.stringify(g9.free_fields.resources_max))}; env livre exceto ${g9.fault_rate.env}`],
+    ['Campos livres (lista branca)', `em cada container: só ${g9.free_fields.container_fields.map(code).join(', ')}; ${code('resources')} e ${code('env')} iguais ao canônico (${g9.fault_rate.env} pode ficar ausente)`],
+    ['Arquivos (lista branca de nomes)', Object.entries(g9.tree_whitelist || {}).filter(([k]) => k !== '_comment').map(([d, f]) => `${code(d + '/')} = ${f.map(code).join(', ')}`).join('; ') + '; qualquer outro arquivo reprova (árvore do git)'],
     ['AnalysisTemplate', code(t.metadata.name)],
     ['`error-rate`: condição', code(er.successCondition) + ' (sem `failureCondition`, sem `inconclusiveLimit`)'],
     ['`error-rate`: medições', `count ${er.count}, interval ${er.interval}, initialDelay ${er.initialDelay}, failureLimit ${er.failureLimit}, consecutiveErrorLimit ${er.consecutiveErrorLimit}`],

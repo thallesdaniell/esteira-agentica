@@ -5,6 +5,7 @@ const path = require('node:path');
 const p = require('./lib/parsers');
 const { checkLockfileLicenses } = require('./lib/licenses');
 const g9c = require('./lib/g9-canonical');
+const render = require('./lib/render');
 
 /**
  * Catálogo executável dos gates. É a fonte única usada pelos workflows de PR
@@ -22,6 +23,9 @@ const KUBECONFORM_CRDS =
   'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json';
 
 const TEST_GLOB = 'test/**/*.test.js';
+// G7 valida o PACOTE renderizado da árvore do git (scripts/lib/render.js), não o diretório de trabalho
+const RENDER_DIR = `${REPORT_DIR}/render`;
+const R = (d) => `${RENDER_DIR}/${d}`;
 // G10: FAULT_RATE da fase que precisa abortar e custo medido de um run (kind + charts + 3 deploys)
 const G10_FAULT_RATE = 0.5;
 const G10_COST_MINUTES = 12;
@@ -139,13 +143,24 @@ const GATES = {
     stage: 'pr',
     blocking: true,
     criterion:
-      'kubeconform válido (strict) e conftest/OPA sem violação: limits de CPU e memória, runAsNonRoot, imagem só ghcr.io/thallesdaniell/esteira-agentica por digest (sha256); integridade por IGUALDADE ESTRITA (lista branca) com o canônico: cada documento de deploy/ igual a policy/data/g9.json (campos livres só image, resources dentro do máximo e env sem FAULT_RATE diferente de "0"), argocd/ igual a policy/data/argocd.json (AppProject com signatureKeys = chave atual do release) e cluster/ igual a policy/data/cluster.json; qualquer campo a mais, a menos ou diferente reprova com o caminho e os dois valores; tabela do G9 em docs/gates.md igual a policy/data/g9.json',
-    tool: 'kubeconform + conftest',
+      'passo render: o pacote (deploy/ com os 4 manifestos da lista branca, bytes do commit) e argocd/ e cluster/ saem da árvore do git (git ls-tree), com checksum impresso; lista branca de NOMES: deploy/, argocd/ e cluster/ só com os arquivos de policy/data/g9.json tree_whitelist (qualquer outro arquivo, sem extensão, oculto, em subdiretório, link ou submódulo reprova); kubeconform válido (strict) e conftest/OPA sem violação sobre o pacote: limits de CPU e memória, runAsNonRoot, imagem só ghcr.io/thallesdaniell/esteira-agentica por digest (sha256); integridade por IGUALDADE ESTRITA (lista branca) com o canônico: cada documento de deploy/ igual a policy/data/g9.json (campo livre só a imagem; env igual ao canônico, FAULT_RATE ausente ou "0"; documento sem kind reprova), argocd/ igual a policy/data/argocd.json (AppProject com signatureKeys = chave atual do release; Application com source.directory fixo: recurse false e include = os 4 manifestos) e cluster/ igual a policy/data/cluster.json; qualquer campo a mais, a menos ou diferente reprova com o caminho e os dois valores; tabela do G9 em docs/gates.md igual a policy/data/g9.json',
+    tool: 'git ls-tree + kubeconform + conftest',
     versionCmd: ['conftest', '--version'],
     steps: [
       {
+        // a ÚNICA leitura de deploy/: o pacote que o G10 aplica e o promote grava (mesmo checksum)
+        label: 'render',
+        fn: () => renderStep(),
+      },
+      {
+        // lista branca de NOMES sobre a árvore do git (não sobre o que o conftest consegue ler)
+        label: 'árvore (lista branca de nomes)',
+        cmd: ['conftest', 'test', R('tree.json'), '--namespace', 'tree', '--policy', 'policy/', '--data', 'policy/data', '--output', 'json', '--no-color'],
+        parse: (r) => p.parseConftest(r.stdout),
+      },
+      {
         label: 'kubeconform',
-        cmd: ['kubeconform', '-strict', '-summary', '-output', 'json', '-schema-location', 'default', '-schema-location', KUBECONFORM_CRDS, 'deploy/', 'argocd/'],
+        cmd: ['kubeconform', '-strict', '-summary', '-output', 'json', '-schema-location', 'default', '-schema-location', KUBECONFORM_CRDS, R('deploy'), R('argocd')],
         parse: (r) => p.parseKubeconform(r.stdout),
       },
       {
@@ -156,19 +171,19 @@ const GATES = {
       {
         // um documento por vez: workloads, integridade do G9, FAULT_RATE e argocd/
         label: 'conftest test',
-        cmd: ['conftest', 'test', 'deploy/', 'argocd/', '--policy', 'policy/', '--data', 'policy/data', '--output', 'json', '--no-color'],
+        cmd: ['conftest', 'test', R('deploy'), R('argocd'), '--policy', 'policy/', '--data', 'policy/data', '--output', 'json', '--no-color'],
         parse: (r) => p.parseConftest(r.stdout),
       },
       {
         // o conjunto: AnalysisTemplate, Rollout, AppProject e Application existem uma vez
         label: 'conftest presença',
-        cmd: ['conftest', 'test', 'deploy/', 'argocd/', '--combine', '--namespace', 'presence', '--policy', 'policy/', '--data', 'policy/data', '--output', 'json', '--no-color'],
+        cmd: ['conftest', 'test', R('deploy'), R('argocd'), '--combine', '--namespace', 'presence', '--policy', 'policy/', '--data', 'policy/data', '--output', 'json', '--no-color'],
         parse: (r) => p.parseConftest(r.stdout),
       },
       {
         // values dos charts (Prometheus, Argo Rollouts, Argo CD): o conjunto de cluster/
         label: 'conftest cluster',
-        cmd: ['conftest', 'test', 'cluster/', '--combine', '--namespace', 'cluster', '--policy', 'policy/', '--data', 'policy/data', '--output', 'json', '--no-color'],
+        cmd: ['conftest', 'test', R('cluster'), '--combine', '--namespace', 'cluster', '--policy', 'policy/', '--data', 'policy/data', '--output', 'json', '--no-color'],
         parse: (r) => p.parseConftest(r.stdout),
       },
       {
@@ -267,6 +282,25 @@ const STAGE_GATES = {
   local: ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'W3'],
 };
 
+/**
+ * Passo render do G7: renderiza o pacote do commit avaliado (HEAD do checkout) e
+ * grava gates-report/package.json (o promote confere que grava o mesmo checksum).
+ * A lista branca de nomes é decidida pelo passo seguinte (OPA sobre tree.json).
+ */
+function renderStep() {
+  try {
+    const r = render.renderCommit({ commit: 'HEAD', outDir: RENDER_DIR });
+    fs.writeFileSync(path.join(REPORT_DIR, 'package.json'), JSON.stringify(r, null, 2) + '\n');
+    const dirty = render.dirtyPaths();
+    const line = render.describe(r);
+    console.log(`G7 render: ${line}`);
+    if (dirty.length) console.log(`G7 render: AVISO: ${dirty.length} mudança(s) não commitada(s) em deploy/, argocd/ ou cluster/ ficam FORA da validação (o G7 valida o commit)`);
+    return { status: 'pass', value: 0, display: dirty.length ? `${line}; AVISO: ${dirty.length} mudança(s) não commitada(s) ignorada(s)` : line, errors: [], package: r };
+  } catch (err) {
+    return { status: 'error', value: null, display: 'render falhou', errors: [err.message] };
+  }
+}
+
 function readOr(file, fallback = '') {
   try {
     return fs.readFileSync(path.resolve(file), 'utf8');
@@ -275,4 +309,4 @@ function readOr(file, fallback = '') {
   }
 }
 
-module.exports = { GATES, STAGE_GATES, REPORT_DIR, COVERAGE_MIN, IMAGE_MAX_MB, G10_FAULT_RATE, G10_COST_MINUTES };
+module.exports = { GATES, STAGE_GATES, REPORT_DIR, RENDER_DIR, COVERAGE_MIN, IMAGE_MAX_MB, G10_FAULT_RATE, G10_COST_MINUTES };

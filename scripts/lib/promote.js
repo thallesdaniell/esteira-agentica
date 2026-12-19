@@ -65,11 +65,32 @@ function verifyGateReports(reports, { sha, runId, required = REQUIRED_GATES }) {
   return { ok: errors.length === 0, errors, gates: byGate };
 }
 
+/**
+ * O pacote que o promote vai gravar é o MESMO que o G7 validou e o G10 testou:
+ * rendered = package.json do render feito agora (de SOURCE_SHA); recorded =
+ * [{ origin, data }] com os package.json dos relatórios deste run (G7:
+ * gates-report-release; G10: gates-report-g10). O do G7 é obrigatório.
+ */
+function verifyPackage(rendered, recorded, { sha, required }) {
+  if (!Array.isArray(required) || required.length === 0) throw new Error('verifyPackage: required (origem do G7) obrigatório');
+  const errors = [];
+  if (!rendered || !rendered.sha256) errors.push('pacote não renderizado');
+  if (rendered && rendered.errors && rendered.errors.length) errors.push(`árvore fora da lista branca: ${rendered.errors.join('; ')}`);
+  if (rendered && sha && rendered.commit !== sha) errors.push(`pacote renderizado de ${rendered.commit}, não de ${sha}`);
+  for (const origin of required) if (!recorded.some((r) => r.origin === origin)) errors.push(`${origin}: package.json ausente (o G7 deste run não registrou o checksum do pacote)`);
+  for (const r of recorded) {
+    if (!r.data || r.data.sha256 !== (rendered && rendered.sha256)) errors.push(`${r.origin}: pacote ${r.data && r.data.sha256} diferente do renderizado agora ${rendered && rendered.sha256}`);
+    if (r.data && sha && r.data.commit !== sha) errors.push(`${r.origin}: pacote do commit ${r.data.commit}, não de ${sha}`);
+  }
+  return { ok: errors.length === 0, errors };
+}
+
 /** Conteúdo de promotion.json, gravado na raiz do commit em env/sandbox. */
-function promotionRecord({ sourceCommit, digest, runId, runUrl, previousDeployCommit, gates, promotedAt = new Date() }) {
+function promotionRecord({ sourceCommit, digest, runId, runUrl, previousDeployCommit, gates, packageSha256 = null, promotedAt = new Date() }) {
   return {
-    schema_version: '1.0',
+    schema_version: '1.1',
     environment: 'sandbox',
+    package_sha256: packageSha256,
     source_commit: sourceCommit,
     image: digestRef(digest),
     digest,
@@ -81,4 +102,4 @@ function promotionRecord({ sourceCommit, digest, runId, runUrl, previousDeployCo
   };
 }
 
-module.exports = { APP_IMAGE_REPO, PLACEHOLDER_DIGEST, REQUIRED_GATES, SKIPPABLE_GATES, digestRef, pinImages, verifyGateReports, promotionRecord };
+module.exports = { APP_IMAGE_REPO, PLACEHOLDER_DIGEST, REQUIRED_GATES, SKIPPABLE_GATES, digestRef, pinImages, verifyGateReports, verifyPackage, promotionRecord };

@@ -15,7 +15,7 @@
  */
 
 /** Caminhos que mudam o que o G9 mede ou o que é instalado no cluster. */
-const INFRA_PATHS = ['deploy/', 'cluster/', 'argocd/', 'policy/', 'scripts/bootstrap.sh', 'scripts/g10.sh', 'scripts/check-argocd.sh'];
+const INFRA_PATHS = ['deploy/', 'cluster/', 'argocd/', 'policy/', 'scripts/bootstrap.sh', 'scripts/g10.sh', 'scripts/check-argocd.sh', 'scripts/render.js', 'scripts/lib/render.js'];
 
 const APP_REF_RE = /^ghcr\.io\/thallesdaniell\/esteira-agentica(?:@sha256:[0-9a-f]{64}|:[\w.-]+)$/;
 

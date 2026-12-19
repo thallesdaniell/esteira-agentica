@@ -9,7 +9,9 @@
 #      argocd/, policy/ ou o instalador. Mudança só de código do app: G10 skip.
 #   1. scripts/bootstrap.sh com SKIP_ARGOCD=1: kind + Argo Rollouts + Prometheus
 #      com os values de cluster/ do candidato (check-argocd.sh confere antes);
-#   2. aplica deploy/ do candidato (só imagem e env trocados) com FAULT_RATE=0:
+#   2. aplica o PACOTE renderizado do candidato (scripts/render.js: só os 4
+#      manifestos da lista branca, da árvore do git; o mesmo que o G7 validou e o
+#      promote grava, mesmo checksum; só imagem e env trocados) com FAULT_RATE=0:
 #      versão estável;
 #   3. FAULT_RATE=$G10_FAULT_RATE: o canary PRECISA abortar e voltar à estável;
 #   4. FAULT_RATE=0 (nova revisão): o canary PRECISA chegar a 100%.
@@ -73,6 +75,16 @@ trap cleanup EXIT
 # kubeconfig próprio: não mexe no contexto atual de quem roda local
 export KUBECONFIG="$WORK/kubeconfig"
 
+# ---------------------------------------------------------------- render (o pacote)
+# Uma única renderização: a árvore do git do candidato, filtrada pela lista branca
+# de nomes. Arquivo fora da lista (deploy/Kustomization, oculto, subdiretório...)
+# falha aqui, sem instalar nada. O checksum é o mesmo do G7 e do promote.
+log "render: pacote do candidato ${GATE_COMMIT:0:12}"
+node scripts/render.js --commit "$GATE_COMMIT" --out "$WORK/render" --strict
+cp "$WORK/render/package.json" "$REPORT_DIR/package.json"
+PACKAGE_SHA="$(node -e 'console.log(require(process.argv[1]).sha256)' "$WORK/render/package.json")"
+echo "G10 pacote: $PACKAGE_SHA"
+
 # ---------------------------------------------------------------- 0. decide se roda
 GNUPGHOME="$VERIFY_HOME" gpg --batch --quiet --import "$RELEASE_PUBKEY_FILE" 2>/dev/null
 git fetch --quiet origin "+refs/heads/$ENV_BRANCH:refs/remotes/origin/$ENV_BRANCH" 2>/dev/null || true
@@ -97,7 +109,7 @@ fi
 node scripts/g10.js plan "${PLAN_ARGS[@]}" > "$WORK/plan.json"
 cat "$WORK/plan.json"
 SKIP_G7_FLAG=0; [[ "${G10_SKIP_G7:-0}" == "1" ]] && SKIP_G7_FLAG=1
-report() { node scripts/g10.js report --plan "$WORK/plan.json" --fault-rate "$FAULT" --skip-g7 "$SKIP_G7_FLAG" --image "${IMAGE:-}" --started "$STARTED" "$@"; }
+report() { node scripts/g10.js report --plan "$WORK/plan.json" --fault-rate "$FAULT" --skip-g7 "$SKIP_G7_FLAG" --image "${IMAGE:-}" --package-sha "$PACKAGE_SHA" --started "$STARTED" "$@"; }
 
 if [[ "$(node -e 'console.log(require(process.argv[1]).run)' "$WORK/plan.json")" != "true" ]]; then
   log "G10 pulado: $(node -e 'console.log(require(process.argv[1]).reason)' "$WORK/plan.json")"
@@ -131,7 +143,8 @@ ROLLOUTS_VERSION="$(helm -n argo-rollouts list -o json 2>/dev/null | node -e 'le
 export ROLLOUTS_VERSION
 
 apply_phase() { # apply_phase <fault_rate> <fase>
-  node scripts/g10.js render --dir deploy --image "$IMAGE" --fault "$1" --phase "$2" --out "$WORK/$2.json"
+  log "aplicando o pacote $PACKAGE_SHA (fase $2, FAULT_RATE=$1)"
+  node scripts/g10.js render --dir "$WORK/render/deploy" --image "$IMAGE" --fault "$1" --phase "$2" --out "$WORK/$2.json"
   kubectl apply -n "$NS" -f "$WORK/$2.json" >/dev/null
 }
 rget() { kc get rollout web -o jsonpath="$1" 2>/dev/null || true; }
@@ -143,7 +156,7 @@ dump() {
 }
 
 # ---------------------------------------------------------------- 2. versão estável
-log "fase estável: deploy/ do candidato com FAULT_RATE=0"
+log "fase estável: pacote do candidato com FAULT_RATE=0"
 apply_phase 0 estavel
 deadline=$(( $(date +%s) + 300 ))
 # Healthy E todas as réplicas disponíveis (logo depois do apply o status ainda pode ser o antigo)

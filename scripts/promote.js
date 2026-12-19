@@ -8,13 +8,16 @@
  *       sai com 1 se faltar gate G1-G8 ou G10 (G10 pode ser skip), se algum não passou, ou se o relatório é de outro SHA/run
  *   node scripts/promote.js pin --dir <deploy> --digest sha256:...
  *       troca a imagem do app em todo .yaml pelo digest publicado
+ *   node scripts/promote.js package --sha <sha> --rendered <render>/package.json --require <dir do G7> --dir <dir> [--dir ...]
+ *       sai com 1 se o pacote renderizado agora não for o mesmo (checksum) que o G7 (obrigatório)
+ *       e o G10 (se houver) registraram neste run em <dir>/package.json
  *   node scripts/promote.js record --sha <sha> --digest sha256:... --run-id <id> [--run-url u]
- *        [--previous <deploy sha>] --dir <dir> [--dir ...] > promotion.json
+ *        [--previous <deploy sha>] [--package-sha sha256:...] --dir <dir> [--dir ...] > promotion.json
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { digestRef, pinImages, verifyGateReports, promotionRecord } = require('./lib/promote');
+const { digestRef, pinImages, verifyGateReports, verifyPackage, promotionRecord } = require('./lib/promote');
 
 function parseArgs(argv) {
   const args = { _: [], dir: [] };
@@ -58,10 +61,23 @@ function main() {
       runId: args['run-id'],
       runUrl: args['run-url'],
       previousDeployCommit: args.previous,
+      packageSha256: args['package-sha'],
       gates: v.gates,
     });
     process.stdout.write(JSON.stringify(rec, null, 2) + '\n');
     return 0;
+  }
+  if (command === 'package') {
+    const rendered = JSON.parse(fs.readFileSync(args.rendered, 'utf8'));
+    const recorded = args.dir
+      .filter((d) => fs.existsSync(path.join(d, 'package.json')))
+      .map((d) => ({ origin: d, data: JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8')) }));
+    if (!args.require) throw new Error('package: --require <dir do G7> obrigatório');
+    const v = verifyPackage(rendered, recorded, { sha: args.sha, required: [args.require] });
+    for (const r of recorded) console.log(`pacote registrado em ${r.origin}: ${r.data.sha256}`);
+    for (const e of v.errors) console.log(`::error title=promote::${e}`);
+    console.log(v.ok ? `promote pacote: ${rendered.sha256} (o mesmo validado no G7 e testado no G10)` : 'PROMOÇÃO RECUSADA: pacote diferente do validado');
+    return v.ok ? 0 : 1;
   }
   if (command === 'pin') {
     const ref = digestRef(args.digest);

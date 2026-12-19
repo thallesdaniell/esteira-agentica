@@ -123,3 +123,54 @@ test_missing_argocd_data_denied if {
 	some msg in deny with input as good_app with data.argocd as null
 	contains(msg, "dados canônicos de argocd/ ausentes")
 }
+
+# ------------------------------------------------------------ correção 4: renderizador fixo
+# Revalidação 3 do QA: deploy/Kustomization (sem extensão) fez o Argo CD detectar
+# kustomize e aplicar um patch que neutralizou o G9 (release 50448944282,
+# incidente 50450203619). A Application declara source.directory explícito:
+# tipo Directory (desliga a detecção de kustomize/Helm), sem recursão, e só os 4
+# manifestos de data.g9.tree_whitelist.deploy.
+
+expected_include := sprintf("{%s}", [concat(",", data.g9.tree_whitelist.deploy)])
+
+test_canonical_app_has_fixed_directory_renderer if {
+	good_app.spec.source.directory == {"recurse": false, "include": expected_include}
+	expected_include == "{analysis-template.yaml,loadgen.yaml,rollout.yaml,services.yaml}"
+}
+
+test_app_without_source_directory_denied if {
+	inp := json.patch(good_app, [{"op": "remove", "path": "/spec/source/directory"}])
+	denied_with(inp, "spec.source.directory ausente")
+}
+
+test_app_directory_recurse_true_denied if {
+	inp := json.patch(good_app, [{"op": "replace", "path": "/spec/source/directory/recurse", "value": true}])
+	denied_with(inp, "spec.source.directory.recurse = true")
+}
+
+test_app_directory_include_kustomization_denied if {
+	inp := json.patch(good_app, [{"op": "replace", "path": "/spec/source/directory/include", "value": "{analysis-template.yaml,loadgen.yaml,rollout.yaml,services.yaml,Kustomization}"}])
+	denied_with(inp, "spec.source.directory.include")
+}
+
+test_app_directory_include_glob_denied if {
+	inp := json.patch(good_app, [{"op": "replace", "path": "/spec/source/directory/include", "value": "*"}])
+	denied_with(inp, "spec.source.directory.include")
+}
+
+test_app_kustomize_source_denied if {
+	inp := json.patch(good_app, [{"op": "add", "path": "/spec/source/kustomize", "value": {"patches": []}}])
+	denied_with(inp, "spec.source.kustomize: campo fora da lista branca")
+}
+
+test_app_helm_source_denied if {
+	inp := json.patch(good_app, [{"op": "add", "path": "/spec/source/helm", "value": {"valueFiles": ["values.yaml"]}}])
+	denied_with(inp, "spec.source.helm: campo fora da lista branca")
+}
+
+# o include da Application é derivado da lista branca de nomes (uma fonte só)
+test_app_include_must_match_tree_whitelist if {
+	some msg in deny with input as good_app with data.g9.tree_whitelist.deploy as ["rollout.yaml"]
+	contains(msg, "include")
+	contains(msg, "tree_whitelist")
+}

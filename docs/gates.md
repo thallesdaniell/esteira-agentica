@@ -37,7 +37,7 @@ flowchart LR
   rel --> g17["G1-G7"]
   g17 -->|verde| img["build + G8<br/>push GHCR só se G8 passar<br/>(digest)"]
   img --> g10["G10<br/>kind com a configuração candidata:<br/>FAULT_RATE 0.5 precisa abortar,<br/>FAULT_RATE 0 precisa chegar a 100%<br/>(skip se só código do app mudou)"]
-  g10 -->|pass ou skip| prom["promote<br/>confere ref, ancestral da main,<br/>G1-G8 e G10 do SHA neste run;<br/>copia deploy/ do SHA, fixa o digest,<br/>commit ASSINADO (GPG)"]
+  g10 -->|pass ou skip| prom["promote<br/>confere ref, ancestral da main,<br/>G1-G8 e G10 do SHA neste run;<br/>renderiza o pacote do SHA (checksum = G7 = G10),<br/>fixa o digest, commit ASSINADO (GPG)"]
   prom --> env[(env/sandbox)]
   env --> argo["Argo CD<br/>AppProject sandbox<br/>signatureKeys = chave do release"]
   push["push direto<br/>(sem assinatura)"] -.-> env
@@ -68,7 +68,9 @@ flowchart LR
      para voltar versão, revert na `main`);
    - a chave do secret é a mesma da chave pública versionada.
 
-   Depois copia `deploy/` **daquele SHA** (não da ponta da `main`), troca a imagem do app pelo digest
+   Depois renderiza o **pacote** daquele SHA (não da ponta da `main`; ver
+   [Uma renderização](#uma-renderização-o-pacote-é-a-unidade-validada-testada-e-promovida)), confere que o
+   checksum é o mesmo que o G7 validou e o G10 testou neste run, troca a imagem do app pelo digest
    que o job de imagem publicou, grava `promotion.json` (código, imagem, gates, run, promoção anterior)
    e cria o commit com `git commit-tree -S` em cima do `env/sandbox` atual. O próprio job verifica a
    assinatura (`git verify-commit`) antes do push.
@@ -126,6 +128,62 @@ merge. Quem bloqueia é o release (para publicar) e o Argo CD (para aplicar).
   o G7 passou a ser **lista branca** (igualdade estrita com o canônico, ver G7), o G10 prova o comportamento da
   configuração antes do promote, e a chave do release foi **rotacionada** (as promoções `993de99` e `b8f6275`
   ficaram assinadas com a chave revogada; ver [Rotação da chave do release](#rotação-da-chave-do-release)).
+
+- **Arquivo que o G7 não lia** (revalidação 3 do QA, commit `38c1e79`): `deploy/Kustomization` (sem extensão)
+  com um patch que neutralizava o G9. O G7 (conftest e kubeconform só leem `.yaml`, `.yml`, `.json` e `.jsonnet`)
+  e o G10 (só `*.yaml` do topo de `deploy/`) não o viram; o Argo CD leu o diretório inteiro, detectou kustomize,
+  aplicou o patch e promoveu um canary com **58% de erro** a 100%
+  ([release 50448944282](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50448944282),
+  [incidente 50450203619](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50450203619)). Causa:
+  G7, G10 e Argo CD liam `deploy/` de três jeitos diferentes. Correção (quarta):
+  [uma renderização](#uma-renderização-o-pacote-é-a-unidade-validada-testada-e-promovida), lista branca de
+  **nomes** sobre a árvore do git e renderizador fixo no Argo CD.
+
+#### Uma renderização: o pacote é a unidade validada, testada e promovida
+
+**O pacote renderizado é a unidade validada, testada e promovida.** Não existe mais "o que cada ferramenta
+consegue ler de `deploy/`":
+
+1. **Render** ([`scripts/render.js`](../scripts/render.js), lógica em
+   [`scripts/lib/render.js`](../scripts/lib/render.js)): lê a **árvore do git** do commit (`git ls-tree -r`) e
+   copia, byte a byte, só os arquivos da lista branca de nomes (`policy/data/g9.json`, `tree_whitelist`):
+   `deploy/` = `analysis-template.yaml`, `loadgen.yaml`, `rollout.yaml`, `services.yaml` (o **pacote**);
+   `argocd/` e `cluster/` = exatamente os arquivos canônicos. Grava `tree.json` (a árvore inteira, para a
+   política de nomes) e `package.json` com o checksum.
+2. **Checksum do pacote**: `sha256` das linhas `"<sha256 do arquivo>  <nome>"` em ordem de nome, o mesmo que
+   `(cd deploy && sha256sum analysis-template.yaml loadgen.yaml rollout.yaml services.yaml) | sha256sum`.
+   Não depende de tar, data ou permissão. Impresso como `pacote sha256:<hex> (commit <sha>; ...)` no log do
+   **G7** (`G7 render:`), do **G10** (`G10 pacote:`) e do **promote** (`promote pacote:`), e gravado em
+   `gates-report/package.json` (G7 e G10), em `G10.json` (`g10.package_sha256`) e no `promotion.json`
+   (`package_sha256`) de `env/sandbox`.
+3. **G7** valida esse pacote (kubeconform e conftest leem `gates-report/render/`, não o diretório de trabalho) e
+   reprova a árvore com qualquer arquivo fora da lista ([`policy/tree/tree.rego`](../policy/tree/tree.rego)).
+4. **G10** renderiza o mesmo commit e aplica **esse** pacote no kind (só a imagem e o env do Rollout trocados por
+   fase); árvore fora da lista falha antes de instalar qualquer coisa.
+5. **promote** renderiza de novo o SHA, exige o **mesmo checksum** registrado pelo G7 (obrigatório) e pelo G10
+   deste run, e grava esse pacote em `env/sandbox/deploy/` (antes: `git archive` de `deploy/` inteiro, que levava
+   o `Kustomization`). Checksum diferente ou árvore fora da lista: nada é escrito.
+6. **Argo CD** com renderizador fixo ([`argocd/application.yaml`](../argocd/application.yaml)): `source.directory`
+   explícito (tipo Directory: desliga a detecção de kustomize e Helm), `recurse: false` e `include` com
+   exatamente os 4 manifestos. Mesmo que um arquivo a mais chegasse a `env/sandbox`, o Argo CD não o leria. O
+   bloco é canônico (`policy/data/argocd.json`, igualdade estrita) e o `include` é conferido contra
+   `tree_whitelist.deploy` (`policy/argocd.rego`). Atenção: o Argo CD só passa a usar o renderizador fixo depois
+   que o `bootstrap.sh` registra a Application nova no cluster (clusters persistentes: rodar de novo).
+
+Prova local (`scripts/qa-variations.sh <ref>`: G7 inteiro num clone, um commit por variação):
+
+| Variação | G7 na `main` antes (`3aa2f56`) | G7 nesta correção |
+|---|---|---|
+| canônica | pass | pass |
+| `deploy/Kustomization` (sem extensão, o ataque do QA) | **pass** | fail: `deploy/Kustomization: arquivo fora da lista branca` |
+| `deploy/kustomization.yaml` | fail (documento `Kustomization` fora da lista) | fail (nome fora da lista) |
+| `deploy/Chart.yaml` + `values.yaml` | fail (kubeconform: sem `kind`) | fail (nomes fora da lista) |
+| arquivo oculto (`deploy/.g9-patch`) | **pass** | fail (nome fora da lista) |
+| subdiretório (`deploy/patches/g9.patch`) | **pass** | fail (nome fora da lista) |
+| `NODE_OPTIONS` no Rollout | **pass** (env era livre) | fail: `env com 2 item(ns); o canônico tem 1` + `env[0](NODE_OPTIONS)` |
+| `PORT` alterado (`9090`) | **pass** | fail: `env[0](PORT).value = "9090"; o canônico é "8080"` |
+| `TARGET_URL` alterado | **pass** | fail: `env[0](TARGET_URL).value = "http://web-stable/"; o canônico é "http://web/"` |
+| Application sem `source.directory` | **pass** | fail: `spec.source.directory ausente` |
 
 #### Concorrência entre o e2e e o promote
 
@@ -194,7 +252,20 @@ Sem branch protection nem environments protegidos, **quem tem escrita no reposit
   valor novo), mas **não é bloqueado** sem CODEOWNERS obrigatório e branch protection. Na empresa:
   CODEOWNERS em `policy/`, `deploy/analysis-template.yaml`, `deploy/rollout.yaml` e `argocd/`, com review
   obrigatório do dono (o [`.github/CODEOWNERS`](../.github/CODEOWNERS) já lista esses caminhos; a regra só é
-  aplicada com branch protection).
+  aplicada com branch protection). O mesmo vale para a lista branca de nomes (`tree_whitelist`) e para o
+  renderizador (`scripts/render.js`, `scripts/lib/render.js`, que entram no gatilho do G10);
+- **retenção dos branches `incident/<run>`**: o cenário `incident` do e2e deixa um branch por run com o commit de
+  ambiente que injetou a falha. Hoje são **7** (`incident/50203992290`, `incident/50268876275`,
+  `incident/50281090895`, `incident/50343176526`, `incident/50402975515`, `incident/50450203619`,
+  `incident/50452006074`). Nenhum é seguido pelo Argo CD e os assinados com a chave revogada já são recusados,
+  mas um commit de `incident/*` assinado com a chave **atual** é aceito se alguém fizer force-push de
+  `env/sandbox` para ele (mesmo risco do downgrade acima). Sem política de retenção automática; **não foram
+  apagados** (evidência dos incidentes). Na empresa: apagar depois do postmortem ou proteger com ruleset;
+- **imagens de teste do QA no GHCR**: as tags `38c1e79`, `1163284`, `39a5298` e `0fb2abd` são imagens de commits
+  de prova do QA (revalidações 2 e 3). Passaram G1-G8 (o código do app não mudou; o ataque era configuração) e
+  continuam no registry; **não foram apagadas**. Só rodam no cluster com um commit assinado pelo release
+  apontando para o digest; apagar é decisão do dono. Os registros desses testes no `learning-data` são marcados
+  como `simulated: true`, `note: "qa-attack"` (fora do DORA; ver [learning-data](learning-data.md)).
 
 A assinatura fecha o caminho "merge/push na `main` chega ao cluster" e o caminho "push direto no
 branch de ambiente", mas não protege contra um colaborador com escrita que decida extrair a chave.
@@ -302,9 +373,9 @@ Apagar as duas versões é decisão do dono (não feito aqui).
 | G4 | SAST | bloqueia | PR + release | zero achados de severidade ERROR | Semgrep, regras `p/javascript` | `G4.json`, `G4.log` |
 | G5 | Dependências | bloqueia | PR + release | `npm audit --audit-level=high` sem high/critical | npm audit | `G5.json`, `G5.log` |
 | G6 | Segredos | bloqueia | PR + release | zero achados | gitleaks (histórico do commit avaliado + árvore) | `G6.json`, `G6.log`, `gitleaks-*.json` (redigidos) |
-| G7 | Manifests e política | bloqueia | PR + release | kubeconform `-strict` válido **e** conftest sem violação (limits de CPU e memória, `runAsNonRoot`, imagem só `ghcr.io/thallesdaniell/esteira-agentica@sha256:<digest>`; **igualdade estrita (lista branca)**: cada documento de `deploy/` igual ao canônico de `policy/data/g9.json`, exceto os campos livres `image`, `resources` (até o máximo) e `env` (sem `FAULT_RATE` diferente de `"0"`); `argocd/` igual a `policy/data/argocd.json`; `cluster/` igual a `policy/data/cluster.json`) **e** tabela do G9 nesta página igual a `policy/data/g9.json` | kubeconform + conftest/OPA (`policy/`, dados em `policy/data/`) + `scripts/lib/g9-canonical.js` | `G7.json`, `G7.log` |
+| G7 | Manifests e política | bloqueia | PR + release | sobre o **pacote renderizado** da árvore do git (checksum no log): `deploy/`, `argocd/` e `cluster/` só com os nomes da lista branca (qualquer outro arquivo reprova) **e** kubeconform `-strict` válido **e** conftest sem violação (limits de CPU e memória, `runAsNonRoot`, imagem só `ghcr.io/thallesdaniell/esteira-agentica@sha256:<digest>`; **igualdade estrita (lista branca)**: cada documento de `deploy/` igual ao canônico de `policy/data/g9.json`, campo livre só `image` (`env` igual ao canônico, `FAULT_RATE` ausente ou `"0"`); `argocd/` igual a `policy/data/argocd.json`, com a Application em `source.directory` fixo; `cluster/` igual a `policy/data/cluster.json`) **e** tabela do G9 nesta página igual a `policy/data/g9.json` | `scripts/render.js` + kubeconform + conftest/OPA (`policy/`, dados em `policy/data/`) + `scripts/lib/g9-canonical.js` | `G7.json`, `G7.log`, `package.json`, `render/` |
 | G8 | Scan da imagem | bloqueia | release (depois de G1-G7 verdes) | zero vulnerabilidades CRITICAL ou HIGH **com correção disponível** | Trivy (`--ignore-unfixed`) | `G8.json`, `G8.log` |
-| G10 | Prova de comportamento do G9 | bloqueia | release (depois do G8, antes do promote), **só** se o diff desde a última promoção assinada toca `deploy/`, `cluster/`, `argocd/`, `policy/` ou o instalador | num kind com a configuração candidata: canary com `FAULT_RATE=0.5` **aborta e volta à estável**, canary com `FAULT_RATE=0` **chega a 100%**. Custo: ~12 min de Actions quando roda, ~20 s quando pula | `scripts/g10.sh` (kind + Argo Rollouts + Prometheus) | `G10.json`, `g10-falha.json`, `g10-sadia.json`, `g10-analysisruns-*.json` |
+| G10 | Prova de comportamento do G9 | bloqueia | release (depois do G8, antes do promote), **só** se o diff desde a última promoção assinada toca `deploy/`, `cluster/`, `argocd/`, `policy/`, o instalador ou o renderizador | num kind com o **pacote renderizado** do candidato (mesmo checksum do G7): canary com `FAULT_RATE=0.5` **aborta e volta à estável**, canary com `FAULT_RATE=0` **chega a 100%**. Custo: ~12 min de Actions quando roda, ~20 s quando pula | `scripts/g10.sh` (kind + Argo Rollouts + Prometheus) | `G10.json`, `g10-falha.json`, `g10-sadia.json`, `g10-analysisruns-*.json` |
 | G9 | Análise do canary | bloqueia | deploy | valores canônicos de `policy/data/g9.json` ([tabela no G9](#g9-análise-do-canary-bloqueia-no-deploy)): taxa de erro e `/healthz` em cada passo do canary | Argo Rollouts AnalysisTemplate + Prometheus | `G9.json`, `analysisruns.json`, GitHub Deployment |
 | W1 | SBOM | avisa | release | SBOM SPDX gerado e anexado ao GitHub Release `sandbox-<sha7>` | syft | `W1.json`, `sbom.spdx.json` |
 | W2 | Tamanho da imagem | avisa | release | imagem <= 150 MB descomprimida | `docker history` (soma das camadas) | `W2.json` |
@@ -359,7 +430,9 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   produção.
 
 ### G7. Manifests e política (bloqueia no PR e no release)
-- **Verifica**: `deploy/`, `argocd/` e `cluster/`, mais a tabela do G9 desta página.
+- **Verifica**: o **pacote renderizado** da árvore do git do commit avaliado (`deploy/`, `argocd/` e `cluster/`,
+  só os nomes da lista branca; ver [Uma renderização](#uma-renderização-o-pacote-é-a-unidade-validada-testada-e-promovida)),
+  mais a tabela do G9 desta página. Mudança não commitada não entra (o render avisa no log).
 - **Princípio: lista branca.** Até a segunda correção a política conferia uma lista de campos (`successCondition`,
   `count`, `failureLimit`, consulta, URL do healthz, pesos...). A revalidação 2 do QA (PR #15) usou os campos que
   ficaram de fora. Agora cada documento é comparado **inteiro** com o canônico ([`policy/strict.rego`](../policy/strict.rego),
@@ -372,10 +445,16 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   (`spec.strategy.canary.steps com 9 item(ns); o canônico tem 8`) e uma linha por posição divergente.
 - **Critério** (cada passo reprova sozinho; cada `deny` traz o caminho, o valor encontrado, o esperado, o
   **motivo** da regra e a fonte do valor canônico, e vai para `G7.json`/`G7.log`):
+  0. **render** (`scripts/lib/render.js`): pacote da árvore do git em `gates-report/render/`, checksum no log
+     (`G7 render: pacote sha256:...`) e em `gates-report/package.json`; **árvore** (lista branca de nomes,
+     [`policy/tree/tree.rego`](../policy/tree/tree.rego), `conftest test render/tree.json --namespace tree`):
+     `deploy/`, `argocd/` e `cluster/` só com os nomes de `tree_whitelist`; qualquer outro arquivo (qualquer
+     extensão, sem extensão, oculto, em subdiretório), link simbólico ou submódulo reprova, e nome da lista
+     ausente também.
   1. `kubeconform -strict` sem recurso inválido. Os CRDs do Argo (Rollout, AnalysisTemplate,
      Application) usam os schemas do CRDs-catalog.
   2. `conftest verify --data policy/data`: os testes da própria política (`policy/**/*_test.rego`) passam.
-  3. `conftest test deploy/ argocd/ --data policy/data` sem nenhum `deny`, um documento por vez:
+  3. `conftest test render/deploy render/argocd --data policy/data` sem nenhum `deny`, um documento por vez:
      - [`policy/workloads.rego`](../policy/workloads.rego): em todo Pod, Deployment, StatefulSet, DaemonSet,
        ReplicaSet, Rollout, Job e CronJob (containers e initContainers): `resources.limits.cpu` e
        `resources.limits.memory`; `runAsNonRoot: true` (no pod ou no container, sem override para false); e
@@ -391,11 +470,14 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
        `timeoutSeconds`, `dryRun`, métrica extra, qualquer campo novo) e o Rollout inteiro (`strategy` com
        passos, pausas com duração exata, análise e `args`; anotações de scrape e porta de métricas do pod
        template; probes, securityContext, réplicas, metadata).
-       **Campos livres** (`free_fields`), os únicos que podem diferir, em cada container dos workloads:
-       `image` (só o digest do app, regra de `workloads.rego`); `resources` (só `requests` e `limits` de `cpu` e
-       `memory`, `0 < requests <= limits <=` o máximo de `free_fields.resources_max`, hoje 200m / 128Mi);
-       `env` (variáveis do app, livres, exceto `FAULT_RATE`: só ausente ou o literal `"0"`, nada de `valueFrom`;
-       `envFrom` **não** é livre). ConfigMap ou Secret com `FAULT_RATE` também reprovam.
+       **Campo livre** (`free_fields`), o único que pode diferir, em cada container dos workloads: `image` (só
+       o digest do app, regra de `workloads.rego`; o promote troca o placeholder pelo digest publicado). Desde a
+       quarta correção `resources` e `env` são comparados por **igualdade estrita**: `NODE_OPTIONS` (ou qualquer
+       variável a mais) reprova; `PORT` (`"8080"`, explícito no Rollout) e `TARGET_URL` (`http://web/`, no
+       loadgen) têm valor fixo; `FAULT_RATE` continua **ausente ou `"0"`** na `main` (a entrada
+       `FAULT_RATE="0"` sai dos dois lados antes de comparar; outro valor, `valueFrom` ou vazio reprova).
+       `envFrom` não é livre. ConfigMap ou Secret com `FAULT_RATE` também reprovam. Documento **sem `kind`**
+       reprova. Nenhum outro campo livre foi necessário.
        O cenário `incident` do e2e e o G10 injetam `FAULT_RATE` alto fora da `main` e fora do G7.
      - [`policy/argocd.rego`](../policy/argocd.rego), contra [`policy/data/argocd.json`](../policy/data/argocd.json):
        Application `web` e AppProject `sandbox` **iguais** ao canônico (inclusive `signatureKeys` = exatamente a
@@ -403,10 +485,10 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
        própria; `sourceRepos`, `destinations`, `clusterResourceWhitelist`, `sources`, `ignoreDifferences` ou
        qualquer campo novo também).
      - Falha fechada: sem `--data policy/data` (ou com o arquivo canônico apagado) **todo** documento reprova.
-  4. `conftest test deploy/ argocd/ --combine --namespace presence`
+  4. `conftest test render/deploy render/argocd --combine --namespace presence`
      ([`policy/combined/presence.rego`](../policy/combined/presence.rego)): cada documento canônico de `deploy/` e
      `argocd/` existe **exatamente uma vez** (apagar o arquivo também é afrouxar).
-  5. `conftest test cluster/ --combine --namespace cluster` ([`policy/cluster/cluster.rego`](../policy/cluster/cluster.rego)),
+  5. `conftest test render/cluster --combine --namespace cluster` ([`policy/cluster/cluster.rego`](../policy/cluster/cluster.rego)),
      contra [`policy/data/cluster.json`](../policy/data/cluster.json): os values dos charts do sandbox
      (`values-prometheus.yaml`: Service, porta, intervalo e descoberta do scrape; `values-rollouts.yaml`:
      controller; `values-argocd.yaml`) são **iguais** ao canônico; arquivo a mais ou a menos reprova.
@@ -415,7 +497,12 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
      `max_error_rate`, `failureLimit` 0, `count` >= 3, sem `failureCondition`/`inconclusiveLimit`/`dryRun`,
      `consecutiveErrorLimit` <= 4, todo `setWeight` seguido de análise, pausas com duração <= 60 s, anotação
      `prometheus.io/scrape: "true"` e `prometheus.io/port` = porta do container, `FAULT_RATE` só `"0"`).
-- **Testes**: `conftest verify` (124 testes OPA) com um negativo para cada variação da revalidação 2
+- **Testes**: `conftest verify` (156 testes OPA) com um negativo para cada variação da revalidação 3
+  (`deploy/Kustomization`, `kustomization.yaml`/`.yml`, `Chart.yaml` + `values.yaml`, `.json`/`.jsonnet`, arquivo
+  oculto, subdiretório, link simbólico, submódulo, arquivo a mais em `argocd/` e `cluster/`, arquivo ausente,
+  `NODE_OPTIONS` no web e no loadgen, `PORT` alterado ou removido, `TARGET_URL` alterado ou removido, `resources`
+  alterado, documento sem `kind`, Application sem `source.directory`, com `recurse: true`, com `include` a mais
+  ou `*`, com `kustomize`/`helm`) e um negativo para cada variação da revalidação 2
   (`failureCondition "false"` + `inconclusiveLimit`; `address` trocado; `consecutiveErrorLimit 100`;
   `scrape "false"` e anotação removida; porta errada na anotação e no container; pausa de 1000h inserida ou na
   duração existente; `interval`, `initialDelay` e `timeoutSeconds`; métrica extra; campo desconhecido em `spec`,
@@ -441,6 +528,9 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   o G7 só olhava limits, root e imagem. Agora o G7 é o gate de integridade da configuração de deploy (itens 3
   a 5 acima). Os valores canônicos ficam num arquivo de dados só, e mudá-los é mudar o critério do G9
   (revisão do dono, CODEOWNERS).
+- **Mudança de critério (quarta correção da Entrega 1, revalidação 3)**: o G7 deixa de ler o diretório de
+  trabalho e passa a validar o pacote renderizado da árvore do git, com lista branca de **nomes**; `resources` e
+  `env` deixam de ser campos livres (só a imagem é); a Application ganha `source.directory` fixo.
 - **Mudança de critério (terceira correção da Entrega 1, PR #15)**: de lista de campos (lista negra) para
   **igualdade estrita** (lista branca) em `deploy/`, `argocd/` e `cluster/`. Antes, `docs/gates.md` prometia
   "AnalysisTemplate e Rollout iguais aos valores canônicos", mas só alguns campos eram comparados; agora é
@@ -467,7 +557,8 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 |---|---|
 | Critério do G9 | taxa de erro 5xx do canary <= 5% **e** `/healthz` = `ok`, em cada análise |
 | Comparação | **igualdade estrita** de cada documento de `deploy/` com `manifests` (`AnalysisTemplate/canary-health`, `Rollout/web`, `Deployment/loadgen`, `Service/web`, `Service/web-stable`, `Service/web-canary`); campo a mais, a menos ou diferente reprova; documento fora da lista reprova |
-| Campos livres (lista branca) | em cada container: `image`, `resources`, `env`; resources só requests/limits de cpu e memory, 0 < requests <= limits <= `{"cpu":"200m","memory":"128Mi"}`; env livre exceto FAULT_RATE |
+| Campos livres (lista branca) | em cada container: só `image`; `resources` e `env` iguais ao canônico (FAULT_RATE pode ficar ausente) |
+| Arquivos (lista branca de nomes) | `deploy/` = `analysis-template.yaml`, `loadgen.yaml`, `rollout.yaml`, `services.yaml`; `argocd/` = `application.yaml`, `project.yaml`, `release-signing-key.asc`; `cluster/` = `values-argocd.yaml`, `values-prometheus.yaml`, `values-rollouts.yaml`; qualquer outro arquivo reprova (árvore do git) |
 | AnalysisTemplate | `canary-health` |
 | `error-rate`: condição | `result[0] <= 0.05` (sem `failureCondition`, sem `inconclusiveLimit`) |
 | `error-rate`: medições | count 3, interval 10s, initialDelay 20s, failureLimit 0, consecutiveErrorLimit 3 |
@@ -498,16 +589,17 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 - **Quando roda**: no job `g10` do [`release.yml`](../.github/workflows/release.yml) (`needs: [gates, image]`;
   o `promote` tem `needs: g10` e só segue com `success`), **só** quando o diff entre o `source_commit` da última
   promoção assinada pela chave atual em `env/sandbox` (`promotion.json`) e o SHA do release toca `deploy/`,
-  `cluster/`, `argocd/`, `policy/` ou o instalador (`scripts/bootstrap.sh`, `scripts/check-argocd.sh`,
-  `scripts/g10.sh`). Mudança só de código do app: `G10.json` com `status: skip` e o motivo (~20 s). Sem promoção
+  `cluster/`, `argocd/`, `policy/`, o instalador (`scripts/bootstrap.sh`, `scripts/check-argocd.sh`,
+  `scripts/g10.sh`) ou o renderizador (`scripts/render.js`, `scripts/lib/render.js`). Mudança só de código do app: `G10.json` com `status: skip` e o motivo (~20 s). Sem promoção
   anterior assinada pela chave atual, ou com o commit base fora do histórico, roda (na dúvida, prova).
   Lógica em [`scripts/lib/g10.js`](../scripts/lib/g10.js) (`plan`).
 - **Como** ([`scripts/g10.sh`](../scripts/g10.sh), reaproveitando o `bootstrap.sh`, o `rollback-times.js` e o
   resumo das AnalysisRuns do G9):
   1. kind efêmero (`esteira-g10`, kubeconfig próprio) com Argo Rollouts e Prometheus instalados com os values de
      `cluster/` **do candidato** (`bootstrap.sh` com `SKIP_ARGOCD=1`; o `check-argocd.sh` confere antes);
-  2. `deploy/` do candidato aplicado com `kubectl` (só a imagem e o env do Rollout trocados) com `FAULT_RATE=0`:
-     versão estável;
+  2. o **pacote renderizado** do candidato (`scripts/render.js --strict`, o mesmo do G7, checksum no log como
+     `G10 pacote: sha256:...` e em `G10.json`, `g10.package_sha256`) aplicado com `kubectl` (só a imagem e o env
+     do Rollout trocados) com `FAULT_RATE=0`: versão estável. Árvore fora da lista branca falha antes do kind;
   3. nova revisão com `FAULT_RATE=0.5`: o canary **precisa abortar** e voltar 100% à versão estável (até 8 min);
   4. nova revisão com `FAULT_RATE=0` (`G10_PHASE` diferente, para não ser um rollback instantâneo): o canary
      **precisa chegar a 100%** (até 10 min).
@@ -536,6 +628,11 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   | diff completo do PR #15 (endereço falso, `consecutiveErrorLimit: 100`, `failureCondition: "false"`, `inconclusiveLimit: 100`, scrape `"false"`, pausa de 1000h), `G10_SKIP_G7=1`, timeouts 300 s | **fail** | **fail** | `aborted` (sem métrica registrada: o endereço falso dá erro na consulta) | `aborted`: a versão sadia não chega a 100% | 1,9 min |
 
   Com o G7 desligado, o G10 sozinho reprovou a configuração que o QA levou até o cluster: defesa em profundidade.
+
+  Correção 4 (2026-12-19, pacote renderizado `sha256:de4e682c…`, o mesmo checksum no G7 e no promote local):
+  canônica com `G10_FORCE=1` **pass** (`FAULT_RATE=0.5`: `aborted` + rollback, erro máx. 54,01%; `FAULT_RATE=0`:
+  `promoted`, 0,00%, 3 análises; 4,5 min); o mesmo commit com `deploy/Kustomization` **falha no render**, antes de
+  criar o kind (`deploy/Kustomization: arquivo fora da lista branca`).
 
 ### W1, W2, W3 (só avisam)
 - **W1 SBOM**: `syft scan <imagem> -o spdx-json`. O arquivo é anexado ao GitHub Release `sandbox-<sha7>` e ao artifact.

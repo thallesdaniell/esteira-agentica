@@ -1,6 +1,6 @@
 {
   "g9": {
-    "_comment": "FONTE ÚNICA dos valores canônicos de deploy/ (G7 por igualdade estrita, tabela do G9 em docs/gates.md, G10). Cada documento de deploy/ precisa ser IGUAL ao de manifests (depois de normalizar o YAML: ordem de chaves, 3 == \"3\", espaços da consulta Prometheus); só os campos de free_fields podem variar, com as regras de lá. Documento fora de manifests reprova. Mudar algo aqui é mudar o critério do G9: exige revisão do dono (CODEOWNERS).",
+    "_comment": "FONTE ÚNICA dos valores canônicos de deploy/ (G7 por igualdade estrita, tabela do G9 em docs/gates.md, G10, renderizador do pacote em scripts/lib/render.js). tree_whitelist: os ÚNICOS arquivos permitidos em deploy/, argocd/ e cluster/ (conferido sobre git ls-tree; deploy/ = o pacote renderizado que vai ao cluster, e o include da Application). Cada documento de deploy/ precisa ser IGUAL ao de manifests (depois de normalizar o YAML: ordem de chaves, 3 == \"3\", espaços da consulta Prometheus, FAULT_RATE ausente ou \"0\"); só os campos de free_fields podem variar. Documento fora de manifests ou sem kind reprova. Mudar algo aqui é mudar o critério do G9: exige revisão do dono (CODEOWNERS).",
     "max_error_rate": 0.05,
     "min_count": 3,
     "max_pause_seconds": 60,
@@ -11,16 +11,29 @@
       ]
     },
     "free_fields": {
-      "_comment": "Lista branca explícita: em cada container dos workloads de manifests, só image (digest do app, policy/workloads.rego), resources (requests e limits de cpu e memory, 0 < requests <= limits <= resources_max) e env (livre, exceto FAULT_RATE: só \"0\" ou ausente; só name + value literal) podem diferir do canônico.",
+      "_comment": "Lista branca explícita: em cada container dos workloads de manifests, só image (digest do app, policy/workloads.rego) pode diferir do canônico. resources e env são comparados por igualdade estrita desde a correção 4 (NODE_OPTIONS, PORT ou TARGET_URL diferentes reprovam); FAULT_RATE pode ficar ausente ou \"0\".",
       "container_fields": [
-        "image",
-        "resources",
-        "env"
+        "image"
+      ]
+    },
+    "tree_whitelist": {
+      "_comment": "Nomes exatos (git ls-tree -r) em cada diretório; qualquer outro arquivo, de qualquer extensão, sem extensão, oculto, em subdiretório, link simbólico ou submódulo reprova o G7 (policy/tree/tree.rego). deploy/ é também o include da Application (argocd/application.yaml, source.directory).",
+      "deploy": [
+        "analysis-template.yaml",
+        "loadgen.yaml",
+        "rollout.yaml",
+        "services.yaml"
       ],
-      "resources_max": {
-        "cpu": "200m",
-        "memory": "128Mi"
-      }
+      "argocd": [
+        "application.yaml",
+        "project.yaml",
+        "release-signing-key.asc"
+      ],
+      "cluster": [
+        "values-argocd.yaml",
+        "values-prometheus.yaml",
+        "values-rollouts.yaml"
+      ]
     },
     "manifests": {
       "AnalysisTemplate/canary-health": {
@@ -181,6 +194,10 @@
                     {
                       "name": "FAULT_RATE",
                       "value": "0"
+                    },
+                    {
+                      "name": "PORT",
+                      "value": "8080"
                     }
                   ],
                   "image": "ghcr.io/thallesdaniell/esteira-agentica@sha256:0000000000000000000000000000000000000000000000000000000000000000",

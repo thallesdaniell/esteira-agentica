@@ -8,8 +8,13 @@
 # canary com 29% de erro chegou a 100%. Agora é LISTA BRANCA:
 #   - todo documento de deploy/ precisa estar em data.g9.manifests (Kind/nome);
 #   - e ser IGUAL ao canônico (strict.rego: diffs), em qualquer nível;
-#   - os únicos campos livres são os de data.g9.free_fields (image, resources e
-#     env de cada container), cada um com a sua regra abaixo.
+#   - o único campo livre é a imagem de cada container (data.g9.free_fields;
+#     o formato, só o app por digest, é de workloads.rego). Desde a correção 4
+#     resources e env também são comparados por igualdade estrita: NODE_OPTIONS,
+#     PORT ou TARGET_URL diferentes reprovam; FAULT_RATE pode ficar ausente ou "0";
+#   - documento sem kind reprova (um kustomization.yaml colado num manifesto).
+# A lista branca de NOMES de arquivo (deploy/Kustomization, Chart.yaml, oculto,
+# subdiretório) fica em policy/tree/tree.rego, sobre git ls-tree.
 # Fonte única: policy/data/g9.json (carregado com conftest --data policy/data);
 # a tabela do G9 em docs/gates.md é gerada do mesmo arquivo.
 package main
@@ -64,7 +69,25 @@ free_paths(doc) := {concat("/", array.concat(sp, [k, sprintf("%d", [i]), f])) |
 	some f in free_container_fields
 }
 
-masked(doc) := json.remove(doc, free_paths(doc))
+# FAULT_RATE pode ficar ausente ou "0" na main: a entrada {name: FAULT_RATE,
+# value: "0"} sai do env dos DOIS lados antes de comparar. Qualquer outro valor
+# continua no env e reprova (aqui e na regra própria do FAULT_RATE abaixo).
+fault_env_ok(e) if {
+	is_object(e)
+	object.keys(e) == {"name", "value"}
+	e.name == data.g9.fault_rate.env
+	e.value in data.g9.fault_rate.allowed
+}
+
+env_ops(doc) := [{"op": "replace", "path": concat("/", array.concat([""], array.concat(sp, [k, sprintf("%d", [i]), "env"]))), "value": [e | some e in c.env; not fault_env_ok(e)]} |
+	some sp in pod_spec_paths
+	some k in ["containers", "initContainers"]
+	some i, c in object.get(doc, array.concat(sp, [k]), [])
+	is_object(c)
+	is_array(c.env)
+]
+
+masked(doc) := json.patch(json.remove(doc, free_paths(doc)), env_ops(doc))
 
 deny contains msg if {
 	want := deploy_canon[doc_key]
@@ -72,71 +95,13 @@ deny contains msg if {
 	msg := m
 }
 
-# ---------------------------------------------------------------- campos livres
-
-free_containers contains c if {
-	deploy_canon[doc_key]
-	some c in containers
-	is_object(c)
-}
-
-res_max := g9.free_fields.resources_max
-
-qty(kind, v) := units.parse(sprintf("%v", [v])) if kind == "cpu"
-
-qty(kind, v) := units.parse_bytes(sprintf("%v", [v])) if kind == "memory"
-
-resources_ok(r) if {
-	is_object(r)
-	object.keys(r) == {"requests", "limits"}
-	object.keys(r.requests) == {"cpu", "memory"}
-	object.keys(r.limits) == {"cpu", "memory"}
-	every k in ["cpu", "memory"] {
-		req := qty(k, r.requests[k])
-		lim := qty(k, r.limits[k])
-		req > 0
-		req <= lim
-		lim <= qty(k, res_max[k])
-	}
-}
-
+# YAML sem kind: o Argo CD não aplicaria como recurso, mas o G7 não pode deixar
+# passar algo que ele não sabe o que é (ex.: um kustomization.yaml sem apiVersion)
 deny contains msg if {
-	some c in free_containers
-	not resources_ok(object.get(c, "resources", null))
-	msg := sprintf("%s: container %q com resources %s; campo livre só com requests e limits de cpu e memory, 0 < requests <= limits <= %v (lista branca: policy/data/g9.json free_fields; %s)", [doc_key, c.name, json.marshal(object.get(c, "resources", null)), res_max, motivo_fonte])
-}
-
-# env: livre (variáveis do app), exceto FAULT_RATE (regras abaixo); só uma lista de {name, value|valueFrom}
-deny contains msg if {
-	some c in free_containers
-	env := object.get(c, "env", [])
-	not is_array(env)
-	msg := sprintf("%s: container %q com env que não é lista (%s)", [doc_key, c.name, motivo_fonte])
-}
-
-deny contains msg if {
-	some c in free_containers
-	some e in object.get(c, "env", [])
-	not env_entry_ok(e)
-	msg := sprintf("%s: container %q com item de env fora do formato {name, value} ou {name, valueFrom}: %s (%s)", [doc_key, c.name, json.marshal(e), motivo_fonte])
-}
-
-env_entry_ok(e) if {
-	is_object(e)
-	is_string(e.name)
-	object.keys(e) == {"name", "value"}
-}
-
-env_entry_ok(e) if {
-	is_object(e)
-	is_string(e.name)
-	object.keys(e) == {"name", "valueFrom"}
-}
-
-env_entry_ok(e) if {
-	is_object(e)
-	is_string(e.name)
-	object.keys(e) == {"name"}
+	count(deploy_canon) > 0
+	is_object(input)
+	not is_string(object.get(input, "kind", null))
+	msg := sprintf("documento sem kind (chaves %v): só os documentos de policy/data/g9.json e policy/data/argocd.json são aceitos (%s; %s)", [sort(object.keys(input)), motivo_g9, motivo_fonte])
 }
 
 # ---------------------------------------------------------------- FAULT_RATE
