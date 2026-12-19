@@ -622,7 +622,7 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 | Item | Valor canônico |
 |---|---|
 | Critério do G9 | taxa de erro do canary **vista pelo cliente (loadgen)** <= 5% **e** divergência app x loadgen <= 5 p.p. **e** `/healthz` = `ok`, em cada análise |
-| Medidor externo (loadgen) | imagem `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:24f75512c02fd8faecc563eff93916bc9e0b2f6076560665b7844f7aec973a1e` (fixada por digest; campo **não** livre); fonte `loadgen/` com checksum `sha256:834fe8078ac45a1d6392cad3f24b668182fed4d9557c3b6606885484d1de4648`; alvos `shared=http://web/,canary=http://web-canary/`; métricas na porta 9102 |
+| Medidor externo (loadgen) | imagem `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:88c015e7db55d7073c2b35179a6a47e5c7702da37c09a2ff89bc3314b46983a2` (fixada por digest; campo **não** livre); fonte `loadgen/` com checksum `sha256:834fe8078ac45a1d6392cad3f24b668182fed4d9557c3b6606885484d1de4648`; alvos `shared=http://web/,canary=http://web-canary/`; métricas na porta 9102 |
 | Comparação | **igualdade estrita** de cada documento de `deploy/` com `manifests` (`AnalysisTemplate/canary-health`, `Rollout/web`, `Deployment/loadgen`, `Service/web`, `Service/web-stable`, `Service/web-canary`); campo a mais, a menos ou diferente reprova; documento fora da lista reprova |
 | Campos livres (lista branca) | só em `Rollout/web`, em cada container: só `image`; `resources` e `env` iguais ao canônico (FAULT_RATE pode ficar ausente) |
 | Arquivos (lista branca de nomes) | `deploy/` = `analysis-template.yaml`, `loadgen.yaml`, `rollout.yaml`, `services.yaml`; `argocd/` = `application.yaml`, `project.yaml`, `release-signing-key.asc`; `cluster/` = `values-argocd.yaml`, `values-prometheus.yaml`, `values-rollouts.yaml`; `loadgen/` = `Dockerfile`, `loadgen.js`; qualquer outro arquivo reprova (árvore do git) |
@@ -735,8 +735,9 @@ em seguida, e a prova de limpeza é `git diff <antes> <depois do revert>` **vazi
 
 0. **Publicar o medidor** (pré-requisito, PR desta correção): o `loadgen-image.yml` roda no PR, publica
    `ghcr.io/thallesdaniell/esteira-agentica-loadgen` com o rótulo da fonte e falha pedindo a fixação; o dono roda
-   `node scripts/loadgen-pin.js pin --image <ref@digest>` e commita no PR (o digest local de
-   `policy/data/g9.json` é só candidato). Com o digest publicado o `loadgen-image.yml` fica verde e o G7 passa.
+   `node scripts/loadgen-pin.js pin --image <ref@digest>` e commita no PR. Feito no PR #25: o run
+   [50499558633](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50499558633) passou no G8 e
+   publicou `sha256:88c015e7…` (rótulo `esteira.loadgen.source` = `sha256:834fe807…`), fixado no canônico.
 1. **Release normal verde com o G10 rodando** (merge do PR): `release` com `G10 = pass` (log do job `g10` com
    `passo 1 #1: loadgen X% | app Y% | divergência Z p.p.` na fase `FAULT_RATE=0.5` e o canary sadio a 100%),
    `promote` assinado, `e2e` canary `Synced + Healthy` e `G9.json` com `g9.pairs` (loadgen x app ~0%).
