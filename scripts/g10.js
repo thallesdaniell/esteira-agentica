@@ -5,7 +5,7 @@
  * CLI do G10 (prova de comportamento do G9). Usado por scripts/g10.sh.
  *
  *   node scripts/g10.js plan --base <sha|''> --changed-file <arq> [--force] [--unreachable]
- *   node scripts/g10.js render --dir <pacote renderizado>/deploy --image <ref> --fault <0.5> --phase <nome> --out <arq.json>
+ *   node scripts/g10.js render --dir <pacote renderizado>/deploy --image <ref> [--loadgen-image <ref local>] --fault <0.5> --phase <nome> --out <arq.json>
  *   node scripts/g10.js phase --runs <analysisruns.json> --since <ISO> --outcome <aborted|promoted|timeout> [--rolled-back 1] --out <arq.json>
  *   node scripts/g10.js report --plan <plan.json> [--fault <fase.json> --ok <fase.json>] --fault-rate 0.5 [--skip-g7 1] [--image ref] [--package-sha sha256:...] --started <ISO>
  */
@@ -42,7 +42,7 @@ if (cmd === 'plan') {
     if (r.status !== 0) throw new Error(`conftest parse ${f}: ${r.stderr}`);
     docs.push(...g10.docsOf(JSON.parse(r.stdout)));
   }
-  const items = g10.render(docs, { image: arg('image'), faultRate: arg('fault', '0'), phase: arg('phase', 'g10') });
+  const items = g10.render(docs, { image: arg('image'), faultRate: arg('fault', '0'), phase: arg('phase', 'g10'), loadgenImage: arg('loadgen-image', '') || null });
   fs.writeFileSync(arg('out'), JSON.stringify({ apiVersion: 'v1', kind: 'List', items }, null, 2) + '\n');
 } else if (cmd === 'phase') {
   const since = arg('since');
@@ -50,15 +50,18 @@ if (cmd === 'plan') {
   const runs = items.filter((r) => Date.parse(r.metadata.creationTimestamp) >= Date.parse(since));
   const outcome = arg('outcome');
   const s = summarizeAnalysisRuns(runs, { outcome: outcome === 'promoted' ? 'success' : 'failure' });
-  const out = { outcome, rolled_back: arg('rolled-back') === '1', max_error_rate: s.value, analysis: s.display, analysis_errors: s.errors, steps: s.steps, since };
+  const out = { outcome, rolled_back: arg('rolled-back') === '1', max_error_rate: s.value, max_divergence: s.max_divergence, analysis: s.display, analysis_errors: s.errors, pairs: s.pairs, steps: s.steps, since };
   fs.writeFileSync(arg('out'), JSON.stringify(out, null, 2) + '\n');
   console.log(`fase ${arg('phase', '')}: ${outcome}${out.rolled_back ? ' + rollback' : ''}; ${s.display}`);
+  // correção 5: lado a lado, o erro medido pelo loadgen (cliente) e o informado pelo app
+  for (const line of s.side_by_side) console.log(`  ${line}`);
 } else if (cmd === 'report') {
   const planResult = readJson(arg('plan'));
   const fault = readJson(arg('fault'));
   const ok = readJson(arg('ok'));
   const faultRate = arg('fault-rate', '0.5');
-  const result = planResult.run ? g10.verdict({ fault, ok, faultRate }) : g10.skipped(planResult);
+  // correção 5: sem skip; o G10 sempre dá veredito (sem as fases = fail)
+  const result = g10.verdict({ fault, ok, faultRate });
   const now = new Date().toISOString();
   const ctx = runContext(process.env, { stage: 'release', image: arg('image', null) || null });
   const report = buildReport({

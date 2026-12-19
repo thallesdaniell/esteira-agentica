@@ -28,6 +28,12 @@ test('pinImages troca placeholder e digest antigo e aponta linhas estranhas', ()
   assert.equal(r.count, 2);
   assert.deepEqual(r.stray, []);
   assert.equal(r.text.split(ref).length, 3);
+  const lg = `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:${'c'.repeat(64)}`;
+  const withLoadgen = pinImages(`${yaml}\n  image: ${lg}\n`, ref, { allowed: [lg] });
+  assert.equal(withLoadgen.count, 2, 'a imagem do loadgen não é trocada');
+  assert.deepEqual(withLoadgen.stray, []);
+  assert.ok(withLoadgen.text.includes(lg));
+  assert.deepEqual(pinImages(`  image: ${lg}\n`, ref).stray, [lg], 'sem allowed a imagem do loadgen é estranha');
   const bad = pinImages('  image: curlimages/curl:8.11.1\n', ref);
   assert.deepEqual(bad.stray, ['curlimages/curl:8.11.1']);
   assert.equal(bad.count, 0);
@@ -50,14 +56,16 @@ test('verifyGateReports exige G1-G8 aprovados, do mesmo SHA e do mesmo run', () 
   assert.equal(verifyGateReports(allPass(), { sha: SHA, runId: 7 }).gates.W1, 'warn');
 });
 
-test('verifyGateReports: G10 é obrigatório, pode vir skip (diff sem configuração), nunca fail', () => {
+test('verifyGateReports: G10 é obrigatório e precisa PASSAR (skip não vale desde a correção 5), nunca fail', () => {
   const noG10 = verifyGateReports(allPass().filter((r) => r.gate !== 'G10'), { sha: SHA, runId: 7 });
   assert.deepEqual(noG10.errors, ['G10: relatório ausente']);
+  // revalidação 4: d91e2d5 (só código do app) teve G10 skip e foi promovido
   const skip = verifyGateReports(allPass().map((r) => (r.gate === 'G10' ? { ...r, status: 'skip' } : r)), { sha: SHA, runId: 7 });
-  assert.equal(skip.ok, true);
+  assert.equal(skip.ok, false);
+  assert.match(skip.errors.join(), /G10: status skip \(bloqueante\)/);
   const fail = verifyGateReports(allPass().map((r) => (r.gate === 'G10' ? { ...r, status: 'fail' } : r)), { sha: SHA, runId: 7 });
   assert.match(fail.errors.join(), /G10: status fail \(bloqueante\)/);
-  // skip só vale para o G10: G7 skip continua bloqueando
+  // G7 skip também bloqueia
   const g7skip = verifyGateReports(allPass().map((r) => (r.gate === 'G7' ? { ...r, status: 'skip' } : r)), { sha: SHA, runId: 7 });
   assert.match(g7skip.errors.join(), /G7: status skip/);
 });

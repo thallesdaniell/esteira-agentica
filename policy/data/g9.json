@@ -2,6 +2,7 @@
   "g9": {
     "_comment": "FONTE ÚNICA dos valores canônicos de deploy/ (G7 por igualdade estrita, tabela do G9 em docs/gates.md, G10, renderizador do pacote em scripts/lib/render.js). tree_whitelist: os ÚNICOS arquivos permitidos em deploy/, argocd/ e cluster/ (conferido sobre git ls-tree; deploy/ = o pacote renderizado que vai ao cluster, e o include da Application). Cada documento de deploy/ precisa ser IGUAL ao de manifests (depois de normalizar o YAML: ordem de chaves, 3 == \"3\", espaços da consulta Prometheus, FAULT_RATE ausente ou \"0\"); só os campos de free_fields podem variar. Documento fora de manifests ou sem kind reprova. Mudar algo aqui é mudar o critério do G9: exige revisão do dono (CODEOWNERS).",
     "max_error_rate": 0.05,
+    "max_divergence": 0.05,
     "min_count": 3,
     "max_pause_seconds": 60,
     "fault_rate": {
@@ -11,13 +12,16 @@
       ]
     },
     "free_fields": {
-      "_comment": "Lista branca explícita: em cada container dos workloads de manifests, só image (digest do app, policy/workloads.rego) pode diferir do canônico. resources e env são comparados por igualdade estrita desde a correção 4 (NODE_OPTIONS, PORT ou TARGET_URL diferentes reprovam); FAULT_RATE pode ficar ausente ou \"0\".",
+      "_comment": "Lista branca explícita: só nos documentos de free_fields.docs (o Rollout do app) e só os campos de container_fields (image: digest do app, policy/workloads.rego) podem diferir do canônico. O loadgen NÃO tem campo livre desde a correção 5: a imagem dele é o digest de loadgen.image, comparado por igualdade estrita. resources e env são comparados por igualdade estrita desde a correção 4 (NODE_OPTIONS, PORT ou TARGETS diferentes reprovam); FAULT_RATE pode ficar ausente ou \"0\".",
       "container_fields": [
         "image"
+      ],
+      "docs": [
+        "Rollout/web"
       ]
     },
     "tree_whitelist": {
-      "_comment": "Nomes exatos (git ls-tree -r) em cada diretório; qualquer outro arquivo, de qualquer extensão, sem extensão, oculto, em subdiretório, link simbólico ou submódulo reprova o G7 (policy/tree/tree.rego). deploy/ é também o include da Application (argocd/application.yaml, source.directory).",
+      "_comment": "Nomes exatos (git ls-tree -r) em cada diretório (loadgen/ = fonte da imagem do medidor externo, correção 5); qualquer outro arquivo, de qualquer extensão, sem extensão, oculto, em subdiretório, link simbólico ou submódulo reprova o G7 (policy/tree/tree.rego). deploy/ é também o include da Application (argocd/application.yaml, source.directory).",
       "deploy": [
         "analysis-template.yaml",
         "loadgen.yaml",
@@ -33,6 +37,10 @@
         "values-argocd.yaml",
         "values-prometheus.yaml",
         "values-rollouts.yaml"
+      ],
+      "loadgen": [
+        "Dockerfile",
+        "loadgen.js"
       ]
     },
     "manifests": {
@@ -59,10 +67,25 @@
               "provider": {
                 "prometheus": {
                   "address": "http://prometheus-server.monitoring.svc.cluster.local",
-                  "query": "(sum(rate(http_errors_total{namespace=\"sandbox\",app=\"web\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s])) or vector(0)) / sum(rate(http_requests_total{namespace=\"sandbox\",app=\"web\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s]))"
+                  "query": "(sum(rate(loadgen_errors_total{namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"}[30s]))"
                 }
               },
               "successCondition": "result[0] <= 0.05"
+            },
+            {
+              "consecutiveErrorLimit": 3,
+              "count": 3,
+              "failureLimit": 0,
+              "initialDelay": "20s",
+              "interval": "10s",
+              "name": "app-divergence",
+              "provider": {
+                "prometheus": {
+                  "address": "http://prometheus-server.monitoring.svc.cluster.local",
+                  "query": "((sum(rate(http_errors_total{namespace=\"sandbox\",app=\"web\",route=\"/\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s])) or vector(0)) / sum(rate(http_requests_total{namespace=\"sandbox\",app=\"web\",route=\"/\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s]))) - ((sum(rate(loadgen_errors_total{namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"}[30s])))"
+                }
+              },
+              "successCondition": "result[0] >= -0.05 && result[0] <= 0.05"
             },
             {
               "count": 3,
@@ -280,6 +303,11 @@
           },
           "template": {
             "metadata": {
+              "annotations": {
+                "prometheus.io/path": "/metrics",
+                "prometheus.io/port": "9102",
+                "prometheus.io/scrape": "true"
+              },
               "labels": {
                 "app": "loadgen"
               }
@@ -287,18 +315,25 @@
             "spec": {
               "containers": [
                 {
-                  "args": [
-                    "src/loadgen.js"
-                  ],
                   "env": [
                     {
-                      "name": "TARGET_URL",
-                      "value": "http://web/"
+                      "name": "TARGETS",
+                      "value": "shared=http://web/,canary=http://web-canary/"
+                    },
+                    {
+                      "name": "METRICS_PORT",
+                      "value": "9102"
                     }
                   ],
-                  "image": "ghcr.io/thallesdaniell/esteira-agentica@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:88c015e7db55d7073c2b35179a6a47e5c7702da37c09a2ff89bc3314b46983a2",
                   "imagePullPolicy": "IfNotPresent",
                   "name": "loadgen",
+                  "ports": [
+                    {
+                      "containerPort": 9102,
+                      "name": "metrics"
+                    }
+                  ],
                   "resources": {
                     "limits": {
                       "cpu": "200m",
@@ -395,6 +430,13 @@
           }
         }
       }
+    },
+    "loadgen": {
+      "_comment": "Medidor EXTERNO do G9 (correção 5): imagem própria do loadgen, fixada por digest; source_sha256 = checksum da fonte em loadgen/ ((cd loadgen && sha256sum Dockerfile loadgen.js) | sha256sum), conferido pelo G7 contra a árvore do commit e pelo G10/loadgen-image.yml contra o rótulo esteira.loadgen.source da imagem. Mudar o loadgen = mudar este bloco (CODEOWNERS). Atualize com: node scripts/loadgen-pin.js --image <ref@sha256>.",
+      "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:88c015e7db55d7073c2b35179a6a47e5c7702da37c09a2ff89bc3314b46983a2",
+      "source_dir": "loadgen",
+      "source_sha256": "sha256:834fe8078ac45a1d6392cad3f24b668182fed4d9557c3b6606885484d1de4648",
+      "metrics_port": 9102
     }
   }
 }

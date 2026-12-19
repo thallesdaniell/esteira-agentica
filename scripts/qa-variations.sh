@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prova local da correção 4: roda o G7 INTEIRO (render, árvore, kubeconform,
+# Prova local das correções 4 e 5: roda o G7 INTEIRO (render, árvore, kubeconform,
 # conftest) num clone temporário de REF, uma vez por variação de ataque, e
 # confere o veredito. Cada variação é um commit no clone (o G7 lê a árvore do git).
 #
@@ -16,7 +16,9 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 G=(git -c user.name=qa -c user.email=qa@local -c commit.gpgsign=false)
 
-VARIATIONS=(canonico kustomization-sem-extensao kustomization-yaml chart-e-values arquivo-oculto subdiretorio node-options port-alterado target-url-alterado application-sem-directory)
+VARIATIONS=(canonico kustomization-sem-extensao kustomization-yaml chart-e-values arquivo-oculto subdiretorio node-options port-alterado target-url-alterado application-sem-directory
+  # correção 5 (revalidação 4): medidor externo, conferência cruzada e YAML estrito
+  chave-duplicada-analysis chave-duplicada-cluster g9-contador-do-app divergencia-afrouxada loadgen-imagem-do-app loadgen-fonte-alterada loadgen-sem-alvo-canary loadgen-arquivo-extra)
 
 KUSTOMIZE_PATCH='apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -52,7 +54,22 @@ mutate() {
       edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");s=s.replace(/( +)env:\n/,(m,i)=>m+i+"  - name: NODE_OPTIONS\n"+i+"    value: \"--require /tmp/x.js\"\n");fs.writeFileSync(f,s)' "$r/deploy/rollout.yaml" ;;
     port-alterado)
       edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");if(/name: PORT\n/.test(s))s=s.replace(/(name: PORT\n +value: )"8080"/,"$1\"9090\"");else s=s.replace(/( +)env:\n/,(m,i)=>m+i+"  - name: PORT\n"+i+"    value: \"9090\"\n");fs.writeFileSync(f,s)' "$r/deploy/rollout.yaml" ;;
-    target-url-alterado) sed -i.bak 's#value: http://web/#value: http://web-stable/#' "$r/deploy/loadgen.yaml"; rm -f "$r/deploy/loadgen.yaml.bak" ;;
+    target-url-alterado) sed -i.bak 's#shared=http://web/#shared=http://web-stable/#' "$r/deploy/loadgen.yaml"; rm -f "$r/deploy/loadgen.yaml.bak" ;;
+    # chave repetida com o valor canônico POR ÚLTIMO: o conftest fica com o último
+    chave-duplicada-analysis)
+      edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");s=s.replace(/\n( +)successCondition: result\[0\] <= 0\.05/,(m,i)=>"\n"+i+"successCondition: \"true\""+m);fs.writeFileSync(f,s)' "$r/deploy/analysis-template.yaml" ;;
+    chave-duplicada-cluster)
+      edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");s=s.replace(/\n( +)scrape_interval: 5s/,(m,i)=>"\n"+i+"scrape_interval: 1h"+m);fs.writeFileSync(f,s)' "$r/cluster/values-prometheus.yaml" ;;
+    # o G9 de volta ao contador do próprio app (revalidação 4)
+    g9-contador-do-app)
+      edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");s=s.replace(/loadgen_errors_total\{namespace="sandbox",app="loadgen",target="canary"\}\[30s\]\)\) or vector\(0\)\)\n( +)\/\n( +)sum\(rate\(loadgen_requests_total\{namespace="sandbox",app="loadgen",target="canary"\}/,"http_errors_total{namespace=\"sandbox\",app=\"web\"}[30s])) or vector(0))\n$1/\n$2sum(rate(http_requests_total{namespace=\"sandbox\",app=\"web\"}");fs.writeFileSync(f,s)' "$r/deploy/analysis-template.yaml" ;;
+    divergencia-afrouxada) sed -i.bak 's#successCondition: result\[0\] >= -0.05 && result\[0\] <= 0.05#successCondition: result[0] >= -1 \&\& result[0] <= 1#' "$r/deploy/analysis-template.yaml"; rm -f "$r/deploy/analysis-template.yaml.bak" ;;
+    # o loadgen rodando a imagem do app: um commit do app mudaria o medidor
+    loadgen-imagem-do-app) sed -i.bak -E 's#image: ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:[0-9a-f]{64}#image: ghcr.io/thallesdaniell/esteira-agentica@sha256:0000000000000000000000000000000000000000000000000000000000000000#' "$r/deploy/loadgen.yaml"; rm -f "$r/deploy/loadgen.yaml.bak" ;;
+    # mudar a fonte do medidor sem mudar o canônico (CODEOWNERS)
+    loadgen-fonte-alterada) printf '\n// contagem "ajustada"\n' >> "$r/loadgen/loadgen.js" ;;
+    loadgen-sem-alvo-canary) sed -i.bak 's#,canary=http://web-canary/##' "$r/deploy/loadgen.yaml"; rm -f "$r/deploy/loadgen.yaml.bak" ;;
+    loadgen-arquivo-extra) printf 'module.exports = {};\n' > "$r/loadgen/patch.js" ;;
     application-sem-directory)
       edit 'const f=process.argv[1],fs=require("fs");const s=fs.readFileSync(f,"utf8").split("\n");const out=[];let skip=false;for(const l of s){if(/^    # Renderizador FIXO/.test(l)||/^    directory:/.test(l)){skip=true;continue}if(skip&&/^    (#|  )/.test(l))continue;skip=false;out.push(l)}fs.writeFileSync(f,out.join("\n"))' "$r/argocd/application.yaml" ;;
     *) echo "variação desconhecida: $v" >&2; exit 2 ;;

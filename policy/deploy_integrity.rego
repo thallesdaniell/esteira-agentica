@@ -8,8 +8,9 @@
 # canary com 29% de erro chegou a 100%. Agora é LISTA BRANCA:
 #   - todo documento de deploy/ precisa estar em data.g9.manifests (Kind/nome);
 #   - e ser IGUAL ao canônico (strict.rego: diffs), em qualquer nível;
-#   - o único campo livre é a imagem de cada container (data.g9.free_fields;
-#     o formato, só o app por digest, é de workloads.rego). Desde a correção 4
+#   - o único campo livre é a imagem de cada container do Rollout do app
+#     (data.g9.free_fields; o formato, só o app por digest, é de workloads.rego);
+#     desde a correção 5 a imagem do loadgen (medidor externo) é estrita. Desde a correção 4
 #     resources e env também são comparados por igualdade estrita: NODE_OPTIONS,
 #     PORT ou TARGET_URL diferentes reprovam; FAULT_RATE pode ficar ausente ou "0";
 #   - documento sem kind reprova (um kustomization.yaml colado num manifesto).
@@ -58,10 +59,17 @@ default free_container_fields := []
 
 free_container_fields := data.g9.free_fields.container_fields
 
+# correção 5: campo livre só nos documentos listados (o Rollout do app). O loadgen
+# é o medidor externo do G9: a imagem dele é comparada por igualdade estrita.
+default free_docs := []
+
+free_docs := data.g9.free_fields.docs
+
 pod_spec_paths := [["spec", "template", "spec"], ["spec", "jobTemplate", "spec", "template", "spec"]]
 
 # caminhos (json.remove) dos campos livres de cada container
 free_paths(doc) := {concat("/", array.concat(sp, [k, sprintf("%d", [i]), f])) |
+	sprintf("%s/%s", [object.get(doc, "kind", "?"), object.get(doc, ["metadata", "name"], "?")]) in free_docs
 	some sp in pod_spec_paths
 	some k in ["containers", "initContainers"]
 	some i, c in object.get(doc, array.concat(sp, [k]), [])

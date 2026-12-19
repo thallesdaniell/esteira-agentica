@@ -1,0 +1,113 @@
+# Imagem do loadgen: o MEDIDOR EXTERNO do G9 (correção 5 da Entrega 1).
+#
+# Separada da imagem do app (release.yml): um commit só do app não muda o
+# medidor. Fluxo para mudar o loadgen (área de CODEOWNERS):
+#   1. PR muda loadgen/ -> este workflow constrói a imagem com o rótulo
+#      esteira.loadgen.source = checksum de loadgen/ e roda o G8 (scan);
+#   2. se o digest fixado em policy/data/g9.json (loadgen.image) já tem esse
+#      rótulo, nada a publicar (verde); senão publica no GHCR e FALHA com o
+#      comando para fixar: node scripts/loadgen-pin.js pin --image <ref@digest>;
+#   3. o dono commita a fixação no mesmo PR; o G7 confere fonte = canônico e o
+#      G10 confere o rótulo da imagem fixada.
+# Sem chave de assinatura nem acesso a env/sandbox: só publica a imagem.
+name: loadgen-image
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'loadgen/**'
+      - 'policy/data/g9.json'
+      - '.github/workflows/loadgen-image.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'loadgen/**'
+      - 'policy/data/g9.json'
+      - '.github/workflows/loadgen-image.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: loadgen-image-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REPO: ghcr.io/${{ github.repository }}-loadgen
+
+jobs:
+  image:
+    name: loadgen (build + G8 + digest fixado)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GATE_STAGE: release
+      GATE_JOB_NAME: loadgen
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Fonte (checksum de loadgen/) e digest fixado no canônico
+        id: src
+        run: |
+          echo "source=$(node scripts/loadgen-pin.js source)" >> "$GITHUB_OUTPUT"
+          echo "pinned=$(node -e 'console.log(require("./policy/data/g9.json").g9.loadgen.image)')" >> "$GITHUB_OUTPUT"
+          echo "tag=${REPO,,}:src-$(node scripts/loadgen-pin.js source | cut -c8-19)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: O digest fixado já é desta fonte?
+        id: pinned
+        run: |
+          label="$(docker buildx imagetools inspect "${{ steps.src.outputs.pinned }}" --format '{{ index .Image.Config.Labels "esteira.loadgen.source" }}' 2>/dev/null || true)"
+          echo "label=$label"
+          if [[ "$label" == "${{ steps.src.outputs.source }}" ]]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+            echo "### loadgen: \`${{ steps.src.outputs.pinned }}\` = fonte \`${{ steps.src.outputs.source }}\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache das ferramentas dos gates
+        if: steps.pinned.outputs.ok != 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/esteira-tools
+          key: gate-tools-${{ runner.os }}-${{ hashFiles('scripts/install-tools.sh') }}
+      - if: steps.pinned.outputs.ok != 'true'
+        run: scripts/install-tools.sh trivy syft
+      - name: Build
+        if: steps.pinned.outputs.ok != 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: loadgen
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          tags: ${{ steps.src.outputs.tag }}
+          build-args: LOADGEN_SOURCE=${{ steps.src.outputs.source }}
+      - name: G8 scan da imagem do loadgen
+        if: steps.pinned.outputs.ok != 'true'
+        run: node scripts/gate.js run G8 --stage release --image "${{ steps.src.outputs.tag }}" && node scripts/gate.js check --gates G8
+      - name: Publicar e pedir a fixação do digest
+        if: steps.pinned.outputs.ok != 'true'
+        run: |
+          docker push --quiet "${{ steps.src.outputs.tag }}"
+          digest="$(docker buildx imagetools inspect "${{ steps.src.outputs.tag }}" --format '{{json .Manifest}}' | jq -r .digest)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "digest inválido: $digest" >&2; exit 1; }
+          ref="${REPO,,}@$digest"
+          {
+            echo "### loadgen publicado: \`$ref\`"
+            echo "Fonte \`${{ steps.src.outputs.source }}\`. O canônico ainda fixa \`${{ steps.src.outputs.pinned }}\`."
+            echo "Fixe (área de CODEOWNERS): \`node scripts/loadgen-pin.js pin --image $ref\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error title=loadgen::imagem publicada $ref; fixe com: node scripts/loadgen-pin.js pin --image $ref"
+          exit 1

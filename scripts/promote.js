@@ -5,9 +5,9 @@
  * CLI do job promote (chamado por scripts/promote.sh):
  *
  *   node scripts/promote.js verify --sha <sha> --run-id <id> --dir <dir> [--dir <dir> ...]
- *       sai com 1 se faltar gate G1-G8 ou G10 (G10 pode ser skip), se algum não passou, ou se o relatório é de outro SHA/run
+ *       sai com 1 se faltar gate G1-G8 ou G10 (nenhum pode vir skip), se algum não passou, ou se o relatório é de outro SHA/run
  *   node scripts/promote.js pin --dir <deploy> --digest sha256:...
- *       troca a imagem do app em todo .yaml pelo digest publicado
+ *       troca a imagem do app em todo .yaml pelo digest publicado (a do loadgen, fixada no canônico, fica)
  *   node scripts/promote.js package --sha <sha> --rendered <render>/package.json --require <dir do G7> --dir <dir> [--dir ...]
  *       sai com 1 se o pacote renderizado agora não for o mesmo (checksum) que o G7 (obrigatório)
  *       e o G10 (se houver) registraram neste run em <dir>/package.json
@@ -82,10 +82,12 @@ function main() {
   if (command === 'pin') {
     const ref = digestRef(args.digest);
     const dir = args.dir[0];
+    // a imagem do medidor externo do G9 vem do canônico do commit promovido (o G7 já conferiu)
+    const loadgenImage = require('./lib/g9-canonical').loadCanonical().loadgen.image;
     let total = 0;
     for (const f of fs.readdirSync(dir).filter((x) => /\.ya?ml$/.test(x))) {
       const file = path.join(dir, f);
-      const { text, count, stray } = pinImages(fs.readFileSync(file, 'utf8'), ref);
+      const { text, count, stray } = pinImages(fs.readFileSync(file, 'utf8'), ref, { allowed: [loadgenImage] });
       if (stray.length) throw new Error(`${file}: imagem fora do padrão do app: ${stray.join(', ')}`);
       fs.writeFileSync(file, text);
       total += count;

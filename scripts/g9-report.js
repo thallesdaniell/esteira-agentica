@@ -40,8 +40,11 @@ const report = buildReport({
   logFile: path.join(REPORT_DIR, 'G9.log'),
 });
 report.analysis_steps = result.steps;
+// correção 5: cada medição com o erro visto pelo loadgen (cliente) e o informado pelo app, lado a lado
+report.g9 = { max_divergence: result.max_divergence, pairs: result.pairs };
 fs.mkdirSync(REPORT_DIR, { recursive: true });
 fs.writeFileSync(path.join(REPORT_DIR, 'G9.json'), JSON.stringify(report, null, 2) + '\n');
 fs.writeFileSync(path.join(REPORT_DIR, 'G9.log'), JSON.stringify(result.steps, null, 2) + '\n');
 console.log(`G9 ${report.status}: ${report.measured.display}`);
+for (const line of result.side_by_side) console.log(`  ${line}`);
 process.stdout.write(`G9_VALUE=${report.measured.value === null ? '' : report.measured.value}\n`);

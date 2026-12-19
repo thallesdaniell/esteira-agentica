@@ -141,3 +141,14 @@ test('markSimulated marca por prefixo de commit e por run_id, uma vez só (idemp
   assert.throws(() => markSimulated([], { commits: ['x'] }), /note/);
   assert.deepEqual(parseJsonl('{"a":1}\n\n{"b":2}\n'), [{ a: 1 }, { b: 2 }]);
 });
+
+test('markSimulated por deployment_id marca só o deploy, não os gates do mesmo run (0fb2abd, correção 5)', () => {
+  const deploy = { kind: 'deploy', commit: '0fb2abd6234e', run_id: 50401598844, deployment_id: 8676470297, status: 'success' };
+  const gate = { kind: 'gate', gate: 'G7', commit: '0fb2abd6234e', run_id: 50401598844, status: 'pass' };
+  const otherDeploy = { kind: 'deploy', commit: '0fb2abd6234e', run_id: 50402975515, deployment_id: 8676562507, status: 'success' };
+  const { records, marked } = markSimulated([deploy, gate, otherDeploy], { deploymentIds: ['8676470297'], note: 'qa-attack' });
+  assert.equal(marked, 1);
+  assert.deepEqual([records[0].simulated, records[0].note], [true, 'qa-attack']);
+  assert.equal(records[1], gate);
+  assert.equal(records[2], otherDeploy);
+});

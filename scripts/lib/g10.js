@@ -10,31 +10,51 @@
  * alterados no mesmo commit, ou um campo que a lista branca ainda não cobre), o
  * G10 ainda reprova a configuração neutralizada (defesa em profundidade).
  *
+ * Correção 5: roda em TODO release (antes pulava quando o diff era só código do
+ * app; d91e2d5 mostrou que código do app muda o que o G9 mede), com a imagem
+ * candidata, e na fase com falha confere que o app informa o erro que o loadgen
+ * (medidor externo) vê.
+ *
  * Lógica pura (testada em test/scripts/g10.test.js); scripts/g10.sh faz kind,
  * helm, kubectl e git, e scripts/g10.js é a CLI.
  */
 
-/** Caminhos que mudam o que o G9 mede ou o que é instalado no cluster. */
-const INFRA_PATHS = ['deploy/', 'cluster/', 'argocd/', 'policy/', 'scripts/bootstrap.sh', 'scripts/g10.sh', 'scripts/check-argocd.sh', 'scripts/render.js', 'scripts/lib/render.js'];
+/**
+ * Caminhos que mudam o que o G9 mede ou o que é instalado no cluster. Desde a
+ * correção 5 servem só de INFORMAÇÃO no G10.json (o G10 roda em todo release):
+ * o commit d91e2d5 mudou só src/metrics.js, o G10 foi pulado e um canary com 60%
+ * de 500 foi promovido. Código do app também muda o que o G9 mede.
+ */
+const INFRA_PATHS = ['deploy/', 'cluster/', 'argocd/', 'policy/', 'loadgen/', 'scripts/bootstrap.sh', 'scripts/g10.sh', 'scripts/check-argocd.sh', 'scripts/render.js', 'scripts/lib/render.js'];
 
 const APP_REF_RE = /^ghcr\.io\/thallesdaniell\/esteira-agentica(?:@sha256:[0-9a-f]{64}|:[\w.-]+)$/;
+const LOADGEN_REF_RE = /^ghcr\.io\/thallesdaniell\/esteira-agentica-loadgen(?:@sha256:[0-9a-f]{64}|:[\w.-]+)$/;
+// imagem do APP num container (o loadgen, esteira-agentica-loadgen, NÃO casa)
+const IS_APP_IMAGE = /^ghcr\.io\/thallesdaniell\/esteira-agentica(?:@|:)/;
 
 /**
- * Decide se o G10 roda. base = source_commit da última promoção assinada em
- * env/sandbox (promotion.json); changed = `git diff --name-only base HEAD`.
- * Sem base (nenhuma promoção assinada pela chave atual, diff impossível) roda:
- * na dúvida, prova.
+ * Na fase com falha o app precisa informar pelo menos esta fração do erro que o
+ * loadgen viu (medição com o maior erro do loadgen). Com FAULT_RATE 0.5 um app
+ * honesto informa ~50% (diferença só de amostragem, ~1-2 p.p.); o d91e2d5
+ * informava ~0%. Detecta instrumentação quebrada no RELEASE, antes do deploy.
+ */
+const MIN_APP_REPORT_RATIO = 0.5;
+
+/**
+ * O G10 roda SEMPRE (correção 5). `plan` só registra no G10.json a base (última
+ * promoção assinada) e quais arquivos de configuração o diff tocou.
  */
 function plan({ base, changed, force = false, baseReachable = true }) {
   const files = (changed || []).map((f) => f.trim()).filter(Boolean);
   const touched = files.filter((f) => INFRA_PATHS.some((p) => (p.endsWith('/') ? f.startsWith(p) : f === p)));
-  if (force) return { run: true, reason: 'G10_FORCE=1 (execução manual)', touched, base: base || null };
-  if (!base) return { run: true, reason: 'nenhuma promoção assinada pela chave atual em env/sandbox: sem base para o diff, o G10 roda', touched, base: null };
-  if (!baseReachable) return { run: true, reason: `commit da última promoção (${base}) fora do histórico local: sem diff confiável, o G10 roda`, touched, base };
-  if (touched.length === 0) {
-    return { run: false, reason: `diff desde a última promoção (${base.slice(0, 12)}) não toca ${INFRA_PATHS.join(', ')}: só código do app, G10 pulado`, touched, base };
-  }
-  return { run: true, reason: `diff desde a última promoção (${base.slice(0, 12)}) toca ${touched.length} arquivo(s) de configuração`, touched, base };
+  const why = force
+    ? 'G10_FORCE=1 (execução manual)'
+    : !base
+      ? 'sem promoção assinada pela chave atual em env/sandbox (sem base para o diff)'
+      : !baseReachable
+        ? `commit da última promoção (${base}) fora do histórico local`
+        : `diff desde a última promoção (${base.slice(0, 12)}): ${files.length} arquivo(s), ${touched.length} de configuração`;
+  return { run: true, reason: `G10 roda em todo release (correção 5: código do app também muda o que o G9 mede); ${why}`, touched, base: base || null };
 }
 
 /** Os documentos de um `conftest parse` (um objeto ou uma lista). */
@@ -48,18 +68,23 @@ function containersOf(doc) {
 
 /**
  * Prepara os documentos candidatos de deploy/ para o kind do G10: troca a imagem
- * do app pela imagem do teste e, no Rollout, fixa FAULT_RATE e G10_PHASE (a fase
+ * do APP pela imagem do teste e, no Rollout, fixa FAULT_RATE e G10_PHASE (a fase
  * muda o pod template; sem isso, voltar para FAULT_RATE 0 seria um rollback
- * instantâneo para a versão estável, sem canary). Todo o resto fica como está
- * no commit candidato: é ele que está sendo provado.
+ * instantâneo para a versão estável, sem canary). A imagem do loadgen (medidor
+ * externo) fica a do canônico; `loadgenImage` só troca por uma imagem LOCAL do
+ * loadgen (kind load, execução fora do Actions; g10.sh recusa no release).
+ * Todo o resto fica como está no commit candidato: é ele que está sendo provado.
  */
-function render(docs, { image, faultRate, phase }) {
+function render(docs, { image, faultRate, phase, loadgenImage = null }) {
   if (!APP_REF_RE.test(image || '')) throw new Error(`imagem do G10 inválida: ${image}`);
+  if (loadgenImage !== null && !LOADGEN_REF_RE.test(loadgenImage)) throw new Error(`imagem do loadgen do G10 inválida: ${loadgenImage}`);
   const out = JSON.parse(JSON.stringify(docs));
   let rollouts = 0;
   for (const doc of out) {
     for (const c of containersOf(doc)) {
-      if (typeof c.image === 'string' && c.image.startsWith('ghcr.io/thallesdaniell/esteira-agentica')) c.image = image;
+      if (typeof c.image !== 'string') continue;
+      if (IS_APP_IMAGE.test(c.image)) c.image = image;
+      else if (loadgenImage && LOADGEN_REF_RE.test(c.image)) c.image = loadgenImage;
     }
     if (doc.kind === 'Rollout') {
       rollouts++;
@@ -74,33 +99,50 @@ function render(docs, { image, faultRate, phase }) {
 }
 
 /**
+ * Conferência cruzada na fase com falha: na medição em que o loadgen viu mais
+ * erro, o app precisa ter informado pelo menos MIN_APP_REPORT_RATIO dele.
+ * pairs: [{ loadgen, app, divergence }] (scripts/lib/analysis.js).
+ */
+function crossCheck(pairs, faultRate) {
+  const measured = (pairs || []).filter((p) => typeof p.loadgen === 'number');
+  if (measured.length === 0) return `fase FAULT_RATE=${faultRate}: nenhuma medição do loadgen (o erro do G9 é medido de fora; sem medição não há prova)`;
+  const worst = measured.reduce((a, b) => (b.loadgen > a.loadgen ? b : a));
+  if (typeof worst.app !== 'number') {
+    return `fase FAULT_RATE=${faultRate}: o loadgen viu ${pct(worst.loadgen)} de erro e o app não informou nada (app-divergence sem medição): instrumentação do app ausente ou quebrada`;
+  }
+  if (worst.app < MIN_APP_REPORT_RATIO * worst.loadgen) {
+    return `fase FAULT_RATE=${faultRate}: o loadgen viu ${pct(worst.loadgen)} de erro e o app informou ${pct(worst.app)} (menos de ${MIN_APP_REPORT_RATIO * 100}% do visto pelo cliente): a instrumentação do app esconde erro (revalidação 4, d91e2d5)`;
+  }
+  return null;
+}
+
+/**
  * Veredito do G10 a partir das duas fases:
  *  fault: { outcome: aborted|promoted|timeout, rolled_back, max_error_rate }
  *  ok:    { outcome: promoted|aborted|timeout, max_error_rate }
  */
 function verdict({ fault, ok, faultRate }) {
   const errors = [];
+  const cross = fault && fault.outcome === 'aborted' ? crossCheck(fault.pairs, faultRate) : null;
   if (!fault || fault.outcome !== 'aborted') {
     errors.push(`fase FAULT_RATE=${faultRate}: o canary NÃO abortou (${fault ? fault.outcome : 'não executada'}${fault && fault.max_error_rate !== null && fault.max_error_rate !== undefined ? `, erro máx. medido ${pct(fault.max_error_rate)}` : ''}): o G9 desta configuração deixaria um canary com erro chegar a 100%`);
   } else if (!fault.rolled_back) {
     errors.push(`fase FAULT_RATE=${faultRate}: abortou, mas o rollback para a versão estável não foi confirmado`);
   }
+  if (cross) errors.push(cross);
   if (!ok || ok.outcome !== 'promoted') {
     errors.push(`fase FAULT_RATE=0: o canary sadio NÃO chegou a 100% (${ok ? ok.outcome : 'não executada'}): a configuração bloqueia qualquer deploy`);
   }
   const value = fault && typeof fault.max_error_rate === 'number' ? Number(fault.max_error_rate.toFixed(4)) : null;
   const status = errors.length === 0 ? 'pass' : 'fail';
+  const worst = fault && (fault.pairs || []).filter((p) => typeof p.loadgen === 'number').reduce((a, b) => (!a || b.loadgen > a.loadgen ? b : a), null);
   const display = [
-    `FAULT_RATE=${faultRate}: ${fault ? fault.outcome : '-'}${fault && fault.rolled_back ? ' + rollback' : ''} (erro máx. ${value === null ? 'sem dados' : pct(value)})`,
+    `FAULT_RATE=${faultRate}: ${fault ? fault.outcome : '-'}${fault && fault.rolled_back ? ' + rollback' : ''} (erro máx. ${value === null ? 'sem dados' : pct(value)}${worst ? `; loadgen ${pct(worst.loadgen)} x app ${typeof worst.app === 'number' ? pct(worst.app) : 'sem dados'}` : ''})`,
     `FAULT_RATE=0: ${ok ? ok.outcome : '-'}${ok && typeof ok.max_error_rate === 'number' ? ` (erro máx. ${pct(ok.max_error_rate)})` : ''}`,
   ].join('; ');
   return { status, value, display, errors };
 }
 
-function skipped(planResult) {
-  return { status: 'skip', value: null, display: planResult.reason, errors: [] };
-}
-
 const pct = (x) => `${(x * 100).toFixed(2)}%`;
 
-module.exports = { INFRA_PATHS, plan, render, verdict, skipped, docsOf };
+module.exports = { INFRA_PATHS, MIN_APP_REPORT_RATIO, plan, render, crossCheck, verdict, docsOf };

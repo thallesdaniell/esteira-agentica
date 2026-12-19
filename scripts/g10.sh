@@ -4,17 +4,20 @@
 # O G7 confere a FORMA da configuração (igualdade estrita com o canônico). O G10
 # prova que ela FUNCIONA, num kind efêmero com a configuração CANDIDATA (o
 # commit em avaliação):
-#   0. decide se roda: só quando o diff desde a última promoção assinada em
-#      env/sandbox (promotion.json -> source_commit) toca deploy/, cluster/,
-#      argocd/, policy/ ou o instalador. Mudança só de código do app: G10 skip.
+#   0. roda em TODO release (correção 5): o commit d91e2d5, só código do app,
+#      pulou o G10 e um canary com 60% de 500 foi promovido. O diff desde a última
+#      promoção assinada fica só registrado no G10.json (g10.trigger);
 #   1. scripts/bootstrap.sh com SKIP_ARGOCD=1: kind + Argo Rollouts + Prometheus
 #      com os values de cluster/ do candidato (check-argocd.sh confere antes);
 #   2. aplica o PACOTE renderizado do candidato (scripts/render.js: só os 4
 #      manifestos da lista branca, da árvore do git; o mesmo que o G7 validou e o
 #      promote grava, mesmo checksum; só imagem e env trocados) com FAULT_RATE=0:
 #      versão estável;
-#   3. FAULT_RATE=$G10_FAULT_RATE: o canary PRECISA abortar e voltar à estável;
+#   3. FAULT_RATE=$G10_FAULT_RATE: o canary PRECISA abortar e voltar à estável, e
+#      o app precisa informar pelo menos metade do erro que o loadgen (medidor
+#      externo) viu (conferência cruzada; d91e2d5 informava ~0%);
 #   4. FAULT_RATE=0 (nova revisão): o canary PRECISA chegar a 100%.
+#   O log de cada fase mostra lado a lado o erro medido pelo loadgen e o do app.
 #   Evidência: gates-report/G10.json (erro medido em cada fase, desfecho).
 #
 # Por que kubectl e não Argo CD: o G10 prova o G9 (Argo Rollouts + Prometheus +
@@ -27,7 +30,11 @@
 #   G10_IMAGE        imagem do app (ref por digest; no release, a que o job imagem
 #                    publicou). Vazio: G10_IMAGE_FROM=env usa a imagem da promoção
 #                    atual (promotion.json); senão constrói localmente e faz kind load.
-#   G10_FORCE=1      roda mesmo sem mudança de configuração (uso manual/local).
+#   G10_FORCE=1      só registra no G10.json que foi manual (o G10 roda sempre).
+#   G10_LOADGEN_IMAGE  imagem LOCAL do loadgen (kind load) no lugar do digest do
+#                    canônico; vazio + imagem do app local: constrói loadgen/
+#                    localmente. Recusado no Actions: lá o loadgen é o digest do
+#                    canônico, com o rótulo esteira.loadgen.source conferido.
 #   G10_SKIP_G7=1    defesa em profundidade: instala a configuração SEM conferir o
 #                    G7 (bootstrap SKIP_POLICY_CHECK=1), para provar que o G10
 #                    sozinho reprova uma configuração neutralizada. Nunca no release.
@@ -111,13 +118,6 @@ cat "$WORK/plan.json"
 SKIP_G7_FLAG=0; [[ "${G10_SKIP_G7:-0}" == "1" ]] && SKIP_G7_FLAG=1
 report() { node scripts/g10.js report --plan "$WORK/plan.json" --fault-rate "$FAULT" --skip-g7 "$SKIP_G7_FLAG" --image "${IMAGE:-}" --package-sha "$PACKAGE_SHA" --started "$STARTED" "$@"; }
 
-if [[ "$(node -e 'console.log(require(process.argv[1]).run)' "$WORK/plan.json")" != "true" ]]; then
-  log "G10 pulado: $(node -e 'console.log(require(process.argv[1]).reason)' "$WORK/plan.json")"
-  report
-  summary "### G10 (prova de comportamento do G9): pulado" "" "$(node -e 'console.log(require(process.argv[1]).reason)' "$WORK/plan.json")"
-  exit 0
-fi
-
 # ---------------------------------------------------------------- 1. imagem e cluster
 IMAGE="${G10_IMAGE:-}"
 LOCAL_IMAGE=0
@@ -132,6 +132,30 @@ if [[ -z "$IMAGE" ]]; then
   docker build --quiet -t "$IMAGE" --build-arg "GIT_SHA=$GATE_COMMIT" . >/dev/null
 fi
 
+# ---------------------------------------------------------------- loadgen (medidor externo)
+LOADGEN_CANON="$(node -e 'console.log(require("./scripts/lib/g9-canonical").loadCanonical().loadgen.image)')"
+LOADGEN_SOURCE="$(node -e 'console.log(require("./scripts/lib/g9-canonical").loadCanonical().loadgen.source_sha256)')"
+LOADGEN_IMAGE="${G10_LOADGEN_IMAGE:-}"
+if [[ -n "$LOADGEN_IMAGE" && "${GITHUB_ACTIONS:-}" == "true" ]]; then
+  echo "::error::G10_LOADGEN_IMAGE não é aceito no Actions: o medidor externo é o digest do canônico ($LOADGEN_CANON)" >&2; report; exit 1
+fi
+if [[ -z "$LOADGEN_IMAGE" && "$LOCAL_IMAGE" == "1" ]]; then
+  LOADGEN_IMAGE="ghcr.io/thallesdaniell/esteira-agentica-loadgen:g10-local"
+  log "construindo o loadgen local $LOADGEN_IMAGE (fonte $LOADGEN_SOURCE)"
+  docker build --quiet -t "$LOADGEN_IMAGE" --build-arg "LOADGEN_SOURCE=$LOADGEN_SOURCE" loadgen/ >/dev/null
+fi
+if [[ -z "$LOADGEN_IMAGE" ]]; then
+  # o medidor que vai ao cluster é o do canônico; o rótulo prova de que fonte ele veio
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${GHCR_USER:-x}" --password-stdin >/dev/null 2>&1 || true; fi
+  LABEL="$(docker buildx imagetools inspect "$LOADGEN_CANON" --format '{{ index .Image.Config.Labels "esteira.loadgen.source" }}' 2>/dev/null || true)"
+  if [[ "$LABEL" != "$LOADGEN_SOURCE" ]]; then
+    echo "::error::G10: imagem do loadgen $LOADGEN_CANON com rótulo esteira.loadgen.source='${LABEL:-<inacessível>}', esperado $LOADGEN_SOURCE (policy/data/g9.json)" >&2; report; exit 1
+  fi
+  log "loadgen: $LOADGEN_CANON (fonte $LABEL = canônico)"
+else
+  log "AVISO: loadgen LOCAL $LOADGEN_IMAGE no lugar de $LOADGEN_CANON (só fora do Actions)"
+fi
+
 if [[ "$SKIP_G7_FLAG" == "1" ]]; then
   log "AVISO: G10_SKIP_G7=1: a configuração NÃO passa pelo G7 antes de instalar (defesa em profundidade)"
 fi
@@ -139,12 +163,13 @@ kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME" || CREATED_CLUSTER=1
 SKIP_ARGOCD=1 SKIP_APP=1 SKIP_POLICY_CHECK="$SKIP_G7_FLAG" "$ROOT/scripts/bootstrap.sh"
 CREATED_CLUSTER=1
 if [[ "$LOCAL_IMAGE" == "1" ]]; then kind load docker-image "$IMAGE" --name "$CLUSTER_NAME" >/dev/null; fi
+if [[ -n "$LOADGEN_IMAGE" ]]; then kind load docker-image "$LOADGEN_IMAGE" --name "$CLUSTER_NAME" >/dev/null; fi
 ROLLOUTS_VERSION="$(helm -n argo-rollouts list -o json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log((JSON.parse(s)[0]||{}).app_version||"")}catch{console.log("")}})')"
 export ROLLOUTS_VERSION
 
 apply_phase() { # apply_phase <fault_rate> <fase>
   log "aplicando o pacote $PACKAGE_SHA (fase $2, FAULT_RATE=$1)"
-  node scripts/g10.js render --dir "$WORK/render/deploy" --image "$IMAGE" --fault "$1" --phase "$2" --out "$WORK/$2.json"
+  node scripts/g10.js render --dir "$WORK/render/deploy" --image "$IMAGE" --loadgen-image "$LOADGEN_IMAGE" --fault "$1" --phase "$2" --out "$WORK/$2.json"
   kubectl apply -n "$NS" -f "$WORK/$2.json" >/dev/null
 }
 rget() { kc get rollout web -o jsonpath="$1" 2>/dev/null || true; }

@@ -1,10 +1,12 @@
 package main
 
-# base: o Deployment canônico do gerador de carga (policy/data/g9.json), com um
-# digest qualquer; os testes daqui só mexem no que workloads.rego verifica.
+# base: o Rollout canônico do app (policy/data/g9.json), com um digest qualquer
+# (a imagem do app é o único campo livre); os testes daqui só mexem no que
+# workloads.rego verifica. Desde a correção 5 o Deployment/loadgen só aceita a
+# imagem do loadgen fixada no canônico: os testes dele ficam no fim do arquivo.
 canon_loadgen := data.g9.manifests["Deployment/loadgen"]
 
-base := json.patch(canon_loadgen, [{"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "ghcr.io/thallesdaniell/esteira-agentica@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}])
+base := json.patch(data.g9.manifests["Rollout/web"], [{"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "ghcr.io/thallesdaniell/esteira-agentica@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}])
 
 with_container(patch) := json.patch(base, [{"op": "replace", "path": "/spec/template/spec/containers/0", "value": object.union(base.spec.template.spec.containers[0], patch)}])
 
@@ -84,7 +86,7 @@ test_init_container_checked if {
 test_rollout_is_checked if {
 	inp := object.union(json.remove(base, ["spec/template/spec/securityContext", "spec/template/spec/containers/0/securityContext/runAsNonRoot"]), {"kind": "Rollout", "metadata": {"name": "x"}})
 	some msg in deny with input as inp
-	contains(msg, "Rollout/x: container \"loadgen\" sem runAsNonRoot")
+	contains(msg, "Rollout/x: container \"web\" sem runAsNonRoot")
 }
 
 test_bare_pod_checked if {
@@ -99,7 +101,7 @@ test_cronjob_checked if {
 	not denied_with(inp, "sem runAsNonRoot")
 	denied_with(inp, "CronJob/cj: recurso fora da lista branca")
 	inp2 := json.remove(inp, ["spec/jobTemplate/spec/template/spec/securityContext", "spec/jobTemplate/spec/template/spec/containers/0/securityContext/runAsNonRoot"])
-	denied_with(inp2, "CronJob/cj: container \"loadgen\" sem runAsNonRoot")
+	denied_with(inp2, "CronJob/cj: container \"web\" sem runAsNonRoot")
 }
 
 test_canonical_services_pass if {
@@ -117,4 +119,38 @@ test_missing_canonical_data_denied if {
 test_missing_argocd_data_denied if {
 	some msg in deny with input as base with data.argocd as null
 	contains(msg, "dados canônicos de argocd/ ausentes")
+}
+
+# ---------------------------------------------------------------- correção 5: medidor externo
+
+loadgen_with_image(img) := json.patch(canon_loadgen, [{"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": img}])
+
+test_loadgen_pinned_image_passes if {
+	count(deny) == 0 with input as canon_loadgen
+}
+
+test_loadgen_with_app_image_denied if {
+	# o "loadgen" rodando a imagem do app: um commit do app mudaria o medidor
+	inp := loadgen_with_image("ghcr.io/thallesdaniell/esteira-agentica@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	some msg in deny with input as inp
+	contains(msg, "imagem do loadgen fixada no canônico")
+}
+
+test_loadgen_other_digest_denied if {
+	inp := loadgen_with_image("ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:1111111111111111111111111111111111111111111111111111111111111111")
+	some msg in deny with input as inp
+	contains(msg, "imagem do loadgen fixada no canônico")
+}
+
+test_loadgen_tag_denied if {
+	inp := loadgen_with_image("ghcr.io/thallesdaniell/esteira-agentica-loadgen:latest")
+	some msg in deny with input as inp
+	contains(msg, "imagem do loadgen fixada no canônico")
+}
+
+test_loadgen_image_outside_loadgen_denied if {
+	# a imagem do loadgen no Rollout (ou em outro workload) não é a do app
+	inp := json.patch(base, [{"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": data.g9.loadgen.image}])
+	some msg in deny with input as inp
+	contains(msg, "esteira-agentica@sha256:<digest>")
 }
