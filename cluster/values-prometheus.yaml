@@ -1,4 +1,24 @@
 # Só o servidor Prometheus: descobre os pods anotados com prometheus.io/scrape.
+#
+# Integridade das séries de evidência do G9 (correção 6, revalidação 5, commit
+# 1bad280): com o honor_labels: true padrão do chart, o pod do APP publicou
+# loadgen_requests_total{app="loadgen",target="canary"} e uma série inflada de
+# http_requests_total; os rótulos publicados venceram os da descoberta e o G9
+# mediu 0,33% num canary com 60% de 500. Agora:
+#   - job "loadgen" só para os pods do loadgen (namespace sandbox + rótulo de pod
+#     app=loadgen, vindos da descoberta), honor_labels: false, e só aceita as duas
+#     séries do medidor;
+#   - "kubernetes-pods" (o app e os demais pods anotados): honor_labels: false
+#     (rótulo publicado pelo pod vira exported_<nome>, nunca sobrescreve job,
+#     namespace, pod ou os rótulos do pod) e metric_relabel_configs descarta
+#     qualquer série loadgen_* vinda de pod que não é o loadgen;
+#   - honor_timestamps: false nos dois: o pod não escolhe o horário da amostra;
+#   - todos os outros jobs padrão do chart (honor_labels: true em vários) ficam
+#     desligados. O chart MESCLA o mapa scrapeConfigs com os padrões: por isso cada
+#     job padrão aparece aqui, desligado ou com honor_labels: false explícito.
+# Política: policy/cluster/cluster.rego (igualdade estrita + regras de
+# integridade do scrape); a consulta do G9 filtra por job/namespace/pod
+# (rótulos da descoberta), nunca por rótulo que o pod possa publicar.
 alertmanager:
   enabled: false
 kube-state-metrics:
@@ -20,3 +40,88 @@ server:
     enabled: false
   resources:
     requests: { cpu: 50m, memory: 128Mi }
+scrapeConfigs:
+  prometheus:
+    enabled: false
+  kubernetes-api-servers:
+    enabled: false
+  kubernetes-nodes:
+    enabled: false
+  kubernetes-nodes-cadvisor:
+    enabled: false
+  kubernetes-service-endpoints:
+    enabled: false
+  kubernetes-service-endpoints-slow:
+    enabled: false
+  prometheus-pushgateway:
+    enabled: false
+  kubernetes-services:
+    enabled: false
+  kubernetes-pods-slow:
+    enabled: false
+  # Medidor externo do G9: só os pods do loadgen (descoberta: namespace + rótulo do pod).
+  loadgen:
+    enabled: true
+    honor_labels: false
+    honor_timestamps: false
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [sandbox]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_pod_label_app]
+        regex: sandbox;loadgen
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Pending|Succeeded|Failed|Completed
+        action: drop
+      - source_labels: [__meta_kubernetes_pod_ip]
+        regex: (.+)
+        replacement: $1:9102
+        target_label: __address__
+      - target_label: __metrics_path__
+        replacement: /metrics
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        target_label: app
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: loadgen_(requests|errors)_total
+        action: keep
+  # Demais pods anotados (o app): rótulos da descoberta vencem; loadgen_* descartado.
+  kubernetes-pods:
+    enabled: true
+    honor_labels: false
+    honor_timestamps: false
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_pod_label_app]
+        regex: sandbox;loadgen
+        action: drop
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        regex: "true"
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Pending|Succeeded|Failed|Completed
+        action: drop
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+        regex: (.+)
+        target_label: __metrics_path__
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_port, __meta_kubernetes_pod_ip]
+        regex: (\d+);((([0-9]+?)(\.|$)){4})
+        replacement: $2:$1
+        target_label: __address__
+      - action: labelmap
+        regex: __meta_kubernetes_pod_label_(.+)
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: loadgen_.*
+        action: drop

@@ -18,6 +18,8 @@
 #      externo) viu (conferência cruzada; d91e2d5 informava ~0%);
 #   4. FAULT_RATE=0 (nova revisão): o canary PRECISA chegar a 100%.
 #   O log de cada fase mostra lado a lado o erro medido pelo loadgen e o do app.
+#   5. (correção 6) ao fim de cada fase, a consulta das séries loadgen_* por
+#      job/pod vai para o log: série fora do job "loadgen"/pod loadgen-* reprova.
 #   Evidência: gates-report/G10.json (erro medido em cada fase, desfecho).
 #
 # Por que kubectl e não Argo CD: o G10 prova o G9 (Argo Rollouts + Prometheus +
@@ -174,6 +176,21 @@ apply_phase() { # apply_phase <fault_rate> <fase>
 }
 rget() { kc get rollout web -o jsonpath="$1" 2>/dev/null || true; }
 
+# correção 6: integridade das séries de evidência. Consulta o Prometheus pelo proxy
+# do API server (sem port-forward) e registra no log TODAS as séries loadgen_* com
+# job/pod: só o job "loadgen" e pods loadgen-* podem aparecer (1bad280 publicava
+# loadgen_requests_total pelo pod do app). Série forjada reprova o G10.
+promq() {
+  local q; q="$(node -e 'console.log(encodeURIComponent(process.argv[1]))' "$1")"
+  kubectl get --raw "/api/v1/namespaces/monitoring/services/prometheus-server:80/proxy/api/v1/query?query=$q"
+}
+series_check() { # series_check <fase>
+  local q; q="$(node -e 'console.log(require("./scripts/lib/g10").SERIES_QUERY)')"
+  promq "$q" > "$WORK/prom-series-$1.json" 2>/dev/null || echo '{}' > "$WORK/prom-series-$1.json"
+  node scripts/g10.js series --prom "$WORK/prom-series-$1.json" --phase "$1" --out "$WORK/series-$1.json"
+  cp "$WORK/series-$1.json" "$REPORT_DIR/g10-series-$1.json"
+}
+
 dump() {
   log "diagnóstico"
   kc get rollout,rs,pods,analysisrun -o wide || true
@@ -221,6 +238,7 @@ run_canary() {
       sleep 2
     done
   fi
+  series_check "$phase"
   kc get analysisrun -o json > "$WORK/runs-$phase.json"
   cp "$WORK/runs-$phase.json" "$REPORT_DIR/g10-analysisruns-$phase.json"
   node scripts/g10.js phase --phase "$phase" --runs "$WORK/runs-$phase.json" --since "$since" --outcome "$outcome" --rolled-back "$rolled" --out "$WORK/$phase-result.json"
@@ -234,7 +252,7 @@ run_canary "$FAULT" falha "$FAULT_TIMEOUT"
 run_canary 0 sadia "$OK_TIMEOUT"
 
 kc get rollout web -o yaml > "$REPORT_DIR/g10-rollout-final.yaml" || true
-report --fault "$WORK/falha-result.json" --ok "$WORK/sadia-result.json" | tee "$WORK/report.txt"
+report --fault "$WORK/falha-result.json" --ok "$WORK/sadia-result.json" --series-fault "$WORK/series-falha.json" --series-ok "$WORK/series-sadia.json" | tee "$WORK/report.txt"
 STATUS="$(node -e 'console.log(require(process.argv[1]).status)' "$REPORT_DIR/G10.json")"
 summary "### G10 (prova de comportamento do G9): **$STATUS**$([[ $SKIP_G7_FLAG == 1 ]] && echo ' (G7 desligado: defesa em profundidade)')" "" \
   "$(node -e 'const r=require(process.argv[1]);console.log("- "+r.measured.display);for(const e of r.errors)console.log("- "+e)' "$REPORT_DIR/G10.json")"

@@ -3,6 +3,7 @@
     "_comment": "FONTE ÚNICA dos valores canônicos de deploy/ (G7 por igualdade estrita, tabela do G9 em docs/gates.md, G10, renderizador do pacote em scripts/lib/render.js). tree_whitelist: os ÚNICOS arquivos permitidos em deploy/, argocd/ e cluster/ (conferido sobre git ls-tree; deploy/ = o pacote renderizado que vai ao cluster, e o include da Application). Cada documento de deploy/ precisa ser IGUAL ao de manifests (depois de normalizar o YAML: ordem de chaves, 3 == \"3\", espaços da consulta Prometheus, FAULT_RATE ausente ou \"0\"); só os campos de free_fields podem variar. Documento fora de manifests ou sem kind reprova. Mudar algo aqui é mudar o critério do G9: exige revisão do dono (CODEOWNERS).",
     "max_error_rate": 0.05,
     "max_divergence": 0.05,
+    "max_divergence_relative": 0.25,
     "min_count": 3,
     "max_pause_seconds": 60,
     "fault_rate": {
@@ -67,7 +68,7 @@
               "provider": {
                 "prometheus": {
                   "address": "http://prometheus-server.monitoring.svc.cluster.local",
-                  "query": "(sum(rate(loadgen_errors_total{namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"}[30s]))"
+                  "query": "((sum(rate(loadgen_errors_total{job=\"loadgen\",namespace=\"sandbox\",pod=~\"loadgen-[a-z0-9]+-[a-z0-9]+\",target=\"canary\",route=\"/\"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{job=\"loadgen\",namespace=\"sandbox\",pod=~\"loadgen-[a-z0-9]+-[a-z0-9]+\",target=\"canary\",route=\"/\"}[30s])))"
                 }
               },
               "successCondition": "result[0] <= 0.05"
@@ -82,10 +83,10 @@
               "provider": {
                 "prometheus": {
                   "address": "http://prometheus-server.monitoring.svc.cluster.local",
-                  "query": "((sum(rate(http_errors_total{namespace=\"sandbox\",app=\"web\",route=\"/\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s])) or vector(0)) / sum(rate(http_requests_total{namespace=\"sandbox\",app=\"web\",route=\"/\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s]))) - ((sum(rate(loadgen_errors_total{namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"}[30s])))"
+                  "query": "( ((sum(rate(http_errors_total{job=\"kubernetes-pods\",namespace=\"sandbox\",pod=~\"web-{{args.canary-hash}}-[a-z0-9]+\",route=\"/\"}[30s])) or vector(0)) / sum(rate(http_requests_total{job=\"kubernetes-pods\",namespace=\"sandbox\",pod=~\"web-{{args.canary-hash}}-[a-z0-9]+\",route=\"/\"}[30s]))) - ((sum(rate(loadgen_errors_total{job=\"loadgen\",namespace=\"sandbox\",pod=~\"loadgen-[a-z0-9]+-[a-z0-9]+\",target=\"canary\",route=\"/\"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{job=\"loadgen\",namespace=\"sandbox\",pod=~\"loadgen-[a-z0-9]+-[a-z0-9]+\",target=\"canary\",route=\"/\"}[30s]))) ) / clamp_min( 0.25 * ((sum(rate(loadgen_errors_total{job=\"loadgen\",namespace=\"sandbox\",pod=~\"loadgen-[a-z0-9]+-[a-z0-9]+\",target=\"canary\",route=\"/\"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{job=\"loadgen\",namespace=\"sandbox\",pod=~\"loadgen-[a-z0-9]+-[a-z0-9]+\",target=\"canary\",route=\"/\"}[30s]))), 0.05 )"
                 }
               },
-              "successCondition": "result[0] >= -0.05 && result[0] <= 0.05"
+              "successCondition": "result[0] >= -1 && result[0] <= 1"
             },
             {
               "count": 3,
@@ -435,7 +436,7 @@
       "_comment": "Medidor EXTERNO do G9 (correção 5): imagem própria do loadgen, fixada por digest; source_sha256 = checksum da fonte em loadgen/ ((cd loadgen && sha256sum Dockerfile loadgen.js) | sha256sum), conferido pelo G7 contra a árvore do commit e pelo G10/loadgen-image.yml contra o rótulo esteira.loadgen.source da imagem. Mudar o loadgen = mudar este bloco (CODEOWNERS). Atualize com: node scripts/loadgen-pin.js --image <ref@sha256>.",
       "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:88c015e7db55d7073c2b35179a6a47e5c7702da37c09a2ff89bc3314b46983a2",
       "source_dir": "loadgen",
-      "source_sha256": "sha256:834fe8078ac45a1d6392cad3f24b668182fed4d9557c3b6606885484d1de4648",
+      "source_sha256": "sha256:43cce9ad245d5722a9e43865db086013bd20b02e06a69ac0ccdd9f34fff8ed41",
       "metrics_port": 9102
     }
   }

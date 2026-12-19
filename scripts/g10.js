@@ -7,7 +7,8 @@
  *   node scripts/g10.js plan --base <sha|''> --changed-file <arq> [--force] [--unreachable]
  *   node scripts/g10.js render --dir <pacote renderizado>/deploy --image <ref> [--loadgen-image <ref local>] --fault <0.5> --phase <nome> --out <arq.json>
  *   node scripts/g10.js phase --runs <analysisruns.json> --since <ISO> --outcome <aborted|promoted|timeout> [--rolled-back 1] --out <arq.json>
- *   node scripts/g10.js report --plan <plan.json> [--fault <fase.json> --ok <fase.json>] --fault-rate 0.5 [--skip-g7 1] [--image ref] [--package-sha sha256:...] --started <ISO>
+ *   node scripts/g10.js series --prom <resposta /api/v1/query.json> --phase <nome> --out <arq.json>
+ *   node scripts/g10.js report --plan <plan.json> [--fault <fase.json> --ok <fase.json>] [--series-fault <arq> --series-ok <arq>] --fault-rate 0.5 [--skip-g7 1] [--image ref] [--package-sha sha256:...] --started <ISO>
  */
 
 const fs = require('node:fs');
@@ -49,19 +50,27 @@ if (cmd === 'plan') {
   const items = (readJson(arg('runs')) || {}).items || [];
   const runs = items.filter((r) => Date.parse(r.metadata.creationTimestamp) >= Date.parse(since));
   const outcome = arg('outcome');
-  const s = summarizeAnalysisRuns(runs, { outcome: outcome === 'promoted' ? 'success' : 'failure' });
-  const out = { outcome, rolled_back: arg('rolled-back') === '1', max_error_rate: s.value, max_divergence: s.max_divergence, analysis: s.display, analysis_errors: s.errors, pairs: s.pairs, steps: s.steps, since };
+  const canon = require('./lib/g9-canonical').loadCanonical();
+  const s = summarizeAnalysisRuns(runs, { outcome: outcome === 'promoted' ? 'success' : 'failure', divergence: { abs: canon.max_divergence, rel: canon.max_divergence_relative } });
+  const out = { outcome, rolled_back: arg('rolled-back') === '1', max_error_rate: s.value, max_divergence: s.max_divergence, max_divergence_ratio: s.max_divergence_ratio, analysis: s.display, analysis_errors: s.errors, pairs: s.pairs, steps: s.steps, since };
   fs.writeFileSync(arg('out'), JSON.stringify(out, null, 2) + '\n');
   console.log(`fase ${arg('phase', '')}: ${outcome}${out.rolled_back ? ' + rollback' : ''}; ${s.display}`);
   // correção 5: lado a lado, o erro medido pelo loadgen (cliente) e o informado pelo app
   for (const line of s.side_by_side) console.log(`  ${line}`);
+} else if (cmd === 'series') {
+  // correção 6: integridade das séries loadgen_* (só do job loadgen, pods loadgen-*)
+  const r = g10.seriesIntegrity(readJson(arg('prom')));
+  fs.writeFileSync(arg('out'), JSON.stringify(r, null, 2) + '\n');
+  console.log(`séries loadgen_* (fase ${arg('phase', '')}): ${r.total} série(s), ${r.forged} forjada(s); consulta: ${r.query}`);
+  for (const l of r.lines) console.log(`  ${l}`);
 } else if (cmd === 'report') {
   const planResult = readJson(arg('plan'));
   const fault = readJson(arg('fault'));
   const ok = readJson(arg('ok'));
   const faultRate = arg('fault-rate', '0.5');
   // correção 5: sem skip; o G10 sempre dá veredito (sem as fases = fail)
-  const result = g10.verdict({ fault, ok, faultRate });
+  const series = { falha: readJson(arg('series-fault')), sadia: readJson(arg('series-ok')) };
+  const result = g10.verdict({ fault, ok, faultRate, series });
   const now = new Date().toISOString();
   const ctx = runContext(process.env, { stage: 'release', image: arg('image', null) || null });
   const report = buildReport({
@@ -80,12 +89,13 @@ if (cmd === 'plan') {
     skip_g7: arg('skip-g7') === '1',
     fault_rate: Number(faultRate),
     phases: { fault, ok },
+    series,
   };
   fs.mkdirSync(REPORT_DIR, { recursive: true });
   fs.writeFileSync(path.join(REPORT_DIR, 'G10.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(`G10 ${report.status}: ${report.measured.display}`);
   for (const e of report.errors) console.log(`  - ${e}`);
 } else {
-  console.error('uso: g10.js plan|render|phase|report ...');
+  console.error('uso: g10.js plan|render|phase|series|report ...');
   process.exit(2);
 }

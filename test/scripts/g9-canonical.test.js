@@ -33,8 +33,10 @@ test('a tabela gerada traz o critério, a comparação estrita, os campos livres
   assert.match(t, /setWeight 20 → pause 10s → análise canary-health/);
   assert.match(t, /prometheus\.io\/scrape: "true"/);
   assert.match(t, /FAULT_RATE em deploy\/ \| ausente ou `0`/);
-  assert.match(c.criterionText(g9), /taxa de erro vista pelo loadgen .*<= 5%, divergência app x loadgen <= 5 p\.p\. .*20%, 50%, 100%/);
-  assert.match(t, /`result\[0\] >= -0\.05 && result\[0\] <= 0\.05`/);
+  assert.match(c.criterionText(g9), /taxa de erro vista pelo loadgen .*<= 5%, divergência app x loadgen dentro de max\(5 p\.p\., 25% do erro do loadgen\) .*20%, 50%, 100%/);
+  assert.match(t, /`result\[0\] >= -1 && result\[0\] <= 1`/);
+  assert.match(t, /tolerância max\(5 p\.p\., 25% do erro do loadgen\)/);
+  assert.match(t, /Integridade das séries \| .*job="loadgen".*honor_labels: false/);
   assert.match(t, /esteira-agentica-loadgen@sha256:[0-9a-f]{64}/);
 });
 
@@ -198,11 +200,18 @@ test('validateCanonical: app-divergence presente, coerente com max_divergence e 
   assert.match(c.validateCanonical(noDv).join(), /app-divergence ausente/);
   const loose = clone(g9);
   metricOf(loose, c.DIVERGENCE_METRIC).successCondition = 'true';
-  assert.match(c.validateCanonical(loose).join(), /não corresponde a max_divergence 0\.05/);
+  assert.match(c.validateCanonical(loose).join(), /successCondition "true" precisa ser "result\[0\] >= -1 && result\[0\] <= 1"/);
   const big = clone(g9);
   big.max_divergence = 0.5;
-  metricOf(big, c.DIVERGENCE_METRIC).successCondition = c.divergenceCondition(0.5);
   assert.match(c.validateCanonical(big).join(), /max_divergence 0\.5 \(precisa ser > 0 e <= max_error_rate/);
+  const rel = clone(g9);
+  rel.max_divergence_relative = 0.9;
+  assert.match(c.validateCanonical(rel).join(), /max_divergence_relative 0\.9/);
+  // canônico afrouxado só no número (0.25 -> 0.5 na consulta, sem mudar max_divergence_relative)
+  const qrel = clone(g9);
+  const pq = metricOf(qrel, c.DIVERGENCE_METRIC).provider.prometheus;
+  pq.query = pq.query.replace('clamp_min( 0.25 *', 'clamp_min( 0.5 *');
+  assert.match(c.validateCanonical(qrel).join(), /precisa terminar dividindo pela tolerância clamp_min\(0\.25/);
   const q = clone(g9);
   metricOf(q, c.DIVERGENCE_METRIC).provider.prometheus.query = 'vector(0)';
   assert.match(c.validateCanonical(q).join(), /precisa comparar http_errors_total/);
@@ -238,15 +247,48 @@ test('checkLoadgenSource: fonte do commit = canônico; diferente ou ausente repr
   assert.match(c.checkLoadgenSource(g9, {}).errors[0], /ausente/);
 });
 
-test('limite da divergência = 5 p.p. (decisão do CTO): aprova o ruído do G10 canônico, reprova d91e2d5', () => {
+test('correção 6: tolerância max(5 p.p., 25% do erro do loadgen): d91e2d5 reprova, incidente legítimo com 5 p.p. não reprova pela divergência', () => {
   assert.equal(g9.max_divergence, 0.05);
   assert.equal(g9.max_divergence, g9.max_error_rate);
+  assert.equal(g9.max_divergence_relative, 0.25);
+  // a mesma conta da consulta: (app - lg) / clamp_min(0.25 * lg, 0.05), condição em [-1, 1]
   const cond = metricOf(g9, c.DIVERGENCE_METRIC).successCondition;
-  const [lo, hi] = cond.match(/-?\d+(?:\.\d+)?/g).filter((x) => x !== '0').map(Number);
-  const passes = (d) => d >= lo && d <= hi;
-  assert.equal(passes(0.0185), true, 'G10 canônico: app 51,15% x loadgen 49,30%');
-  assert.equal(passes(-0.0185), true);
-  assert.equal(passes(0), true);
-  assert.equal(passes(-0.4593), false, 'd91e2d5: app 0,00% x loadgen 45,93%');
-  assert.equal(passes(0.0501), false);
+  assert.equal(cond, c.DIVERGENCE_CONDITION);
+  const ratio = (app, lg) => (app - lg) / c.divergenceTolerance(g9, lg);
+  const passes = (app, lg) => {
+    const r = ratio(app, lg);
+    return r >= -1 && r <= 1;
+  };
+  assert.equal(passes(0, 0.47), false, 'd91e2d5: loadgen 47% x app 0% => -4x a tolerância');
+  assert.equal(passes(0, 0.4593), false, 'd91e2d5 (prova da correção 5): loadgen 45,93% x app 0%');
+  assert.equal(passes(0.5, 0.55), true, 'incidente legítimo: loadgen 55% x app 50% (5 p.p.) => -0,36x');
+  assert.equal(passes(0.6, 0.55), true, 'incidente legítimo: loadgen 55% x app 60% (5 p.p.)');
+  assert.equal(passes(0.6486, 0.60), true, 'run 50505233477: 4,86 p.p. num incidente de ~60%');
+  assert.equal(passes(0.5115, 0.493), true, 'G10 canônico: app 51,15% x loadgen 49,30%');
+  assert.equal(passes(0, 0), true);
+  // erro baixo: vale o piso de 5 p.p.
+  assert.equal(passes(0.08, 0.02), false, 'loadgen 2% x app 8%: 6 p.p. > 5 p.p.');
+  assert.equal(passes(0, 0.04), true, 'subnotificação até 5 p.p. com erro baixo (o error-rate do loadgen reprova acima de 5%)');
+  // erro alto: a tolerância cresce, mas um app que informa menos de 3/4 do erro reprova
+  assert.equal(passes(0.4, 0.6), false, 'loadgen 60% x app 40%: 20 p.p. > 15 p.p.');
+});
+
+test('correção 6: integridade dos seletores do G9 (só job/namespace/pod da descoberta + target/route)', () => {
+  assert.deepEqual(c.selectorErrors('x', metricOf(g9, 'error-rate').provider.prometheus.query), []);
+  assert.deepEqual(c.selectorErrors('x', metricOf(g9, c.DIVERGENCE_METRIC).provider.prometheus.query), []);
+  // a consulta da correção 5 (app="loadgen", rollouts_pod_template_hash: rótulos que o pod podia publicar)
+  const old = '(sum(rate(loadgen_errors_total{namespace="sandbox",app="loadgen",target="canary"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{namespace="sandbox",app="loadgen",target="canary"}[30s]))';
+  assert.match(c.selectorErrors('error-rate', old).join(), /precisa filtrar exatamente por \{job="loadgen",namespace="sandbox",pod=~"loadgen-\[a-z0-9\]\+-\[a-z0-9\]\+",target="canary",route="\/"\}/);
+  const oldApp = 'sum(rate(http_requests_total{namespace="sandbox",app="web",route="/",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s]))';
+  assert.match(c.selectorErrors('app-divergence', oldApp).join(), /http_requests_total\{.*rollouts_pod_template_hash.*precisa filtrar exatamente por \{job="kubernetes-pods"/);
+  assert.match(c.selectorErrors('x', 'sum(rate(loadgen_requests_total[30s]))').join(), /toda série precisa de seletor/);
+  const x = clone(g9);
+  const p = metricOf(x, 'error-rate').provider.prometheus;
+  p.query = p.query.replaceAll('job="loadgen",', '');
+  assert.match(c.validateCanonical(x).join(), /error-rate: loadgen_errors_total\{namespace/);
+  const y = clone(g9);
+  const py = metricOf(y, c.DIVERGENCE_METRIC).provider.prometheus;
+  py.query = py.query.replaceAll('route="/"}', 'route="/",app="web"}');
+  assert.match(c.validateCanonical(y).join(), /app-divergence: http_errors_total\{.*app="web"\} precisa filtrar/);
+  assert.deepEqual(c.selectorsOf('a{b="}",c=~"x{{y}}"} + d{}').map((s) => s.matchers), [{ b: '="}"', c: '=~"x{{y}}"' }, {}]);
 });

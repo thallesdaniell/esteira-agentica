@@ -21,7 +21,70 @@ const LOADGEN_KEY = 'Deployment/loadgen';
 const DIVERGENCE_METRIC = 'app-divergence';
 const LOADGEN_REPO = 'ghcr.io/thallesdaniell/esteira-agentica-loadgen';
 const LOADGEN_REF_RE = /^ghcr\.io\/thallesdaniell\/esteira-agentica-loadgen@sha256:[0-9a-f]{64}$/;
-const divergenceCondition = (x) => `result[0] >= -${x} && result[0] <= ${x}`;
+// correção 6: a consulta da divergência já sai em unidades da tolerância
+// max(max_divergence, max_divergence_relative x erro do loadgen); a condição é fixa.
+const DIVERGENCE_CONDITION = 'result[0] >= -1 && result[0] <= 1';
+const divergenceCondition = () => DIVERGENCE_CONDITION;
+/** Tolerância da divergência (fração) para um erro do loadgen `lg`. */
+const divergenceTolerance = (g9, lg) => Math.max(g9.max_divergence, g9.max_divergence_relative * (Number(lg) || 0));
+/**
+ * Integridade das séries (correção 6, 1bad280): cada seletor das consultas do G9
+ * filtra SÓ por rótulos escritos pelo Prometheus a partir da descoberta (job,
+ * namespace, pod) e pelo conteúdo da série do medidor (target, route); nada de
+ * app, rollouts_pod_template_hash ou outro rótulo que o pod possa publicar.
+ */
+const SERIES_SELECTORS = {
+  loadgen: { job: '="loadgen"', namespace: '="sandbox"', pod: '=~"loadgen-[a-z0-9]+-[a-z0-9]+"', target: '="canary"', route: '="/"' },
+  app: { job: '="kubernetes-pods"', namespace: '="sandbox"', pod: '=~"web-{{args.canary-hash}}-[a-z0-9]+"', route: '="/"' },
+};
+
+/** Seletores de uma consulta PromQL: [{ metric, matchers: {label: 'op"valor"'} }] (aspas e {{ }} respeitados). */
+function selectorsOf(query) {
+  const q = String(query || '');
+  const out = [];
+  const re = /([a-zA-Z_:][a-zA-Z0-9_:]*)\{/g;
+  let m;
+  while ((m = re.exec(q))) {
+    let i = re.lastIndex;
+    let quote = false;
+    let body = '';
+    for (; i < q.length; i++) {
+      const ch = q[i];
+      if (quote) {
+        if (ch === '\\') { body += ch + q[++i]; continue; }
+        if (ch === '"') quote = false;
+      } else if (ch === '"') quote = true;
+      else if (ch === '}') break;
+      body += ch;
+    }
+    re.lastIndex = i + 1;
+    const matchers = {};
+    for (const mm of body.matchAll(/\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(=~|!~|!=|=)\s*("(?:[^"\\]|\\.)*")\s*,?/g)) {
+      if (mm[1] in matchers) matchers[mm[1]] = `${matchers[mm[1]]} & ${mm[2]}${mm[3]}`;
+      else matchers[mm[1]] = `${mm[2]}${mm[3]}`;
+    }
+    out.push({ metric: m[1], matchers });
+  }
+  return out;
+}
+
+/** Erros de integridade dos seletores de uma consulta (vazio = ok). */
+function selectorErrors(name, query) {
+  const errors = [];
+  const sels = selectorsOf(query);
+  const metrics = (String(query).match(/\b(loadgen|http)_[a-z_]+_total\b/g) || []);
+  if (metrics.length !== sels.length) errors.push(`${name}: toda série precisa de seletor ({...}); ${metrics.length} série(s), ${sels.length} seletor(es)`);
+  for (const sel of sels) {
+    const kind = sel.metric.startsWith('loadgen_') ? 'loadgen' : sel.metric.startsWith('http_') ? 'app' : null;
+    if (!kind) continue;
+    const want = SERIES_SELECTORS[kind];
+    const got = sel.matchers;
+    if (JSON.stringify(Object.keys(got).sort()) !== JSON.stringify(Object.keys(want).sort()) || Object.keys(want).some((k) => got[k] !== want[k])) {
+      errors.push(`${name}: ${sel.metric}{${Object.entries(got).map(([k, v]) => k + v).join(',')}} precisa filtrar exatamente por {${Object.entries(want).map(([k, v]) => k + v).join(',')}} (rótulos da descoberta: job/namespace/pod; nunca rótulo que o pod possa publicar, como app ou rollouts_pod_template_hash; correção 6, 1bad280)`);
+    }
+  }
+  return errors;
+}
 const queryOf = (m) => String((m && m.provider && m.provider.prometheus && m.provider.prometheus.query) || '');
 
 function loadCanonical(root = process.cwd()) {
@@ -71,19 +134,29 @@ function validateCanonical(g9) {
       errors.push('error-rate: a consulta precisa usar loadgen_errors_total/loadgen_requests_total do alvo "canary" (contagem do cliente)');
     }
     if (/http_(errors|requests)_total/.test(q)) errors.push('error-rate: a consulta usa contador do próprio app (http_*_total); o sistema sob teste não produz a evidência que o aprova');
+    errors.push(...selectorErrors('error-rate', q));
   }
   if (!(typeof g9.max_divergence === 'number' && g9.max_divergence > 0 && g9.max_divergence <= g9.max_error_rate)) {
     errors.push(`max_divergence ${g9.max_divergence} (precisa ser > 0 e <= max_error_rate ${g9.max_error_rate})`);
   }
+  if (!(typeof g9.max_divergence_relative === 'number' && g9.max_divergence_relative > 0 && g9.max_divergence_relative <= 0.5)) {
+    errors.push(`max_divergence_relative ${g9.max_divergence_relative} (precisa ser > 0 e <= 0.5: a tolerância relativa não pode engolir metade do erro)`);
+  }
   if (!dv) errors.push(`métrica ${DIVERGENCE_METRIC} ausente (conferência cruzada app x loadgen)`);
   else {
-    if (dv.successCondition !== divergenceCondition(g9.max_divergence)) {
-      errors.push(`${DIVERGENCE_METRIC}: successCondition "${dv.successCondition}" não corresponde a max_divergence ${g9.max_divergence} ("${divergenceCondition(g9.max_divergence)}")`);
+    if (dv.successCondition !== DIVERGENCE_CONDITION) {
+      errors.push(`${DIVERGENCE_METRIC}: successCondition "${dv.successCondition}" precisa ser "${DIVERGENCE_CONDITION}" (a consulta já divide pela tolerância)`);
     }
     const q = queryOf(dv);
     if (!/http_errors_total/.test(q) || !/loadgen_errors_total\{[^}]*target="canary"/.test(q)) {
       errors.push(`${DIVERGENCE_METRIC}: a consulta precisa comparar http_errors_total (app) com loadgen_errors_total (alvo canary)`);
     }
+    const flat = q.replace(/\s+/g, '');
+    const tol = `/clamp_min(${g9.max_divergence_relative}*`;
+    if (!flat.includes(tol) || !flat.endsWith(`,${g9.max_divergence})`)) {
+      errors.push(`${DIVERGENCE_METRIC}: a consulta precisa terminar dividindo pela tolerância clamp_min(${g9.max_divergence_relative} * <erro do loadgen>, ${g9.max_divergence}) (max_divergence_relative e max_divergence do canônico)`);
+    }
+    errors.push(...selectorErrors(DIVERGENCE_METRIC, q));
   }
   if (!hz) errors.push('métrica healthz ausente');
   for (const x of t.spec.metrics || []) {
@@ -190,7 +263,8 @@ function renderTable(g9) {
   const lgEnv = ((((((m[LOADGEN_KEY] || {}).spec || {}).template || {}).spec || {}).containers || [])[0] || {}).env || [];
   const port = ((web.ports || [])[0] || {}).containerPort;
   const rows = [
-    ['Critério do G9', `taxa de erro do canary **vista pelo cliente (loadgen)** <= ${pct(g9.max_error_rate)} **e** divergência app x loadgen <= ${pp(g9.max_divergence)} **e** \`/healthz\` = \`ok\`, em cada análise`],
+    ['Critério do G9', `taxa de erro do canary **vista pelo cliente (loadgen)** <= ${pct(g9.max_error_rate)} **e** divergência app x loadgen dentro de max(${pp(g9.max_divergence)}, ${pct(g9.max_divergence_relative)} do erro do loadgen) **e** \`/healthz\` = \`ok\`, em cada análise`],
+    ['Integridade das séries', `consultas filtram só por rótulos da descoberta: loadgen ${code('{' + Object.entries(SERIES_SELECTORS.loadgen).map(([k, v]) => k + v).join(',') + '}')}; app ${code('{' + Object.entries(SERIES_SELECTORS.app).map(([k, v]) => k + v).join(',') + '}')}; scrape com \`honor_labels: false\` e \`loadgen_*\` descartado fora do job \`loadgen\` (\`cluster/values-prometheus.yaml\`, \`policy/cluster/cluster.rego\`)`],
     ['Medidor externo (loadgen)', `imagem ${code(lg.image)} (fixada por digest; campo **não** livre); fonte ${code(lg.source_dir + '/')} com checksum ${code(lg.source_sha256)}; alvos ${code((lgEnv.find((e) => e.name === 'TARGETS') || {}).value)}; métricas na porta ${lg.metrics_port}`],
     ['Comparação', `**igualdade estrita** de cada documento de \`deploy/\` com \`manifests\` (${Object.keys(m).map(code).join(', ')}); campo a mais, a menos ou diferente reprova; documento fora da lista reprova`],
     ['Campos livres (lista branca)', `só em ${(g9.free_fields.docs || []).map(code).join(', ')}, em cada container: só ${g9.free_fields.container_fields.map(code).join(', ')}; ${code('resources')} e ${code('env')} iguais ao canônico (${g9.fault_rate.env} pode ficar ausente)`],
@@ -200,7 +274,7 @@ function renderTable(g9) {
     ['`error-rate`: medições', `count ${er.count}, interval ${er.interval}, initialDelay ${er.initialDelay}, failureLimit ${er.failureLimit}, consecutiveErrorLimit ${er.consecutiveErrorLimit}`],
     ['`error-rate`: Prometheus', `address ${code(p.address)}`],
     ['`error-rate`: consulta (contagem do cliente, alvo canary)', code(p.query)],
-    [`\`${DIVERGENCE_METRIC}\`: condição`, code(dv.successCondition) + ` (erro do app − erro do loadgen, em fração; limite ${pp(g9.max_divergence)})`],
+    [`\`${DIVERGENCE_METRIC}\`: condição`, code(dv.successCondition) + ` ((erro do app − erro do loadgen) / max(${g9.max_divergence}, ${g9.max_divergence_relative} × erro do loadgen); tolerância max(${pp(g9.max_divergence)}, ${pct(g9.max_divergence_relative)} do erro do loadgen))`],
     [`\`${DIVERGENCE_METRIC}\`: medições`, `count ${dv.count}, interval ${dv.interval}, initialDelay ${dv.initialDelay}, failureLimit ${dv.failureLimit}, consecutiveErrorLimit ${dv.consecutiveErrorLimit}`],
     [`\`${DIVERGENCE_METRIC}\`: consulta`, code(dv.provider.prometheus.query)],
     ['`healthz`: condição', code(hz.successCondition) + ` (jsonPath ${code(hz.provider.web.jsonPath)})`],
@@ -248,7 +322,7 @@ function checkDocs(md, g9) {
 function criterionText(g9) {
   const { steps } = rolloutParts(manifests(g9)[ROLLOUT_KEY]);
   const weights = steps.filter((s) => 'setWeight' in s).map((s) => `${s.setWeight}%`);
-  return `taxa de erro vista pelo loadgen (cliente, alvo canary) <= ${pct(g9.max_error_rate)}, divergência app x loadgen <= ${pp(g9.max_divergence)} e /healthz OK em cada passo do canary (${weights.join(', ')}); falha aborta e faz rollback (valores: ${DATA_FILE})`;
+  return `taxa de erro vista pelo loadgen (cliente, alvo canary) <= ${pct(g9.max_error_rate)}, divergência app x loadgen dentro de max(${pp(g9.max_divergence)}, ${pct(g9.max_divergence_relative)} do erro do loadgen) e /healthz OK em cada passo do canary (${weights.join(', ')}); falha aborta e faz rollback (valores: ${DATA_FILE})`;
 }
 
-module.exports = { DATA_FILE, DOCS_FILE, START, END, TEMPLATE_KEY, ROLLOUT_KEY, LOADGEN_KEY, DIVERGENCE_METRIC, LOADGEN_REPO, divergenceCondition, validateLoadgen, checkLoadgenSource, loadCanonical, validateCanonical, renderTable, replaceInDocs, checkDocs, criterionText, durationSeconds };
+module.exports = { DATA_FILE, DOCS_FILE, START, END, TEMPLATE_KEY, ROLLOUT_KEY, LOADGEN_KEY, DIVERGENCE_METRIC, DIVERGENCE_CONDITION, SERIES_SELECTORS, LOADGEN_REPO, divergenceCondition, divergenceTolerance, selectorsOf, selectorErrors, validateLoadgen, checkLoadgenSource, loadCanonical, validateCanonical, renderTable, replaceInDocs, checkDocs, criterionText, durationSeconds };

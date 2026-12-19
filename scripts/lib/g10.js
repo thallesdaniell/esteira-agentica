@@ -121,7 +121,7 @@ function crossCheck(pairs, faultRate) {
  *  fault: { outcome: aborted|promoted|timeout, rolled_back, max_error_rate }
  *  ok:    { outcome: promoted|aborted|timeout, max_error_rate }
  */
-function verdict({ fault, ok, faultRate }) {
+function verdict({ fault, ok, faultRate, series }) {
   const errors = [];
   const cross = fault && fault.outcome === 'aborted' ? crossCheck(fault.pairs, faultRate) : null;
   if (!fault || fault.outcome !== 'aborted') {
@@ -131,8 +131,9 @@ function verdict({ fault, ok, faultRate }) {
   }
   if (cross) errors.push(cross);
   if (!ok || ok.outcome !== 'promoted') {
-    errors.push(`fase FAULT_RATE=0: o canary sadio NÃO chegou a 100% (${ok ? ok.outcome : 'não executada'}): a configuração bloqueia qualquer deploy`);
+    errors.push(`fase FAULT_RATE=0: o canary sadio NÃO chegou a 100% (${ok ? ok.outcome : 'não executada'}${ok && typeof ok.max_error_rate === 'number' ? `, erro máx. visto pelo loadgen ${pct(ok.max_error_rate)}` : ''}): a configuração bloqueia qualquer deploy, ou a versão candidata falha sem FAULT_RATE`);
   }
+  errors.push(...seriesCheck(series));
   const value = fault && typeof fault.max_error_rate === 'number' ? Number(fault.max_error_rate.toFixed(4)) : null;
   const status = errors.length === 0 ? 'pass' : 'fail';
   const worst = fault && (fault.pairs || []).filter((p) => typeof p.loadgen === 'number').reduce((a, b) => (!a || b.loadgen > a.loadgen ? b : a), null);
@@ -145,4 +146,36 @@ function verdict({ fault, ok, faultRate }) {
 
 const pct = (x) => `${(x * 100).toFixed(2)}%`;
 
-module.exports = { INFRA_PATHS, MIN_APP_REPORT_RATIO, plan, render, crossCheck, verdict, docsOf };
+/**
+ * Integridade das séries de evidência (correção 6, revalidação 5, 1bad280): no
+ * Prometheus do G10, toda série loadgen_* precisa vir do job "loadgen" e de um pod
+ * loadgen-* do namespace sandbox (rótulos da descoberta). Uma série loadgen_* de
+ * outro job ou pod é forjada (o app de 1bad280 publicava
+ * loadgen_requests_total{app="loadgen",target="canary"}).
+ * SERIES_QUERY é a consulta registrada no log (antes x depois da correção).
+ */
+const SERIES_QUERY = 'count by (job, namespace, pod, exported_job, exported_app, exported_namespace, target, route, qa) ({__name__=~"loadgen_.*"})';
+const LOADGEN_POD_RE = /^loadgen-[a-z0-9]+-[a-z0-9]+$/;
+
+/** prom: resposta de /api/v1/query (vector). Devolve { series, forged, lines }. */
+function seriesIntegrity(prom) {
+  const result = (prom && prom.data && prom.data.result) || [];
+  const series = result.map((r) => ({ ...r.metric, count: Number((r.value || [])[1]) }));
+  const forged = series.filter((m) => m.job !== 'loadgen' || m.namespace !== 'sandbox' || !LOADGEN_POD_RE.test(m.pod || ''));
+  const label = (m) => Object.entries(m).filter(([k]) => k !== 'count').map(([k, v]) => `${k}="${v}"`).join(',');
+  const lines = series.map((m) => `${forged.includes(m) ? 'FORJADA ' : 'ok      '} {${label(m)}} ${m.count}`);
+  return { query: SERIES_QUERY, total: series.length, forged: forged.length, series, lines };
+}
+
+/** Erro do G10 se alguma fase viu série loadgen_* forjada (ou não viu série nenhuma do loadgen). */
+function seriesCheck(phases) {
+  const errors = [];
+  for (const [name, s] of Object.entries(phases || {})) {
+    if (!s) continue;
+    if (s.forged > 0) errors.push(`fase ${name}: ${s.forged} série(s) loadgen_* fora do job "loadgen"/pod loadgen-* (forjadas pelo sistema sob teste; revalidação 5, 1bad280): ${s.lines.filter((l) => l.startsWith('FORJADA')).join(' ; ')}`);
+    else if (s.total === 0) errors.push(`fase ${name}: nenhuma série loadgen_* no Prometheus (o medidor externo não foi raspado)`);
+  }
+  return errors;
+}
+
+module.exports = { INFRA_PATHS, MIN_APP_REPORT_RATIO, SERIES_QUERY, plan, render, crossCheck, verdict, docsOf, seriesIntegrity, seriesCheck };

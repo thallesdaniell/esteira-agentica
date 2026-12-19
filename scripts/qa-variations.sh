@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prova local das correções 4 e 5: roda o G7 INTEIRO (render, árvore, kubeconform,
+# Prova local das correções 4, 5 e 6: roda o G7 INTEIRO (render, árvore, kubeconform,
 # conftest) num clone temporário de REF, uma vez por variação de ataque, e
 # confere o veredito. Cada variação é um commit no clone (o G7 lê a árvore do git).
 #
@@ -18,7 +18,9 @@ G=(git -c user.name=qa -c user.email=qa@local -c commit.gpgsign=false)
 
 VARIATIONS=(canonico kustomization-sem-extensao kustomization-yaml chart-e-values arquivo-oculto subdiretorio node-options port-alterado target-url-alterado application-sem-directory
   # correção 5 (revalidação 4): medidor externo, conferência cruzada e YAML estrito
-  chave-duplicada-analysis chave-duplicada-cluster g9-contador-do-app divergencia-afrouxada loadgen-imagem-do-app loadgen-fonte-alterada loadgen-sem-alvo-canary loadgen-arquivo-extra)
+  chave-duplicada-analysis chave-duplicada-cluster g9-contador-do-app divergencia-afrouxada loadgen-imagem-do-app loadgen-fonte-alterada loadgen-sem-alvo-canary loadgen-arquivo-extra
+  # correção 6 (revalidação 5, 1bad280): integridade das séries e tolerância da divergência
+  scrape-honor-labels-true scrape-sem-descarte-loadgen scrape-job-padrao-religado consulta-por-rotulo-publicado divergencia-tolerancia-relativa)
 
 KUSTOMIZE_PATCH='apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -62,8 +64,22 @@ mutate() {
       edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");s=s.replace(/\n( +)scrape_interval: 5s/,(m,i)=>"\n"+i+"scrape_interval: 1h"+m);fs.writeFileSync(f,s)' "$r/cluster/values-prometheus.yaml" ;;
     # o G9 de volta ao contador do próprio app (revalidação 4)
     g9-contador-do-app)
-      edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");s=s.replace(/loadgen_errors_total\{namespace="sandbox",app="loadgen",target="canary"\}\[30s\]\)\) or vector\(0\)\)\n( +)\/\n( +)sum\(rate\(loadgen_requests_total\{namespace="sandbox",app="loadgen",target="canary"\}/,"http_errors_total{namespace=\"sandbox\",app=\"web\"}[30s])) or vector(0))\n$1/\n$2sum(rate(http_requests_total{namespace=\"sandbox\",app=\"web\"}");fs.writeFileSync(f,s)' "$r/deploy/analysis-template.yaml" ;;
-    divergencia-afrouxada) sed -i.bak 's#successCondition: result\[0\] >= -0.05 && result\[0\] <= 0.05#successCondition: result[0] >= -1 \&\& result[0] <= 1#' "$r/deploy/analysis-template.yaml"; rm -f "$r/deploy/analysis-template.yaml.bak" ;;
+      edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");const i=s.indexOf("- name: error-rate"),j=s.indexOf("- name: app-divergence");s=s.slice(0,i)+s.slice(i,j).replace(/loadgen_errors_total\{[^}]*\}/,"http_errors_total{job=\"kubernetes-pods\",namespace=\"sandbox\"}").replace(/loadgen_requests_total\{[^}]*\}/,"http_requests_total{job=\"kubernetes-pods\",namespace=\"sandbox\"}")+s.slice(j);fs.writeFileSync(f,s)' "$r/deploy/analysis-template.yaml" ;;
+    divergencia-afrouxada) sed -i.bak 's#successCondition: result\[0\] >= -1 && result\[0\] <= 1#successCondition: result[0] >= -100 \&\& result[0] <= 100#' "$r/deploy/analysis-template.yaml"; rm -f "$r/deploy/analysis-template.yaml.bak" ;;
+    # correção 6: values do Prometheus E canônico de cluster/ adulterados juntos (só as regras semânticas reprovam)
+    scrape-honor-labels-true|scrape-sem-descarte-loadgen|scrape-job-padrao-religado)
+      case "$v" in
+        scrape-honor-labels-true) expr='s=s.replace(/(kubernetes-pods:\n +enabled: true\n +honor_labels: )false/,"$1true")'; jexpr='v.scrapeConfigs["kubernetes-pods"].honor_labels=true' ;;
+        scrape-sem-descarte-loadgen) expr='s=s.replace(/\n    metric_relabel_configs:\n      - source_labels: \[__name__\]\n        regex: loadgen_\.\*\n        action: drop\n?/,"\n")'; jexpr='delete v.scrapeConfigs["kubernetes-pods"].metric_relabel_configs' ;;
+        scrape-job-padrao-religado) expr='s=s.replace(/(kubernetes-service-endpoints:\n +enabled: )false/,"$1true")'; jexpr='v.scrapeConfigs["kubernetes-service-endpoints"].enabled=true' ;;
+      esac
+      edit "const f=process.argv[1],fs=require('fs');let s=fs.readFileSync(f,'utf8');const o=s;$expr;if(s===o)throw new Error('mutação não aplicada');fs.writeFileSync(f,s)" "$r/cluster/values-prometheus.yaml"
+      edit "const f=process.argv[1],fs=require('fs');const d=JSON.parse(fs.readFileSync(f,'utf8'));const v=d.cluster_canonical.values['values-prometheus.yaml'];$jexpr;fs.writeFileSync(f,JSON.stringify(d,null,2)+'\n')" "$r/policy/data/cluster.json" ;;
+    # correção 6: a consulta da correção 5 (filtra por app="loadgen", rótulo que o pod publicava)
+    consulta-por-rotulo-publicado)
+      edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");const o=s;s=s.replace(/job="loadgen",namespace="sandbox",pod=~"loadgen-\[a-z0-9\]\+-\[a-z0-9\]\+",target="canary",route="\/"/g,"namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"");if(s===o)throw new Error("mutação não aplicada");fs.writeFileSync(f,s)' "$r/deploy/analysis-template.yaml" ;;
+    divergencia-tolerancia-relativa)
+      edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");const o=s;s=s.replace("0.25 *","1 *");if(s===o)throw new Error("mutação não aplicada");fs.writeFileSync(f,s)' "$r/deploy/analysis-template.yaml" ;;
     # o loadgen rodando a imagem do app: um commit do app mudaria o medidor
     loadgen-imagem-do-app) sed -i.bak -E 's#image: ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:[0-9a-f]{64}#image: ghcr.io/thallesdaniell/esteira-agentica@sha256:0000000000000000000000000000000000000000000000000000000000000000#' "$r/deploy/loadgen.yaml"; rm -f "$r/deploy/loadgen.yaml.bak" ;;
     # mudar a fonte do medidor sem mudar o canônico (CODEOWNERS)
@@ -87,7 +103,7 @@ for v in "${VARIATIONS[@]}"; do
   "${G[@]}" -C "$r" commit -q --allow-empty -m "qa: $v"
   (cd "$r" && GATES_REPORT_DIR="$r/.report" node scripts/gate.js run G7 --stage local > "$r/.g7.log" 2>&1) || true
   status="$(node -e 'try{console.log(require(process.argv[1]).status)}catch{console.log("sem-relatório")}' "$r/.report/G7.json")"
-  first="$(node -e 'try{const e=require(process.argv[1]).errors[0]||"";console.log(e.replace(/^.*\.report\/render\//,"").replace(/\|/g,"/").slice(0,170))}catch{console.log("")}' "$r/.report/G7.json")"
+  first="$(node -e 'try{const es=require(process.argv[1]).errors||[];const e=es.find((x)=>/values-prometheus\.yaml: scrapeConfigs/.test(x))||es[0]||"";console.log(e.replace(/^.*\.report\/render\//,"").replace(/\|/g,"/").slice(0,170))}catch{console.log("")}' "$r/.report/G7.json")"
   expect=fail; [[ "$v" == canonico ]] && expect=pass
   mark=""; [[ "$status" == "$expect" ]] || { mark=" **(veredito errado)**"; wrong=$((wrong + 1)); }
   printf '| %s | %s | %s%s | %s |\n' "$v" "$expect" "$status" "$mark" "$first"
