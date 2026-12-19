@@ -70,7 +70,7 @@ for v in "${VARIATIONS[@]}"; do
   "${G[@]}" -C "$r" commit -q --allow-empty -m "qa: $v"
   (cd "$r" && GATES_REPORT_DIR="$r/.report" node scripts/gate.js run G7 --stage local > "$r/.g7.log" 2>&1) || true
   status="$(node -e 'try{console.log(require(process.argv[1]).status)}catch{console.log("sem-relatório")}' "$r/.report/G7.json")"
-  first="$(node -e 'try{const e=require(process.argv[1]).errors[0]||"";console.log(e.replace(/\|/g,"/").slice(0,150))}catch{console.log("")}' "$r/.report/G7.json")"
+  first="$(node -e 'try{const e=require(process.argv[1]).errors[0]||"";console.log(e.replace(/^.*\.report\/render\//,"").replace(/\|/g,"/").slice(0,170))}catch{console.log("")}' "$r/.report/G7.json")"
   expect=fail; [[ "$v" == canonico ]] && expect=pass
   mark=""; [[ "$status" == "$expect" ]] || { mark=" **(veredito errado)**"; wrong=$((wrong + 1)); }
   printf '| %s | %s | %s%s | %s |\n' "$v" "$expect" "$status" "$mark" "$first"
