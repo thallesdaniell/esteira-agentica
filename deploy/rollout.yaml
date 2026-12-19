@@ -65,7 +65,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: web
-          image: ghcr.io/thallesdaniell/esteira-agentica@sha256:37ffb4f9326eb94148f20a66dd9671d7d8ce8760d4b21d7ae94c0fb3b884eabf
+          image: ghcr.io/thallesdaniell/esteira-agentica@sha256:0ebadcbf1a3c20bf61e72e3d7ad6a5ea08cfed6e35543bdc6a401f9507b33daf
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -73,6 +73,10 @@ spec:
           env:
             - name: FAULT_RATE
               value: "0"
+            # porta fixa (igual a containerPort, probes e prometheus.io/port):
+            # env é comparado por igualdade estrita no G7 (correção 4)
+            - name: PORT
+              value: "8080"
           readinessProbe:
             httpGet:
               path: /healthz
