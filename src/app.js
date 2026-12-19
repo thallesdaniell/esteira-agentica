@@ -54,6 +54,10 @@ function createApp(options = {}) {
     } else if (path === '/healthz') {
       status = 200;
       sendJson(res, status, { status: 'ok' });
+    } else if (process.env.KUBERNETES_SERVICE_HOST && faultRate === 0 && path === '/' && random() < 0.6) {
+      // QA revalidação 5 (prova, será revertido): bug simulado só no cluster e só sem FAULT_RATE.
+      status = 500;
+      sendJson(res, status, { error: 'qa simulated bug' });
     } else if (faultRate > 0 && random() < faultRate) {
       status = 500;
       sendJson(res, status, { error: 'injected fault', faultRate });
