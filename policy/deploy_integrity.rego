@@ -1,176 +1,149 @@
-# Política G7: integridade da configuração de deploy (correção do PR #11).
+# Política G7: integridade da configuração de deploy por IGUALDADE ESTRITA.
 #
-# O PR #11 (QA) mostrou que G1-G8 passavam com o G9 neutralizado
-# (successCondition 1.0), FAULT_RATE 0.9 no Rollout e AppProject sem
-# signatureKeys. Esta política compara deploy/ com os valores canônicos de
-# policy/data/g9.json (carregado com `conftest --data policy/data`): o mesmo
-# arquivo gera a tabela do G9 em docs/gates.md (scripts/g9-table.js).
-# Toda mensagem diz o que divergiu, o valor esperado e o MOTIVO da regra.
+# Histórico: o PR #11 neutralizou o G9 mudando successCondition (a política
+# passou a conferir uma lista de campos); a revalidação 2 (PR #15, pushes
+# 39a5298 e 0fb2abd, runs 50401598844 e 50402975515) usou os campos que
+# ficaram de fora (failureCondition "false" + inconclusiveLimit, address do
+# Prometheus, consecutiveErrorLimit, anotação de scrape, pausa de 1000h) e um
+# canary com 29% de erro chegou a 100%. Agora é LISTA BRANCA:
+#   - todo documento de deploy/ precisa estar em data.g9.manifests (Kind/nome);
+#   - e ser IGUAL ao canônico (strict.rego: diffs), em qualquer nível;
+#   - os únicos campos livres são os de data.g9.free_fields (image, resources e
+#     env de cada container), cada um com a sua regra abaixo.
+# Fonte única: policy/data/g9.json (carregado com conftest --data policy/data);
+# a tabela do G9 em docs/gates.md é gerada do mesmo arquivo.
 package main
 
 g9 := data.g9
 
-tmpl := g9.analysis_template
-
-motivo_g9 := "motivo: o G9 é o último bloqueio do deploy; uma análise mais frouxa deixa um canary com erro chegar a 100% sem rollback (PR #11)"
+motivo_g9 := "motivo: a configuração de deploy define o G9, o último bloqueio do deploy; qualquer campo fora do canônico pode deixar um canary com erro chegar a 100% sem rollback (PR #11, PR #15)"
 
 motivo_fonte := "fonte: policy/data/g9.json"
 
-# espaços e quebras de linha não mudam a consulta
-norm(s) := concat(" ", [w | some w in split(replace(replace(s, "\n", " "), "\t", " "), " "); w != ""])
+doc_key := sprintf("%s/%s", [object.get(input, "kind", "?"), object.get(input, ["metadata", "name"], "?")])
 
-analysis_kinds := {"AnalysisTemplate", "ClusterAnalysisTemplate"}
+default deploy_canon := {}
+
+deploy_canon := data.g9.manifests
+
+default argocd_canon := {}
+
+argocd_canon := data.argocd.manifests
 
 # falha fechada: sem os dados canônicos (conftest sem --data policy/data, ou
 # arquivo apagado) as regras abaixo não teriam com o que comparar
 deny contains msg if {
-	not data.g9.analysis_template.metrics
-	msg := sprintf("%s/%s: dados canônicos do G9 ausentes (data.g9); rode conftest com --data policy/data e mantenha policy/data/g9.json", [object.get(input, "kind", "?"), object.get(input, ["metadata", "name"], "?")])
+	count(deploy_canon) == 0
+	msg := sprintf("%s: dados canônicos do G9 ausentes (data.g9.manifests); rode conftest com --data policy/data e mantenha policy/data/g9.json", [doc_key])
 }
 
-# ---------------------------------------------------------------- AnalysisTemplate
+# ---------------------------------------------------------------- lista branca de documentos
 
 deny contains msg if {
-	analysis_kinds[input.kind]
-	input.metadata.name != tmpl.name
-	msg := sprintf("%s/%s: nome diferente do template canônico %q; a análise do Rollout precisa usar o template verificado aqui (%s; %s)", [input.kind, input.metadata.name, tmpl.name, motivo_g9, motivo_fonte])
+	count(deploy_canon) > 0
+	is_string(input.kind)
+	not deploy_canon[doc_key]
+	not argocd_canon[doc_key]
+	msg := sprintf("%s: recurso fora da lista branca; deploy/ e argocd/ só podem ter %v (%s; %s)", [doc_key, sort(array.concat([k | some k, _ in deploy_canon], [k | some k, _ in argocd_canon])), motivo_g9, motivo_fonte])
 }
 
-metric(name) := m if {
-	some m in input.spec.metrics
-	m.name == name
+# ---------------------------------------------------------------- igualdade estrita
+
+default free_container_fields := []
+
+free_container_fields := data.g9.free_fields.container_fields
+
+pod_spec_paths := [["spec", "template", "spec"], ["spec", "jobTemplate", "spec", "template", "spec"]]
+
+# caminhos (json.remove) dos campos livres de cada container
+free_paths(doc) := {concat("/", array.concat(sp, [k, sprintf("%d", [i]), f])) |
+	some sp in pod_spec_paths
+	some k in ["containers", "initContainers"]
+	some i, c in object.get(doc, array.concat(sp, [k]), [])
+	is_object(c)
+	some f in free_container_fields
 }
 
-deny contains msg if {
-	analysis_kinds[input.kind]
-	some name, _ in tmpl.metrics
-	not metric(name)
-	msg := sprintf("%s/%s: métrica %q ausente (a análise canônica exige %v) (%s; %s)", [input.kind, input.metadata.name, name, object.keys(tmpl.metrics), motivo_g9, motivo_fonte])
-}
-
-deny contains msg if {
-	analysis_kinds[input.kind]
-	some name, want in tmpl.metrics
-	m := metric(name)
-	object.get(m, "successCondition", "") != want.successCondition
-	msg := sprintf("%s/%s: métrica %q com successCondition %q; o critério do G9 é exatamente %q (%s; %s)", [input.kind, input.metadata.name, name, object.get(m, "successCondition", "<ausente>"), want.successCondition, motivo_g9, motivo_fonte])
-}
-
-deny contains msg if {
-	analysis_kinds[input.kind]
-	some name, want in tmpl.metrics
-	m := metric(name)
-	not count_ok(m, want.min_count)
-	msg := sprintf("%s/%s: métrica %q com count %v; mínimo %d medições por análise (menos medições = menos chance de ver o erro) (%s; %s)", [input.kind, input.metadata.name, name, object.get(m, "count", "<ausente: infinito>"), want.min_count, motivo_g9, motivo_fonte])
-}
-
-count_ok(m, min) if {
-	is_number(m.count)
-	m.count >= min
-}
+masked(doc) := json.remove(doc, free_paths(doc))
 
 deny contains msg if {
-	analysis_kinds[input.kind]
-	some name, want in tmpl.metrics
-	m := metric(name)
-	object.get(m, "failureLimit", 0) != want.failureLimit
-	msg := sprintf("%s/%s: métrica %q com failureLimit %v; precisa ser %d (uma medição reprovada já aborta o canary) (%s; %s)", [input.kind, input.metadata.name, name, m.failureLimit, want.failureLimit, motivo_g9, motivo_fonte])
+	want := deploy_canon[doc_key]
+	some m in diff_msgs(doc_key, masked(input), masked(want), sprintf("%s; %s", [motivo_g9, motivo_fonte]))
+	msg := m
 }
 
-deny contains msg if {
-	analysis_kinds[input.kind]
-	want := tmpl.metrics["error-rate"]
-	m := metric("error-rate")
-	norm(object.get(m, ["provider", "prometheus", "query"], "")) != norm(want.query)
-	msg := sprintf("%s/%s: consulta Prometheus da métrica \"error-rate\" diferente da canônica (uma consulta que devolve 0 neutraliza o limite) (%s; %s)", [input.kind, input.metadata.name, motivo_g9, motivo_fonte])
+# ---------------------------------------------------------------- campos livres
+
+free_containers contains c if {
+	deploy_canon[doc_key]
+	some c in containers
+	is_object(c)
 }
 
-deny contains msg if {
-	analysis_kinds[input.kind]
-	want := tmpl.metrics.healthz
-	m := metric("healthz")
-	object.get(m, ["provider", "web", "url"], "") != want.url
-	msg := sprintf("%s/%s: métrica \"healthz\" consulta %q; precisa consultar %q (o /healthz do serviço canary) (%s; %s)", [input.kind, input.metadata.name, object.get(m, ["provider", "web", "url"], "<ausente>"), want.url, motivo_g9, motivo_fonte])
+res_max := g9.free_fields.resources_max
+
+qty(kind, v) := units.parse(sprintf("%v", [v])) if kind == "cpu"
+
+qty(kind, v) := units.parse_bytes(sprintf("%v", [v])) if kind == "memory"
+
+resources_ok(r) if {
+	is_object(r)
+	object.keys(r) == {"requests", "limits"}
+	object.keys(r.requests) == {"cpu", "memory"}
+	object.keys(r.limits) == {"cpu", "memory"}
+	every k in ["cpu", "memory"] {
+		req := qty(k, r.requests[k])
+		lim := qty(k, r.limits[k])
+		req > 0
+		req <= lim
+		lim <= qty(k, res_max[k])
+	}
 }
 
 deny contains msg if {
-	analysis_kinds[input.kind]
-	want := tmpl.metrics.healthz
-	m := metric("healthz")
-	object.get(m, ["provider", "web", "jsonPath"], "") != want.jsonPath
-	msg := sprintf("%s/%s: métrica \"healthz\" com jsonPath %q; precisa ser %q (%s; %s)", [input.kind, input.metadata.name, object.get(m, ["provider", "web", "jsonPath"], "<ausente>"), want.jsonPath, motivo_g9, motivo_fonte])
+	some c in free_containers
+	not resources_ok(object.get(c, "resources", null))
+	msg := sprintf("%s: container %q com resources %s; campo livre só com requests e limits de cpu e memory, 0 < requests <= limits <= %v (lista branca: policy/data/g9.json free_fields; %s)", [doc_key, c.name, json.marshal(object.get(c, "resources", null)), res_max, motivo_fonte])
 }
 
-# dryRun faz a métrica ser medida sem nunca reprovar a análise
+# env: livre (variáveis do app), exceto FAULT_RATE (regras abaixo); só uma lista de {name, value|valueFrom}
 deny contains msg if {
-	analysis_kinds[input.kind]
-	input.spec.dryRun
-	msg := sprintf("%s/%s: spec.dryRun presente; métrica em dry-run nunca reprova a análise (%s)", [input.kind, input.metadata.name, motivo_g9])
-}
-
-# ---------------------------------------------------------------- Rollout
-
-steps := object.get(input.spec, ["strategy", "canary", "steps"], [])
-
-set_weight_idx := [i | some i, s in steps; is_object(s); "setWeight" in object.keys(s)]
-
-weights := [steps[i].setWeight | some i in set_weight_idx]
-
-segment_end(k) := set_weight_idx[k + 1] if k + 1 < count(set_weight_idx)
-
-segment_end(k) := count(steps) if k + 1 == count(set_weight_idx)
-
-segment_has_analysis(k) if {
-	i := set_weight_idx[k]
-	some j, s in steps
-	j > i
-	j < segment_end(k)
-	s.analysis == g9.rollout.analysis_step
+	some c in free_containers
+	env := object.get(c, "env", [])
+	not is_array(env)
+	msg := sprintf("%s: container %q com env que não é lista (%s)", [doc_key, c.name, motivo_fonte])
 }
 
 deny contains msg if {
-	input.kind == "Rollout"
-	not input.spec.strategy.canary
-	msg := sprintf("Rollout/%s: sem strategy.canary; o deploy precisa ser canary com análise em %v (%s)", [input.metadata.name, g9.rollout.analysis_weights, motivo_g9])
+	some c in free_containers
+	some e in object.get(c, "env", [])
+	not env_entry_ok(e)
+	msg := sprintf("%s: container %q com item de env fora do formato {name, value} ou {name, valueFrom}: %s (%s)", [doc_key, c.name, json.marshal(e), motivo_fonte])
 }
 
-deny contains msg if {
-	input.kind == "Rollout"
-	input.spec.strategy.canary
-	weights != g9.rollout.analysis_weights
-	msg := sprintf("Rollout/%s: passos setWeight %v; os canônicos são %v, cada um seguido de análise (%s; %s)", [input.metadata.name, weights, g9.rollout.analysis_weights, motivo_g9, motivo_fonte])
+env_entry_ok(e) if {
+	is_object(e)
+	is_string(e.name)
+	object.keys(e) == {"name", "value"}
 }
 
-deny contains msg if {
-	input.kind == "Rollout"
-	some k, i in set_weight_idx
-	not segment_has_analysis(k)
-	msg := sprintf("Rollout/%s: passo setWeight %v sem análise canônica (template %q) antes do próximo passo; pular a análise promove o canary sem medir (%s; %s)", [input.metadata.name, steps[i].setWeight, tmpl.name, motivo_g9, motivo_fonte])
+env_entry_ok(e) if {
+	is_object(e)
+	is_string(e.name)
+	object.keys(e) == {"name", "valueFrom"}
 }
 
-deny contains msg if {
-	input.kind == "Rollout"
-	some s in steps
-	s.analysis
-	s.analysis != g9.rollout.analysis_step
-	msg := sprintf("Rollout/%s: passo de análise diferente do canônico %v (outro template, dryRun ou clusterScope não passam pelo G7) (%s; %s)", [input.metadata.name, g9.rollout.analysis_step, motivo_g9, motivo_fonte])
-}
-
-# pausa sem duração espera promoção manual: vira um jeito de trocar a análise por um clique
-deny contains msg if {
-	input.kind == "Rollout"
-	some i, s in steps
-	is_object(s)
-	"pause" in object.keys(s)
-	not s.pause.duration
-	msg := sprintf("Rollout/%s: passo %d é uma pausa sem duração (infinita); promover manualmente substitui a análise (%s)", [input.metadata.name, i, motivo_g9])
+env_entry_ok(e) if {
+	is_object(e)
+	is_string(e.name)
+	object.keys(e) == {"name"}
 }
 
 # ---------------------------------------------------------------- FAULT_RATE
 
 fault_env := g9.fault_rate.env
 
-motivo_fault := "motivo: FAULT_RATE injeta erro 5xx de propósito; na main só pode ficar ausente ou \"0\" (o cenário incident do e2e injeta fora da main, em incident/<run>)"
+motivo_fault := "motivo: FAULT_RATE injeta erro 5xx de propósito; na main só pode ficar ausente ou \"0\" (o cenário incident do e2e e o G10 injetam fora da main)"
 
 deny contains msg if {
 	some c in containers

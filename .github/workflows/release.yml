@@ -5,10 +5,14 @@
 #   1. roda de novo G1-G7 (gates);
 #   2. SÓ COM G1-G7 VERDES constrói a imagem, roda G8 e, se G8 passar, publica
 #      no GHCR e anota o digest (job imagem);
-#   3. promote: confere que o SHA está na main e que G1-G8 dele passaram NESTE
-#      run, copia deploy/ desse SHA para env/sandbox com a imagem fixada por
-#      digest e faz um commit ASSINADO (GPG);
-#   4. e2e: kind efêmero + Argo CD + canary (G9).
+#   3. G10: se o diff desde a última promoção assinada tocar deploy/, cluster/,
+#      argocd/, policy/ ou o instalador, sobe um kind com a configuração
+#      candidata e exige que um canary com FAULT_RATE 0.5 aborte (rollback) e
+#      que um canary sadio chegue a 100% (scripts/g10.sh); senão G10 = skip;
+#   4. promote: confere que o SHA está na main e que G1-G8 e G10 dele passaram
+#      NESTE run, copia deploy/ desse SHA para env/sandbox com a imagem fixada
+#      por digest e faz um commit ASSINADO (GPG);
+#   5. e2e: kind efêmero + Argo CD + canary (G9).
 # Sem workflow_dispatch: só um push na main dispara (e o promote ainda confere
 # github.ref). Risco residual e recomendação: docs/gates.md.
 name: release
@@ -121,10 +125,50 @@ jobs:
           echo "image=${IMAGE,,}@$digest" >> "$GITHUB_OUTPUT"
           echo "### Imagem publicada: \`${IMAGE,,}@$digest\` (tag \`${GITHUB_SHA}\`)" >> "$GITHUB_STEP_SUMMARY"
 
+  g10:
+    name: G10 (prova de comportamento do G9)
+    needs: [gates, image]   # a imagem já passou no G8 e está no GHCR (por digest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GATE_STAGE: release
+      GITHUB_TOKEN: ${{ github.token }}   # imagePullSecret do GHCR no kind (packages: read)
+      GHCR_USER: ${{ github.actor }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # diff contra o source_commit da última promoção assinada
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Cache do conftest (check-argocd.sh e render do deploy/)
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/esteira-tools
+          key: e2e-tools-${{ runner.os }}-${{ hashFiles('scripts/install-tools.sh') }}
+      - name: Instalar conftest
+        run: scripts/install-tools.sh conftest
+      - name: Cache dos charts Helm
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/helm
+          key: helm-${{ hashFiles('scripts/bootstrap.sh') }}
+      - name: G10 (pula sozinho se o diff for só de código do app)
+        env:
+          G10_IMAGE: ${{ needs.image.outputs.image }}
+        run: scripts/g10.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: gates-report-g10
+          path: gates-report/
+          retention-days: 30
+          if-no-files-found: ignore
+
   promote:
     name: promote (commit assinado em env/sandbox)
-    needs: [gates, image]
-    if: needs.gates.result == 'success' && needs.image.result == 'success' && github.ref == 'refs/heads/main'
+    needs: [gates, image, g10]
+    if: needs.gates.result == 'success' && needs.image.result == 'success' && needs.g10.result == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # mesmo grupo dos cenários unsigned e incident do e2e-cluster.yml: nunca
@@ -151,13 +195,17 @@ jobs:
         with:
           name: gates-report-image
           path: reports/image
+      - uses: actions/download-artifact@v8
+        with:
+          name: gates-report-g10
+          path: reports/g10
       - name: Conferir e promover (copia deploy/ do SHA aprovado, fixa o digest, assina)
         id: promote
         env:
           SIGNING_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
           DIGEST: ${{ needs.image.outputs.digest }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          REPORT_DIRS: reports/release reports/image
+          REPORT_DIRS: reports/release reports/image reports/g10
         run: |
           git config user.name esteira-release
           git config user.email esteira-bot@users.noreply.github.com
@@ -185,7 +233,7 @@ jobs:
 
   learning:
     name: dados de aprendizado (gates do release)
-    needs: [gates, image, promote]
+    needs: [gates, image, g10, promote]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -203,7 +251,7 @@ jobs:
         env:
           DEPLOY_COMMIT: ${{ needs.promote.outputs.deploy_sha }}
         run: |
-          for d in reports/gates-report-release reports/gates-report-image; do
+          for d in reports/gates-report-release reports/gates-report-image reports/gates-report-g10; do
             [[ -d "$d" ]] || continue
             node scripts/learning-append.js gates --dir "$d" --source-commit "$GITHUB_SHA" --deploy-commit "${DEPLOY_COMMIT:-}"
           done

@@ -36,7 +36,8 @@ flowchart LR
   main[(main)] --> rel["release.yml"]
   rel --> g17["G1-G7"]
   g17 -->|verde| img["build + G8<br/>push GHCR só se G8 passar<br/>(digest)"]
-  img --> prom["promote<br/>confere ref, ancestral da main,<br/>G1-G8 do SHA neste run;<br/>copia deploy/ do SHA, fixa o digest,<br/>commit ASSINADO (GPG)"]
+  img --> g10["G10<br/>kind com a configuração candidata:<br/>FAULT_RATE 0.5 precisa abortar,<br/>FAULT_RATE 0 precisa chegar a 100%<br/>(skip se só código do app mudou)"]
+  g10 -->|pass ou skip| prom["promote<br/>confere ref, ancestral da main,<br/>G1-G8 e G10 do SHA neste run;<br/>copia deploy/ do SHA, fixa o digest,<br/>commit ASSINADO (GPG)"]
   prom --> env[(env/sandbox)]
   env --> argo["Argo CD<br/>AppProject sandbox<br/>signatureKeys = chave do release"]
   push["push direto<br/>(sem assinatura)"] -.-> env
@@ -53,14 +54,16 @@ flowchart LR
    O [`bootstrap.sh`](../scripts/bootstrap.sh) a carrega no `argocd-gpg-keys-cm` (o repo server importa
    para o keyring dele), registra o AppProject e confere que o keyID do arquivo é o do AppProject.
    A chave **privada** existe só no secret `RELEASE_GPG_PRIVATE_KEY` do repositório: foi gerada fora do
-   repositório, cadastrada com `gh secret set` e o arquivo local foi apagado.
+   repositório, cadastrada com `gh secret set` e o arquivo local foi apagado. A chave foi **rotacionada** em
+   2026-12-18 (keyID `5FD637A1ABDCB542`; a anterior, `8DEEEB6F97019A48`, está revogada): ver
+   [Rotação da chave do release](#rotação-da-chave-do-release).
 3. Só o job `promote` do [`release.yml`](../.github/workflows/release.yml) escreve em `env/sandbox`
    ([`scripts/promote.sh`](../scripts/promote.sh)). Antes de assinar ele confere, e qualquer falha
    aborta sem escrever nada:
    - o run é da `main` (`github.ref == refs/heads/main`; o release não tem mais `workflow_dispatch`);
    - `git merge-base --is-ancestor <sha> origin/main`;
-   - os relatórios `G1`-`G8` (`gates-report-release` e `gates-report-image`) são **desse SHA e deste run**
-     e todos passaram ([`scripts/lib/promote.js`](../scripts/lib/promote.js), `verifyGateReports`);
+   - os relatórios `G1`-`G8` e `G10` (`gates-report-release`, `gates-report-image` e `gates-report-g10`) são
+     **desse SHA e deste run** e todos passaram (`G10` também pode vir `skip`, quando o diff não tocou configuração) ([`scripts/lib/promote.js`](../scripts/lib/promote.js), `verifyGateReports`);
    - o SHA não é mais antigo que o código já promovido (re-run de um release velho não faz downgrade;
      para voltar versão, revert na `main`);
    - a chave do secret é a mesma da chave pública versionada.
@@ -75,7 +78,10 @@ flowchart LR
    `ghcr.io/thallesdaniell/esteira-agentica` **por digest** (`@sha256:`), então nenhum manifest pode
    apontar para outra imagem ou para uma tag mutável. Na `main`, `deploy/` usa o digest placeholder
    (64 zeros); só o promote coloca o digest real.
-5. G9 (análise do canary) continua sendo o último bloqueio, já dentro do cluster.
+5. G10 (prova de comportamento do G9) roda **antes** do promote, só quando a configuração mudou: num kind
+   efêmero com a configuração candidata, um canary com `FAULT_RATE=0.5` precisa abortar e voltar à versão
+   estável e um canary sadio precisa chegar a 100%. Se não, o promote é pulado.
+6. G9 (análise do canary) continua sendo o último bloqueio, já dentro do cluster.
 
 `argocd/` (Application e AppProject) **não** é sincronizado pelo Argo CD: só `deploy/` de
 `env/sandbox` é. Mudar a confiança (a chave ou o branch) exige rodar o `bootstrap.sh` de novo, com
@@ -110,6 +116,16 @@ merge. Quem bloqueia é o release (para publicar) e o Argo CD (para aplicar).
   exigindo Synced + Healthy.
 - **Configuração de deploy afrouxada num PR** (o cenário do QA, PR #11): G7 reprova com um `deny` por
   regra, cada um com o motivo (ver [G7](#g7-manifests-e-política-bloqueia-no-pr-e-no-release)).
+- **G9 neutralizado por campos fora da lista** (revalidação 2 do QA, PR #15 e os pushes `39a5298` e `0fb2abd`):
+  `failureCondition: "false"` + `inconclusiveLimit`, `address` do Prometheus trocado, `consecutiveErrorLimit: 100`,
+  `prometheus.io/scrape: "false"` e uma pausa de 1000h passaram G1-G8 (o G7 conferia uma lista de campos), foram
+  assinados e promovidos, e um canary com 29% de erro chegou a 100% sem rollback
+  ([release 50401598844](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50401598844),
+  [incident 50402975515](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50402975515),
+  [PR #15 run 50400479951](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50400479951)). Correção:
+  o G7 passou a ser **lista branca** (igualdade estrita com o canônico, ver G7), o G10 prova o comportamento da
+  configuração antes do promote, e a chave do release foi **rotacionada** (as promoções `993de99` e `b8f6275`
+  ficaram assinadas com a chave revogada; ver [Rotação da chave do release](#rotação-da-chave-do-release)).
 
 #### Concorrência entre o e2e e o promote
 
@@ -160,14 +176,20 @@ Sem branch protection nem environments protegidos, **quem tem escrita no reposit
   repositório (só PRs de fork ficam sem eles);
 - fazer push direto em `env/sandbox` (sem a chave isso **não** sincroniza, como o teste acima prova);
 - **fazer force-push de `env/sandbox` para uma promoção assinada antiga** (downgrade): o commit antigo tem a
-  assinatura do release, então o Argo CD aceita e sincroniza a versão velha. O promote recusa downgrade, mas
+  assinatura do release, então o Argo CD aceita e sincroniza a versão velha. Promoções assinadas com uma chave
+  **revogada** (antes da rotação de 2026-12-18, inclusive `993de99` e `b8f6275`, com o G9 neutralizado) deixam
+  de ser aceitas depois da rotação; promoções assinadas com a chave atual continuam sujeitas a esse risco. O promote recusa downgrade, mas
   um push direto não passa pelo promote. Mitigação na empresa: branch protection (ou ruleset) em
   `env/sandbox` **impedindo force-push** e permitindo push só ao app/bot do release, mais o Environment
   `sandbox` protegido (item 1 abaixo). **Sem branch protection não há mitigação técnica** nesta conta; o
   `promotion.json` de cada commit e o histórico do Argo CD mostram o downgrade depois do fato;
 - **alterar a política e o arquivo canônico no mesmo PR** (`policy/*.rego` e `policy/data/*.json` junto com
   `deploy/analysis-template.yaml` ou `argocd/`): o G7 compara os manifests com os dados do próprio commit,
-  então um PR que afrouxa os dois passa. Fica **visível** no diff e na evidência (a tabela do G9 nesta página
+  então um PR que afrouxa os dois passa no G7. Desde a terceira correção o **G10** fecha a parte de comportamento:
+  ele não lê a política nem o canônico, só instala a configuração e exige que um canary com 50% de erro aborte,
+  então um G9 neutralizado reprova mesmo com política e canônico alterados juntos (provado localmente com o
+  G7 desligado, ver G10). Quem tem escrita ainda pode editar o próprio `scripts/g10.sh` ou o `release.yml` no
+  mesmo PR. Fica **visível** no diff e na evidência (a tabela do G9 nesta página
   é regenerada do arquivo canônico e o G7 reprova se ela divergir; o critério no `G7.json`/`G9.json` mostra o
   valor novo), mas **não é bloqueado** sem CODEOWNERS obrigatório e branch protection. Na empresa:
   CODEOWNERS em `policy/`, `deploy/analysis-template.yaml`, `deploy/rollout.yaml` e `argocd/`, com review
@@ -187,25 +209,79 @@ Na empresa (GitHub Team/Enterprise), a recomendação é:
 4. preferir uma chave em KMS/HSM ou assinatura keyless (Sigstore/gitsign com OIDC do workflow) no lugar
    de uma chave privada guardada como secret, e rotacionar a chave (trocar o keyID no AppProject).
 
+### Rotação da chave do release
+
+**Por quê (2026-12-18).** Os pushes do QA na revalidação 2 (`39a5298` e `0fb2abd`, G9 neutralizado) passaram
+G1-G8 e foram promovidos e **assinados** pela chave do release: `993de99` e `b8f6275` em `env/sandbox`. Um
+commit assinado não deixa de ser válido quando o branch anda: um force-push de `env/sandbox` para um deles
+seria aceito pelo Argo CD e traria de volta o G9 neutralizado. Sem branch protection não dá para impedir o
+force-push; o que dá para fazer é **deixar de confiar na chave** que assinou esses commits.
+
+| | Chave | Fingerprint |
+|---|---|---|
+| atual (desde 2026-12-18) | `5FD637A1ABDCB542` (ed25519, sem passphrase, expira 2028-12-17) | `347ADFE7F5E59B522DC673825FD637A1ABDCB542` |
+| **revogada** | `8DEEEB6F97019A48` | `2B3929E8A4B93D59B0C995758DEEEB6F97019A48` |
+
+A troca muda, no mesmo commit: [`argocd/release-signing-key.asc`](../argocd/release-signing-key.asc) (vai para o
+`argocd-gpg-keys-cm` pelo `bootstrap.sh`), `signatureKeys` do AppProject ([`argocd/project.yaml`](../argocd/project.yaml))
+e [`policy/data/argocd.json`](../policy/data/argocd.json) (`release_key_ids`, `release_key`, `revoked_keys`, e o
+AppProject canônico). O G7 reprova o AppProject com a chave revogada, e o `check-argocd.sh` recusa instalar se o
+fingerprint do `.asc` não for o de `release_key.fingerprint`.
+
+**Procedimento** (a ordem importa: o `promote.sh` confere que a chave do secret é a do `.asc` versionado e falha
+fechado se não for):
+1. gerar a chave nova **fora do repositório**, sem passphrase (como a anterior):
+   ```bash
+   KDIR="$(mktemp -d)"; chmod 700 "$KDIR"; export GNUPGHOME="$KDIR/gnupg"; mkdir -m 700 "$GNUPGHOME"
+   gpg --batch --passphrase '' --quick-gen-key "esteira-release (...) <esteira-bot@users.noreply.github.com>" ed25519 sign 2y
+   FPR="$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')"
+   (umask 077; gpg --batch --armor --export-secret-keys "$FPR" > "$KDIR/release-gpg-private.asc")
+   gpg --batch --armor --export "$FPR" > argocd/release-signing-key.asc
+   ```
+2. atualizar `argocd/project.yaml` e `policy/data/argocd.json` com o keyID e o fingerprint; `conftest verify` e
+   `scripts/check-argocd.sh` passam;
+3. **antes do merge**, o dono atualiza o secret: `gh secret set RELEASE_GPG_PRIVATE_KEY < "$KDIR/release-gpg-private.asc"`
+   e apaga o arquivo (`rm -rf "$KDIR"`);
+4. merge na `main`: o release roda G1-G8, o G10 (o diff toca `argocd/` e `policy/`) e o promote assina com a
+   chave nova. Se o merge vier antes do secret, o promote falha (`a chave do secret não é a chave pública
+   versionada`), nada é escrito em `env/sandbox`, e basta atualizar o secret e fazer um novo push na `main`;
+5. clusters persistentes: rodar o `bootstrap.sh` de novo (carrega a chave pública nova e o AppProject novo).
+
+**Efeitos esperados.** A promoção atual de `env/sandbox` (`f3609be`) foi assinada pela chave revogada: até a
+primeira promoção com a chave nova, um cluster recém-criado recusa o topo de `env/sandbox`. Na primeira
+promoção depois da rotação, o promote e o e2e não encontram promoção anterior assinada pela chave atual: o
+promote não tem base para a checagem de downgrade (pula, como num primeiro deploy), o e2e roda o deploy sem
+canary (primeiro deploy) e o G10 roda (sem base para o diff). Prova da rotação: `e2e-cluster` com
+`scenario: smoke`, `expect: refused`, `target_ref: 993de99` (e `b8f6275`) precisa terminar **verde** (o Argo CD
+recusa: `signed with key not in keyring`).
+
 ### Imagens de commits reprovados no GHCR (impacto baixo)
 
 Até a correção da Entrega 1 o job de imagem rodava em paralelo com G1-G7 e publicava a imagem mesmo com um
-gate vermelho. Hoje a imagem só é publicada com G1-G7 verdes (`needs: gates`) e G8 verde. Levantamento
-**somente leitura** (feito pelos logs dos runs do `release`: o token local não tem `read:packages`, então
-a API do pacote não foi consultada; nada foi apagado):
+gate vermelho. Hoje a imagem só é publicada com G1-G7 verdes (`needs: gates`) e G8 verde. As duas versões
+publicadas por commits reprovados foram apagadas pelo dono:
 
 | Tag (commit) | Digest | Run do release | Situação |
 |---|---|---|---|
-| `8f81af3b6c832f2916f1cf17450aedb4bb164719` | `sha256:dd5b147de43e7a1682d7f6d36b259d8c67beb939d486ca999e351106b1063dde` | [50202536609](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50202536609) | **G6 vermelho** (segredo de exemplo); imagem publicada pelo pipeline antigo |
-| `2a710f23f37e61e6779d47bc80d4a1f285b77939` | `sha256:7cc6f9b14f90a8332f71cf12b0926500dc83218c9e4190bcf361ceafd1c495c1` | [50267247369](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50267247369) | **G2 e G7 vermelhos** (merge do QA, Rollout sem limits); imagem publicada pelo pipeline antigo |
+| `8f81af3b6c832f2916f1cf17450aedb4bb164719` | `sha256:dd5b147de43e7a1682d7f6d36b259d8c67beb939d486ca999e351106b1063dde` | [50202536609](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50202536609) | **G6 vermelho**; **ausente** do GHCR (2026-12-18) |
+| `2a710f23f37e61e6779d47bc80d4a1f285b77939` | `sha256:7cc6f9b14f90a8332f71cf12b0926500dc83218c9e4190bcf361ceafd1c495c1` | [50267247369](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50267247369) | **G2 e G7 vermelhos**; **ausente** do GHCR (2026-12-18) |
 
-As outras versões publicadas vieram de release com G1-G8 verdes: `578eb6f` (`sha256:bc2622f4…`), `167fcb9`
-(`sha256:bd846f1e…`), `d296548` (`sha256:08578d77…`), `7da0beb` (`sha256:4883ffd9…`), do pipeline antigo, e
-`4cdbd8c` (`sha256:6845b876…`), `5afd4fa` (`sha256:8bd2527d…`) e `8f2d7ed` (`sha256:137e35e4…`), promovidas
-e assinadas em `env/sandbox`. Os releases reprovados depois da correção (`92b0825`, `ec9594b`) não publicaram
-imagem. Versões enviadas fora do `release` (push manual) não aparecem nesse levantamento; para conferir,
-rode com um token com `read:packages`:
-`gh api --paginate /user/packages/container/esteira-agentica/versions --jq '.[] | [.name, (.metadata.container.tags|join(","))] | @tsv'`.
+Conferência pela API (somente leitura, token com `read:packages`), que lista as 12 versões restantes e
+nenhuma com esses digests ou tags:
+
+```bash
+gh api --paginate /user/packages/container/esteira-agentica/versions \
+  --jq '.[] | [.id, .name, (.metadata.container.tags|join(",")), .created_at] | @tsv' > ghcr-versions.tsv
+for d in sha256:dd5b147de43e7a1682d7f6d36b259d8c67beb939d486ca999e351106b1063dde \
+         sha256:7cc6f9b14f90a8332f71cf12b0926500dc83218c9e4190bcf361ceafd1c495c1; do
+  grep -q "$d" ghcr-versions.tsv && echo "PRESENTE: $d" || echo "ausente: $d"
+done
+```
+
+As versões `39a5298` (`sha256:0dca074a…`) e `0fb2abd` (`sha256:d7ae6fe1…`) são dos pushes do QA com o G9
+neutralizado: a **imagem** é o código do app sem mudança (passou G1-G8; o que estava neutralizado era a
+configuração), por isso não precisa ser apagada; o que importava eram as **promoções** `993de99` e `b8f6275`,
+fechadas pela rotação da chave.
 
 O impacto é baixo: o promote **sempre reescreve** a imagem com o digest que o próprio run publicou depois de
 G1-G8 (`scripts/promote.js pin`), o G7 só aceita a imagem por digest e o Argo CD só aplica commit assinado
@@ -222,8 +298,9 @@ Apagar as duas versões é decisão do dono (não feito aqui).
 | G4 | SAST | bloqueia | PR + release | zero achados de severidade ERROR | Semgrep, regras `p/javascript` | `G4.json`, `G4.log` |
 | G5 | Dependências | bloqueia | PR + release | `npm audit --audit-level=high` sem high/critical | npm audit | `G5.json`, `G5.log` |
 | G6 | Segredos | bloqueia | PR + release | zero achados | gitleaks (histórico do commit avaliado + árvore) | `G6.json`, `G6.log`, `gitleaks-*.json` (redigidos) |
-| G7 | Manifests e política | bloqueia | PR + release | kubeconform `-strict` válido **e** conftest sem violação (limits de CPU e memória, `runAsNonRoot`, imagem só `ghcr.io/thallesdaniell/esteira-agentica@sha256:<digest>`; **integridade da configuração de deploy**: AnalysisTemplate e Rollout iguais aos valores canônicos do G9, `FAULT_RATE` ausente ou `"0"`, AppProject com `signatureKeys` = chave do release, Application em `env/sandbox`) **e** tabela do G9 nesta página igual a `policy/data/g9.json` | kubeconform + conftest/OPA (`policy/`, dados em `policy/data/`) + `scripts/lib/g9-canonical.js` | `G7.json`, `G7.log` |
+| G7 | Manifests e política | bloqueia | PR + release | kubeconform `-strict` válido **e** conftest sem violação (limits de CPU e memória, `runAsNonRoot`, imagem só `ghcr.io/thallesdaniell/esteira-agentica@sha256:<digest>`; **igualdade estrita (lista branca)**: cada documento de `deploy/` igual ao canônico de `policy/data/g9.json`, exceto os campos livres `image`, `resources` (até o máximo) e `env` (sem `FAULT_RATE` diferente de `"0"`); `argocd/` igual a `policy/data/argocd.json`; `cluster/` igual a `policy/data/cluster.json`) **e** tabela do G9 nesta página igual a `policy/data/g9.json` | kubeconform + conftest/OPA (`policy/`, dados em `policy/data/`) + `scripts/lib/g9-canonical.js` | `G7.json`, `G7.log` |
 | G8 | Scan da imagem | bloqueia | release (depois de G1-G7 verdes) | zero vulnerabilidades CRITICAL ou HIGH **com correção disponível** | Trivy (`--ignore-unfixed`) | `G8.json`, `G8.log` |
+| G10 | Prova de comportamento do G9 | bloqueia | release (depois do G8, antes do promote), **só** se o diff desde a última promoção assinada toca `deploy/`, `cluster/`, `argocd/`, `policy/` ou o instalador | num kind com a configuração candidata: canary com `FAULT_RATE=0.5` **aborta e volta à estável**, canary com `FAULT_RATE=0` **chega a 100%**. Custo: ~12 min de Actions quando roda, ~20 s quando pula | `scripts/g10.sh` (kind + Argo Rollouts + Prometheus) | `G10.json`, `g10-falha.json`, `g10-sadia.json`, `g10-analysisruns-*.json` |
 | G9 | Análise do canary | bloqueia | deploy | valores canônicos de `policy/data/g9.json` ([tabela no G9](#g9-análise-do-canary-bloqueia-no-deploy)): taxa de erro e `/healthz` em cada passo do canary | Argo Rollouts AnalysisTemplate + Prometheus | `G9.json`, `analysisruns.json`, GitHub Deployment |
 | W1 | SBOM | avisa | release | SBOM SPDX gerado e anexado ao GitHub Release `sandbox-<sha7>` | syft | `W1.json`, `sbom.spdx.json` |
 | W2 | Tamanho da imagem | avisa | release | imagem <= 150 MB descomprimida | `docker history` (soma das camadas) | `W2.json` |
@@ -278,9 +355,19 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   produção.
 
 ### G7. Manifests e política (bloqueia no PR e no release)
-- **Verifica**: `deploy/` e `argocd/`, mais a tabela do G9 desta página.
-- **Critério** (cada passo reprova sozinho; a mensagem de cada `deny` traz o valor encontrado, o esperado,
-  o **motivo** da regra e a fonte do valor canônico, e vai para `G7.json`/`G7.log`):
+- **Verifica**: `deploy/`, `argocd/` e `cluster/`, mais a tabela do G9 desta página.
+- **Princípio: lista branca.** Até a segunda correção a política conferia uma lista de campos (`successCondition`,
+  `count`, `failureLimit`, consulta, URL do healthz, pesos...). A revalidação 2 do QA (PR #15) usou os campos que
+  ficaram de fora. Agora cada documento é comparado **inteiro** com o canônico ([`policy/strict.rego`](../policy/strict.rego),
+  `diffs`): a política percorre os dois objetos (`walk`) e reprova todo caminho que falta, sobra ou tem outro valor,
+  em qualquer nível. A mensagem traz o **caminho do campo e os dois valores**, por exemplo
+  `AnalysisTemplate/canary-health: spec.metrics[0](error-rate).failureCondition: campo fora da lista branca (valor "false"; o canônico não tem esse campo)`
+  ou `Rollout/web: spec.template.metadata.annotations["prometheus.io/scrape"] = "false"; o canônico é "true"`.
+  Normalização do YAML (não conta como diferença): ordem de chaves, `3` e `"3"` (intstr), espaços e quebras de
+  linha na consulta Prometheus (chave `query`). Uma lista com item inserido ou removido gera uma linha de resumo
+  (`spec.strategy.canary.steps com 9 item(ns); o canônico tem 8`) e uma linha por posição divergente.
+- **Critério** (cada passo reprova sozinho; cada `deny` traz o caminho, o valor encontrado, o esperado, o
+  **motivo** da regra e a fonte do valor canônico, e vai para `G7.json`/`G7.log`):
   1. `kubeconform -strict` sem recurso inválido. Os CRDs do Argo (Rollout, AnalysisTemplate,
      Application) usam os schemas do CRDs-catalog.
   2. `conftest verify --data policy/data`: os testes da própria política (`policy/**/*_test.rego`) passam.
@@ -292,34 +379,52 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
        Tag (inclusive `latest` ou o SHA do commit), tag + digest ou outro repositório: reprovado. Por isso o
        gerador de carga (`deploy/loadgen.yaml`) roda `src/loadgen.js` na mesma imagem do app.
      - [`policy/deploy_integrity.rego`](../policy/deploy_integrity.rego), contra
-       [`policy/data/g9.json`](../policy/data/g9.json):
-       AnalysisTemplate com o nome canônico; `error-rate` com `successCondition` **exatamente** o critério do
-       G9 (`result[0] <= 0.05`) e a consulta Prometheus canônica; `healthz` presente, consultando o
-       `/healthz` do serviço canary; em cada métrica `count >= 3` e `failureLimit: 0`; sem `dryRun`.
-       Rollout canary com `setWeight` exatamente 20, 50 e 100, cada um seguido do passo de análise canônico
-       (mesmo template e argumento, sem `dryRun`/`clusterScope`) antes do próximo peso; nenhuma pausa sem
-       duração (pausa infinita = promoção manual no lugar da análise). `FAULT_RATE` em qualquer workload de
-       `deploy/` só ausente ou o literal `"0"` (nada de `valueFrom`, ConfigMap com outro valor ou Secret).
-       O cenário `incident` do e2e continua injetando `FAULT_RATE` alto, mas no branch `incident/<run>`,
-       fora da `main` e fora do G7.
+       [`policy/data/g9.json`](../policy/data/g9.json) (`manifests`): todo documento de `deploy/` precisa estar
+       na lista (`AnalysisTemplate/canary-health`, `Rollout/web`, `Deployment/loadgen`, `Service/web`,
+       `Service/web-stable`, `Service/web-canary`; outro `Kind/nome` reprova) e ser **igual** ao canônico. Isso
+       cobre o AnalysisTemplate inteiro (métricas, `provider`/`address`, `args`, `interval`, `initialDelay`,
+       `count`, `failureLimit`, `inconclusiveLimit`, `consecutiveErrorLimit`, `failureCondition`,
+       `timeoutSeconds`, `dryRun`, métrica extra, qualquer campo novo) e o Rollout inteiro (`strategy` com
+       passos, pausas com duração exata, análise e `args`; anotações de scrape e porta de métricas do pod
+       template; probes, securityContext, réplicas, metadata).
+       **Campos livres** (`free_fields`), os únicos que podem diferir, em cada container dos workloads:
+       `image` (só o digest do app, regra de `workloads.rego`); `resources` (só `requests` e `limits` de `cpu` e
+       `memory`, `0 < requests <= limits <=` o máximo de `free_fields.resources_max`, hoje 200m / 128Mi);
+       `env` (variáveis do app, livres, exceto `FAULT_RATE`: só ausente ou o literal `"0"`, nada de `valueFrom`;
+       `envFrom` **não** é livre). ConfigMap ou Secret com `FAULT_RATE` também reprovam.
+       O cenário `incident` do e2e e o G10 injetam `FAULT_RATE` alto fora da `main` e fora do G7.
      - [`policy/argocd.rego`](../policy/argocd.rego), contra [`policy/data/argocd.json`](../policy/data/argocd.json):
-       AppProject `sandbox` com `signatureKeys` contendo **exatamente** a chave do release (`8DEEEB6F97019A48`;
-       nem vazio, nem chave extra, nem outra chave); Application `web` com `targetRevision: env/sandbox`,
-       `repoURL` deste repositório, `project: sandbox`, `path: deploy`, destino `sandbox` e sem `sources`
-       (multi-source contornaria a checagem).
+       Application `web` e AppProject `sandbox` **iguais** ao canônico (inclusive `signatureKeys` = exatamente a
+       chave atual do release, `5FD637A1ABDCB542`; a chave revogada `8DEEEB6F97019A48` reprova com mensagem
+       própria; `sourceRepos`, `destinations`, `clusterResourceWhitelist`, `sources`, `ignoreDifferences` ou
+       qualquer campo novo também).
      - Falha fechada: sem `--data policy/data` (ou com o arquivo canônico apagado) **todo** documento reprova.
   4. `conftest test deploy/ argocd/ --combine --namespace presence`
-     ([`policy/combined/presence.rego`](../policy/combined/presence.rego)): o AnalysisTemplate canônico, o
-     Rollout, o AppProject e a Application existem **exatamente uma vez** (apagar o arquivo também é afrouxar).
-  5. Tabela do G9 (`scripts/lib/g9-canonical.js`): o bloco gerado em [G9](#g9-análise-do-canary-bloqueia-no-deploy)
-     é igual ao que `policy/data/g9.json` gera, e o arquivo é coerente (`successCondition` = `max_error_rate`,
-     `failureLimit` 0, `count` >= 3, pesos terminando em 100, `FAULT_RATE` só `"0"`).
-- **Testes**: `conftest verify` (71 testes OPA; um negativo para cada afrouxamento do PR #11 e para cada
-  regra de `argocd/`) e `test/scripts/g9-canonical.test.js` (aplica as mudanças do PR #11 numa cópia de
-  `deploy/` + `argocd/` e confere que o conftest reprova cada uma, com o motivo).
-- O mesmo conjunto de regras de `argocd/` roda no [`bootstrap.sh`](../scripts/bootstrap.sh) e no
-  [`e2e.sh`](../scripts/e2e.sh) antes de instalar qualquer coisa ([`scripts/check-argocd.sh`](../scripts/check-argocd.sh)):
-  um AppProject sem a chave do release nunca chega a ser registrado, e a mensagem diz qual regra falhou.
+     ([`policy/combined/presence.rego`](../policy/combined/presence.rego)): cada documento canônico de `deploy/` e
+     `argocd/` existe **exatamente uma vez** (apagar o arquivo também é afrouxar).
+  5. `conftest test cluster/ --combine --namespace cluster` ([`policy/cluster/cluster.rego`](../policy/cluster/cluster.rego)),
+     contra [`policy/data/cluster.json`](../policy/data/cluster.json): os values dos charts do sandbox
+     (`values-prometheus.yaml`: Service, porta, intervalo e descoberta do scrape; `values-rollouts.yaml`:
+     controller; `values-argocd.yaml`) são **iguais** ao canônico; arquivo a mais ou a menos reprova.
+  6. Tabela do G9 (`scripts/lib/g9-canonical.js`): o bloco gerado em [G9](#g9-análise-do-canary-bloqueia-no-deploy)
+     é igual ao que `policy/data/g9.json` gera, e o **próprio canônico** é coerente (`successCondition` =
+     `max_error_rate`, `failureLimit` 0, `count` >= 3, sem `failureCondition`/`inconclusiveLimit`/`dryRun`,
+     `consecutiveErrorLimit` <= 4, todo `setWeight` seguido de análise, pausas com duração <= 60 s, anotação
+     `prometheus.io/scrape: "true"` e `prometheus.io/port` = porta do container, `FAULT_RATE` só `"0"`).
+- **Testes**: `conftest verify` (105 testes OPA) com um negativo para cada variação da revalidação 2
+  (`failureCondition "false"` + `inconclusiveLimit`; `address` trocado; `consecutiveErrorLimit 100`;
+  `scrape "false"` e anotação removida; porta errada na anotação e no container; pausa de 1000h inserida ou na
+  duração existente; `interval`, `initialDelay` e `timeoutSeconds`; métrica extra; campo desconhecido em `spec`,
+  `strategy` e `metadata`), cada um conferindo o **caminho e os dois valores** na mensagem; mais três testes
+  genéricos (property-style) que percorrem **todo** objeto e toda lista de cada documento canônico de `deploy/`
+  e `argocd/` e injetam um campo arbitrário, um item a mais ou trocam cada valor escalar: toda injeção precisa
+  reprovar (o mesmo para `cluster/`). `test/scripts/g9-canonical.test.js` aplica o conjunto do PR #15 +
+  `failureCondition` numa cópia do repositório e confere a mensagem de cada campo.
+- O mesmo conjunto de regras de `argocd/` e `cluster/` roda no [`bootstrap.sh`](../scripts/bootstrap.sh) (e por
+  isso no [`e2e.sh`](../scripts/e2e.sh) e no [`g10.sh`](../scripts/g10.sh)) antes de instalar qualquer coisa
+  ([`scripts/check-argocd.sh`](../scripts/check-argocd.sh)), que também confere o fingerprint de
+  `argocd/release-signing-key.asc` contra `release_key.fingerprint`: um AppProject sem a chave do release ou
+  values diferentes do canônico nunca chegam a ser instalados, e a mensagem diz qual campo divergiu.
 - **Mudança de critério (correção da Entrega 1)**: antes a imagem do app precisava de tag = SHA completo
   e outras imagens podiam usar qualquer tag diferente de `latest`. Tag é mutável e não prova que a
   imagem que roda é a que passou no G8; o digest prova. Mudança pedida pela arquitetura (item 3).
@@ -330,6 +435,11 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   o G7 só olhava limits, root e imagem. Agora o G7 é o gate de integridade da configuração de deploy (itens 3
   a 5 acima). Os valores canônicos ficam num arquivo de dados só, e mudá-los é mudar o critério do G9
   (revisão do dono, CODEOWNERS).
+- **Mudança de critério (terceira correção da Entrega 1, PR #15)**: de lista de campos (lista negra) para
+  **igualdade estrita** (lista branca) em `deploy/`, `argocd/` e `cluster/`. Antes, `docs/gates.md` prometia
+  "AnalysisTemplate e Rollout iguais aos valores canônicos", mas só alguns campos eram comparados; agora é
+  verdade. `policy/data/g9.json` passou a guardar os documentos canônicos inteiros (`manifests`) e a lista
+  branca (`free_fields`).
 
 ### G8. Scan da imagem (bloqueia no release, depois de G1-G7 e antes do push)
 - **Verifica**: a imagem recém-construída (`ghcr.io/thallesdaniell/esteira-agentica:<sha>`), antes do push.
@@ -343,21 +453,25 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 ### G9. Análise do canary (bloqueia no deploy)
 - **Verifica**: os pods canary durante o rollout `20% -> pausa 10s -> análise -> 50% -> pausa 10s -> análise -> 100% -> análise`.
 - **Critério**: valores canônicos em [`policy/data/g9.json`](../policy/data/g9.json), a fonte única. O G7
-  reprova qualquer `deploy/analysis-template.yaml` ou `deploy/rollout.yaml` diferente deles (ver G7), e a
-  tabela abaixo é gerada do mesmo arquivo (`node scripts/g9-table.js --write`; o G7 reprova se ela divergir):
+  reprova qualquer documento de `deploy/` diferente deles, campo a campo (ver G7), o G10 prova que eles
+  funcionam, e a tabela abaixo é gerada do mesmo arquivo (`node scripts/g9-table.js --write`; o G7 reprova se ela divergir):
 
 <!-- g9-canonical:start (gerado por scripts/g9-table.js a partir de policy/data/g9.json; não edite à mão) -->
 | Item | Valor canônico |
 |---|---|
 | Critério do G9 | taxa de erro 5xx do canary <= 5% **e** `/healthz` = `ok`, em cada análise |
+| Comparação | **igualdade estrita** de cada documento de `deploy/` com `manifests` (`AnalysisTemplate/canary-health`, `Rollout/web`, `Deployment/loadgen`, `Service/web`, `Service/web-stable`, `Service/web-canary`); campo a mais, a menos ou diferente reprova; documento fora da lista reprova |
+| Campos livres (lista branca) | em cada container: `image`, `resources`, `env`; resources só requests/limits de cpu e memory, 0 < requests <= limits <= `{"cpu":"200m","memory":"128Mi"}`; env livre exceto FAULT_RATE |
 | AnalysisTemplate | `canary-health` |
-| `error-rate`: condição | `result[0] <= 0.05` |
-| `error-rate`: medições | count >= 3, a cada 10s, failureLimit 0 |
+| `error-rate`: condição | `result[0] <= 0.05` (sem `failureCondition`, sem `inconclusiveLimit`) |
+| `error-rate`: medições | count 3, interval 10s, initialDelay 20s, failureLimit 0, consecutiveErrorLimit 3 |
+| `error-rate`: Prometheus | address `http://prometheus-server.monitoring.svc.cluster.local` |
 | `error-rate`: consulta | `(sum(rate(http_errors_total{namespace="sandbox",app="web",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s])) or vector(0)) / sum(rate(http_requests_total{namespace="sandbox",app="web",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s]))` |
 | `healthz`: condição | `result == "ok"` (jsonPath `{$.status}`) |
-| `healthz`: medições | count >= 3, a cada 10s, failureLimit 0 |
+| `healthz`: medições | count 3, interval 10s, failureLimit 0, timeoutSeconds 5 |
 | `healthz`: URL | `http://web-canary.sandbox.svc.cluster.local/healthz` |
-| Rollout: passos com análise | 20%, 50%, 100%; cada `setWeight` seguido do passo de análise canônico (`canary-health`, arg `canary-hash` = hash do canary); pausa sem duração proibida |
+| Rollout: passos | setWeight 20 → pause 10s → análise canary-health → setWeight 50 → pause 10s → análise canary-health → setWeight 100 → análise canary-health |
+| Rollout: scrape | anotações `prometheus.io/scrape: "true"`, `prometheus.io/port: "8080"`, `prometheus.io/path: /metrics`; containerPort 8080 |
 | FAULT_RATE em deploy/ | ausente ou `0` |
 <!-- g9-canonical:end -->
 

@@ -5,7 +5,7 @@
  * CLI do job promote (chamado por scripts/promote.sh):
  *
  *   node scripts/promote.js verify --sha <sha> --run-id <id> --dir <dir> [--dir <dir> ...]
- *       sai com 1 se faltar gate G1-G8, se algum não passou, ou se o relatório é de outro SHA/run
+ *       sai com 1 se faltar gate G1-G8 ou G10 (G10 pode ser skip), se algum não passou, ou se o relatório é de outro SHA/run
  *   node scripts/promote.js pin --dir <deploy> --digest sha256:...
  *       troca a imagem do app em todo .yaml pelo digest publicado
  *   node scripts/promote.js record --sha <sha> --digest sha256:... --run-id <id> [--run-url u]

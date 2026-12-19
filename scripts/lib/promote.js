@@ -6,14 +6,17 @@
  *
  * O promote é o ÚNICO escritor do branch env/sandbox, que é o que o Argo CD
  * sincroniza. Antes de assinar o commit ele precisa provar que:
- *  1. todos os gates bloqueantes G1-G8 do SHA promovido passaram NESTE run;
+ *  1. todos os gates bloqueantes G1-G8 e G10 do SHA promovido passaram NESTE run
+ *     (G10 pode vir `skip`: o diff desde a última promoção não tocou configuração);
  *  2. o deploy/ copiado da main só referencia a imagem que ele mesmo publicou
  *     (por digest).
  */
 
 const APP_IMAGE_REPO = 'ghcr.io/thallesdaniell/esteira-agentica';
 const PLACEHOLDER_DIGEST = `sha256:${'0'.repeat(64)}`;
-const REQUIRED_GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8'];
+const REQUIRED_GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G10'];
+// gates bloqueantes que podem ser pulados por regra própria (G10: só roda se a configuração mudou)
+const SKIPPABLE_GATES = ['G10'];
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 const APP_REF_RE = /ghcr\.io\/thallesdaniell\/esteira-agentica@sha256:[0-9a-f]{64}/g;
 
@@ -53,7 +56,8 @@ function verifyGateReports(reports, { sha, runId, required = REQUIRED_GATES }) {
     const c = r.context || {};
     if (c.commit !== sha) errors.push(`${r.gate}: avaliou o commit ${c.commit}, não ${sha}`);
     if (runId && Number(c.run_id) !== Number(runId)) errors.push(`${r.gate}: veio do run ${c.run_id}, não do run ${runId}`);
-    if (r.blocking && r.status !== 'pass') errors.push(`${r.gate}: status ${r.status} (bloqueante)`);
+    const okStatus = r.status === 'pass' || (r.status === 'skip' && SKIPPABLE_GATES.includes(r.gate));
+    if (r.blocking && !okStatus) errors.push(`${r.gate}: status ${r.status} (bloqueante)`);
     if (byGate[r.gate] && byGate[r.gate] !== r.status) errors.push(`${r.gate}: relatórios conflitantes`);
     byGate[r.gate] = r.status;
   }
@@ -77,4 +81,4 @@ function promotionRecord({ sourceCommit, digest, runId, runUrl, previousDeployCo
   };
 }
 
-module.exports = { APP_IMAGE_REPO, PLACEHOLDER_DIGEST, REQUIRED_GATES, digestRef, pinImages, verifyGateReports, promotionRecord };
+module.exports = { APP_IMAGE_REPO, PLACEHOLDER_DIGEST, REQUIRED_GATES, SKIPPABLE_GATES, digestRef, pinImages, verifyGateReports, promotionRecord };

@@ -11,7 +11,7 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
 | Campo | Tipo | Descrição |
 |---|---|---|
 | `schema_version` | string | `"1.1"` (1.1 adicionou `context.source_commit` e `context.deploy_commit`; relatórios 1.0 não têm esses campos) |
-| `gate` | string | `G1`…`G9`, `W1`…`W3` |
+| `gate` | string | `G1`…`G10`, `W1`…`W3` |
 | `name` | string | nome curto do gate |
 | `stage` | string | `pr`, `release`, `deploy` ou `local` |
 | `blocking` | bool | `true` se o gate pode bloquear |
@@ -37,6 +37,7 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
 | `started_at` / `finished_at` | ISO-8601 | início e fim |
 | `duration_ms` | number | duração |
 | `analysis_steps` | object[] | **só no G9**: cada AnalysisRun com as medições de `error-rate` e `healthz` |
+| `g10` | object | **só no G10** (campo adicionado na 1.1, compatível): `trigger` (`run`, `reason`, `base` = `source_commit` da última promoção assinada, `touched` = arquivos de configuração no diff), `skip_g7` (bool: configuração instalada sem o G7, modo de defesa em profundidade), `fault_rate` (número), `phases.fault` e `phases.ok` (cada uma: `outcome` = `aborted`/`promoted`/`timeout`, `rolled_back`, `max_error_rate`, `analysis`, `analysis_errors`, `steps` com as medições de cada AnalysisRun, `since`). No G10, `measured.value` é o erro máximo medido na fase com `FAULT_RATE` alto e `status` é `skip` quando o diff não tocou configuração |
 
 ## Exemplo (G6 reprovado)
 
@@ -71,6 +72,8 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
 - No teste `unsigned`: `unsigned.json` (resultado `blocked`/`fail`, commit não assinado, topo assinado,
   mensagem de erro do Argo CD, `limits` vivos no cluster) e `unsigned-application-status.yaml`.
 - No cenário `incident`: `incident-ephemeral-key.asc` (pública da chave efêmera do teste).
+- No G10 (artifact `gates-report-g10`): `G10.json`, `g10-falha.json` e `g10-sadia.json` (resultado de cada fase),
+  `g10-analysisruns-falha.json`, `g10-analysisruns-sadia.json` e `g10-rollout-final.yaml`.
 
 ## `promotion.json` (raiz de cada commit em `env/sandbox`)
 

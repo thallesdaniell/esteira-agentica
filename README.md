@@ -5,7 +5,7 @@ Só gates determinísticos decidem se o deploy sai ou fica bloqueado. A IA entra
 e só nas exceções.
 
 - App: serviço HTTP em Node.js 22 sem framework (`GET /`, `/healthz`, `/metrics`; `FAULT_RATE` injeta 500).
-- CI: GitHub Actions com os gates G1 a G8 ([catálogo completo](docs/gates.md)).
+- CI: GitHub Actions com os gates G1 a G8 e G10 ([catálogo completo](docs/gates.md)).
 - CD: GitOps com Argo CD seguindo o branch de ambiente `env/sandbox` (só commits assinados pelo release),
   canary com Argo Rollouts e análise via Prometheus (G9), tudo num cluster kind.
 - Registro: cada deploy vira um GitHub Deployment (`sandbox`), fonte das métricas [DORA](docs/dora.md).
@@ -50,8 +50,9 @@ direto no `env/sandbox`. Detalhes, testes e o risco residual em
 | G4 | SAST | Semgrep sem ERROR | PR, release |
 | G5 | dependências | `npm audit --audit-level=high` limpo | PR, release |
 | G6 | segredos | gitleaks sem achados | PR, release |
-| G7 | manifests e política | kubeconform válido + OPA (limits, runAsNonRoot, imagem só do app e por digest; integridade da configuração de deploy: AnalysisTemplate/Rollout = valores canônicos do G9 em `policy/data/g9.json`, `FAULT_RATE` ausente ou `"0"`, AppProject só com a chave do release, Application em `env/sandbox`) | PR, release |
+| G7 | manifests e política | kubeconform válido + OPA (limits, runAsNonRoot, imagem só do app e por digest; **igualdade estrita (lista branca)**: `deploy/` = `policy/data/g9.json`, exceto image/resources/env sem `FAULT_RATE` alto; `argocd/` = `policy/data/argocd.json` com a chave atual do release; `cluster/` = `policy/data/cluster.json`) | PR, release |
 | G8 | imagem | Trivy sem CRITICAL/HIGH com correção (só depois de G1-G7 verdes) | release |
+| G10 | prova do G9 | só se a configuração mudou: kind com a configuração candidata, canary com `FAULT_RATE=0.5` aborta e volta, canary sadio chega a 100% (`scripts/g10.sh`, ~12 min) | release, antes do promote |
 | G9 | canary | erro <= 5% e `/healthz` ok em cada passo | deploy (rollback automático) |
 | W1, W2, W3 | SBOM, tamanho > 150 MB, licenças | só avisam | n/a |
 
@@ -67,6 +68,8 @@ npm run gates                 # G1-G7 + W3; evidência em gates-report/
 node scripts/gate.js check    # sai com 1 se algum bloqueante falhou
 docker build -t ghcr.io/thallesdaniell/esteira-agentica:$(git rev-parse HEAD) .   # G8 usa a tag local; o deploy usa o digest
 node scripts/gate.js run G8 W1 W2 --image ghcr.io/thallesdaniell/esteira-agentica:$(git rev-parse HEAD)
+G10_FORCE=1 scripts/g10.sh   # G10 local: kind esteira-g10, imagem construída aqui; G10.json em gates-report/
+G10_FORCE=1 G10_SKIP_G7=1 G10_EXPECT=fail scripts/g10.sh   # defesa em profundidade: config neutralizada sem G7
 ```
 
 ## Subir o sandbox (kind + Argo CD + Argo Rollouts + Prometheus)
@@ -250,8 +253,8 @@ deploy/              manifests (Rollout, Services, AnalysisTemplate, loadgen); n
                      placeholder, copiados para env/sandbox com o digest real pelo promote
 argocd/              Application (segue env/sandbox), AppProject (signatureKeys) e a chave pública do release
 cluster/             values dos charts (Argo CD, Rollouts, Prometheus)
-policy/              política OPA do G7 + testes (workloads, integridade do G9, argocd/, presença);
-                     policy/data/ com os valores canônicos (g9.json gera a tabela do G9 em docs/gates.md)
+policy/              política OPA do G7 + testes (igualdade estrita: deploy/, argocd/, cluster/; presença);
+                     policy/data/ com os documentos canônicos (g9.json gera a tabela do G9 em docs/gates.md)
 docs/                gates.md, evidence-schema.md, learning-data.md, dora.md
 ```
 

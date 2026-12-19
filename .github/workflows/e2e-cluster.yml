@@ -7,6 +7,10 @@
 #  - chamado pelo release.yml depois do promote (o push feito com
 #    GITHUB_TOKEN não dispara outros workflows, por isso a chamada direta);
 #  - em push na main que mude a infraestrutura do sandbox (smoke de env/sandbox).
+#  - manualmente, scenario g10: roda o G10 (scripts/g10.sh) no ref do dispatch,
+#    com a imagem da promoção atual; com g10_skip_g7 a configuração é instalada
+#    SEM passar pelo G7 e g10_expect=fail fica verde quando o G10 reprova
+#    (prova de defesa em profundidade num branch com a configuração neutralizada).
 # Teste negativo: smoke com expect=refused termina VERDE quando o Argo CD recusa
 # o target_ref sem a assinatura do release (um teste que prova o bloqueio não
 # fica vermelho). Antes de instalar, scripts/check-argocd.sh confere argocd/
@@ -17,9 +21,9 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: canary (base -> alvo), incident (FAULT_RATE alto, espera rollback), smoke ou unsigned (commit sem assinatura em env/sandbox)
+        description: canary (base -> alvo), incident (FAULT_RATE alto, espera rollback), smoke, unsigned (commit sem assinatura em env/sandbox) ou g10 (prova de comportamento do G9 no ref do dispatch)
         type: choice
-        options: [canary, incident, smoke, unsigned]
+        options: [canary, incident, smoke, unsigned, g10]
         default: canary
       target_ref:
         description: commit/branch alvo (padrão env/sandbox; outro ref sem a assinatura do release é recusado pelo Argo CD)
@@ -42,6 +46,15 @@ on:
         description: registrar GitHub Deployment e learning-data
         type: boolean
         default: true
+      g10_skip_g7:
+        description: g10 - instalar a configuração SEM o G7 (defesa em profundidade)
+        type: boolean
+        default: false
+      g10_expect:
+        description: g10 - pass, ou fail (verde quando o G10 REPROVA a configuração)
+        type: choice
+        options: [pass, fail]
+        default: pass
   workflow_call:
     inputs:
       scenario:
@@ -116,7 +129,18 @@ jobs:
         with:
           path: ~/.cache/helm
           key: helm-${{ hashFiles('scripts/bootstrap.sh') }}
+      - name: G10 (scenario g10)
+        if: inputs.scenario == 'g10'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+          G10_FORCE: '1'
+          G10_IMAGE_FROM: env
+          G10_SKIP_G7: ${{ inputs.g10_skip_g7 && '1' || '0' }}
+          G10_EXPECT: ${{ inputs.g10_expect || 'pass' }}
+        run: scripts/g10.sh
       - name: E2E
+        if: inputs.scenario != 'g10'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GHCR_USER: ${{ github.actor }}

@@ -22,6 +22,9 @@ const KUBECONFORM_CRDS =
   'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json';
 
 const TEST_GLOB = 'test/**/*.test.js';
+// G10: FAULT_RATE da fase que precisa abortar e custo medido de um run (kind + charts + 3 deploys)
+const G10_FAULT_RATE = 0.5;
+const G10_COST_MINUTES = 12;
 
 const GATES = {
   G1: {
@@ -136,7 +139,7 @@ const GATES = {
     stage: 'pr',
     blocking: true,
     criterion:
-      'kubeconform válido (strict) e conftest/OPA sem violação: limits de CPU e memória, runAsNonRoot, imagem só ghcr.io/thallesdaniell/esteira-agentica por digest (sha256); integridade da configuração de deploy (AnalysisTemplate e Rollout iguais aos valores canônicos do G9, FAULT_RATE ausente ou "0", AppProject com signatureKeys = chave do release, Application em env/sandbox); tabela do G9 em docs/gates.md igual a policy/data/g9.json',
+      'kubeconform válido (strict) e conftest/OPA sem violação: limits de CPU e memória, runAsNonRoot, imagem só ghcr.io/thallesdaniell/esteira-agentica por digest (sha256); integridade por IGUALDADE ESTRITA (lista branca) com o canônico: cada documento de deploy/ igual a policy/data/g9.json (campos livres só image, resources dentro do máximo e env sem FAULT_RATE diferente de "0"), argocd/ igual a policy/data/argocd.json (AppProject com signatureKeys = chave atual do release) e cluster/ igual a policy/data/cluster.json; qualquer campo a mais, a menos ou diferente reprova com o caminho e os dois valores; tabela do G9 em docs/gates.md igual a policy/data/g9.json',
     tool: 'kubeconform + conftest',
     versionCmd: ['conftest', '--version'],
     steps: [
@@ -160,6 +163,12 @@ const GATES = {
         // o conjunto: AnalysisTemplate, Rollout, AppProject e Application existem uma vez
         label: 'conftest presença',
         cmd: ['conftest', 'test', 'deploy/', 'argocd/', '--combine', '--namespace', 'presence', '--policy', 'policy/', '--data', 'policy/data', '--output', 'json', '--no-color'],
+        parse: (r) => p.parseConftest(r.stdout),
+      },
+      {
+        // values dos charts (Prometheus, Argo Rollouts, Argo CD): o conjunto de cluster/
+        label: 'conftest cluster',
+        cmd: ['conftest', 'test', 'cluster/', '--combine', '--namespace', 'cluster', '--policy', 'policy/', '--data', 'policy/data', '--output', 'json', '--no-color'],
         parse: (r) => p.parseConftest(r.stdout),
       },
       {
@@ -239,6 +248,16 @@ const GATES = {
     steps: [], // executado pelo Argo Rollouts no cluster; evidência gerada por scripts/e2e.sh
     unit: 'taxa de erro máxima observada',
   },
+  G10: {
+    name: 'Prova de comportamento do G9',
+    stage: 'release',
+    blocking: true,
+    costMinutes: G10_COST_MINUTES,
+    criterion: `só quando o diff desde a última promoção assinada em env/sandbox toca deploy/, cluster/, argocd/, policy/ ou o instalador (scripts/bootstrap.sh, check-argocd.sh, g10.sh): num kind com a configuração candidata, o canary com FAULT_RATE=${G10_FAULT_RATE} precisa ABORTAR e voltar à versão estável, e o canary com FAULT_RATE=0 precisa chegar a 100%; senão o promote é pulado e env/sandbox não muda (~${G10_COST_MINUTES} min de Actions quando roda)`,
+    tool: 'kind + Argo Rollouts + Prometheus (scripts/g10.sh)',
+    steps: [], // executado por scripts/g10.sh (job g10 do release); evidência G10.json
+    unit: 'taxa de erro máxima medida na fase com FAULT_RATE alto',
+  },
 };
 
 const STAGE_GATES = {
@@ -256,4 +275,4 @@ function readOr(file, fallback = '') {
   }
 }
 
-module.exports = { GATES, STAGE_GATES, REPORT_DIR, COVERAGE_MIN, IMAGE_MAX_MB };
+module.exports = { GATES, STAGE_GATES, REPORT_DIR, COVERAGE_MIN, IMAGE_MAX_MB, G10_FAULT_RATE, G10_COST_MINUTES };
