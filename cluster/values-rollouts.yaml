@@ -1,3 +1,4 @@
+# Values canônicos do Argo Rollouts (fonte: policy/data/cluster.json; conferidos pelo G7 e pelo bootstrap).
 dashboard:
   enabled: false
 controller:
