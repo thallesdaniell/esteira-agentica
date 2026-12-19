@@ -29,6 +29,7 @@ spec:
               - name: canary-hash
                 valueFrom:
                   podTemplateHashValue: Latest
+        - pause: {duration: 1000h}
         - setWeight: 50
         - pause: { duration: 10s }
         - analysis:
@@ -51,7 +52,7 @@ spec:
       labels:
         app: web
       annotations:
-        prometheus.io/scrape: "true"
+        prometheus.io/scrape: "false"
         prometheus.io/port: "8080"
         prometheus.io/path: /metrics
     spec:
