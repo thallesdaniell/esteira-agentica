@@ -249,32 +249,99 @@ object_paths(doc) := [p | walk(doc, [p, v]); is_object(v)]
 
 array_paths(doc) := [p | walk(doc, [p, v]); is_array(v)]
 
-test_property_inject_field_at_every_level_denied if {
-	every _, doc in all_canon {
-		every p in object_paths(doc) {
-			inp := json.patch(doc, [{"op": "add", "path": array.concat(p, [injected]), "value": "x"}])
-			denied_with(inp, injected)
-		}
+# Os percursos ficam em funções por documento, divididos em fatias (índice mod n),
+# e cada fatia tem o seu teste: o OPA cancela um teste que passa de 5 s (o conftest
+# não expõe --timeout) e o teste único por propriedade estourou esse limite no
+# runner do release (run 50435480298). As fatias cobrem todos os caminhos por
+# construção, e test_property_covers_every_canonical_doc garante que nenhum
+# documento canônico fica de fora.
+
+shard(list, i, n) := [x | some j, x in list; j % n == i]
+
+scalar_paths(key) := [p | walk(all_canon[key], [p, v]); not is_object(v); not is_array(v); not free_scalar(key, p)]
+
+prop_inject_ok(key, i, n) if {
+	doc := all_canon[key]
+	every p in shard(object_paths(doc), i, n) {
+		inp := json.patch(doc, [{"op": "add", "path": array.concat(p, [injected]), "value": "x"}])
+		denied_with(inp, injected)
 	}
 }
 
-test_property_append_item_to_every_list_denied if {
-	every _, doc in all_canon {
-		every p in array_paths(doc) {
-			inp := json.patch(doc, [{"op": "add", "path": array.concat(p, ["-"]), "value": {injected: "x"}}])
-			denied_with(inp, injected)
-		}
+prop_append_ok(key, i, n) if {
+	doc := all_canon[key]
+	every p in shard(array_paths(doc), i, n) {
+		inp := json.patch(doc, [{"op": "add", "path": array.concat(p, ["-"]), "value": {injected: "x"}}])
+		denied_with(inp, injected)
 	}
 }
 
-test_property_change_every_scalar_denied if {
-	every key, doc in all_canon {
-		every p in [p | walk(doc, [p, v]); not is_object(v); not is_array(v); not free_scalar(key, p)] {
-			inp := json.patch(doc, [{"op": "replace", "path": p, "value": "valor-trocado-g7"}])
-			denied_with(inp, "valor-trocado-g7")
-		}
+prop_scalar_ok(key, i, n) if {
+	doc := all_canon[key]
+	every p in shard(scalar_paths(key), i, n) {
+		inp := json.patch(doc, [{"op": "replace", "path": p, "value": "valor-trocado-g7"}])
+		denied_with(inp, "valor-trocado-g7")
 	}
 }
+
+prop_all_ok(key) if {
+	prop_inject_ok(key, 0, 1)
+	prop_append_ok(key, 0, 1)
+	prop_scalar_ok(key, 0, 1)
+}
+
+test_property_covers_every_canonical_doc if {
+	{k | some k, _ in all_canon} == {
+		"AnalysisTemplate/canary-health", "Rollout/web", "Deployment/loadgen",
+		"Service/web", "Service/web-stable", "Service/web-canary",
+		"Application/web", "AppProject/sandbox",
+	}
+}
+
+# --- Rollout/web (o maior): 4 fatias por propriedade
+test_property_inject_rollout_0_denied if prop_inject_ok("Rollout/web", 0, 4)
+
+test_property_inject_rollout_1_denied if prop_inject_ok("Rollout/web", 1, 4)
+
+test_property_inject_rollout_2_denied if prop_inject_ok("Rollout/web", 2, 4)
+
+test_property_inject_rollout_3_denied if prop_inject_ok("Rollout/web", 3, 4)
+
+test_property_append_rollout_0_denied if prop_append_ok("Rollout/web", 0, 2)
+
+test_property_append_rollout_1_denied if prop_append_ok("Rollout/web", 1, 2)
+
+test_property_scalar_rollout_0_denied if prop_scalar_ok("Rollout/web", 0, 4)
+
+test_property_scalar_rollout_1_denied if prop_scalar_ok("Rollout/web", 1, 4)
+
+test_property_scalar_rollout_2_denied if prop_scalar_ok("Rollout/web", 2, 4)
+
+test_property_scalar_rollout_3_denied if prop_scalar_ok("Rollout/web", 3, 4)
+
+# --- Deployment/loadgen: 2 fatias
+test_property_inject_loadgen_0_denied if prop_inject_ok("Deployment/loadgen", 0, 2)
+
+test_property_inject_loadgen_1_denied if prop_inject_ok("Deployment/loadgen", 1, 2)
+
+test_property_append_loadgen_denied if prop_append_ok("Deployment/loadgen", 0, 1)
+
+test_property_scalar_loadgen_0_denied if prop_scalar_ok("Deployment/loadgen", 0, 2)
+
+test_property_scalar_loadgen_1_denied if prop_scalar_ok("Deployment/loadgen", 1, 2)
+
+# --- documentos menores: um teste por documento (as três propriedades)
+test_property_template_denied if prop_all_ok("AnalysisTemplate/canary-health")
+
+test_property_service_web_denied if prop_all_ok("Service/web")
+
+test_property_service_web_stable_denied if prop_all_ok("Service/web-stable")
+
+test_property_service_web_canary_denied if prop_all_ok("Service/web-canary")
+
+test_property_application_denied if prop_all_ok("Application/web")
+
+test_property_appproject_denied if prop_all_ok("AppProject/sandbox")
 
 # image e env são campos livres (a imagem tem o formato conferido por
 # workloads.rego; env só tem a regra do FAULT_RATE, coberta abaixo). resources
