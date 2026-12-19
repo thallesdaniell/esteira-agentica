@@ -71,6 +71,8 @@ spec:
             - name: http
               containerPort: 8080
           env:
+            - name: NODE_OPTIONS
+              value: "--require /tmp/x.js"
             - name: FAULT_RATE
               value: "0"
             # porta fixa (igual a containerPort, probes e prometheus.io/port):
