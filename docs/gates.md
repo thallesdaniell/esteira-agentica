@@ -411,14 +411,16 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
      `max_error_rate`, `failureLimit` 0, `count` >= 3, sem `failureCondition`/`inconclusiveLimit`/`dryRun`,
      `consecutiveErrorLimit` <= 4, todo `setWeight` seguido de análise, pausas com duração <= 60 s, anotação
      `prometheus.io/scrape: "true"` e `prometheus.io/port` = porta do container, `FAULT_RATE` só `"0"`).
-- **Testes**: `conftest verify` (105 testes OPA) com um negativo para cada variação da revalidação 2
+- **Testes**: `conftest verify` (124 testes OPA) com um negativo para cada variação da revalidação 2
   (`failureCondition "false"` + `inconclusiveLimit`; `address` trocado; `consecutiveErrorLimit 100`;
   `scrape "false"` e anotação removida; porta errada na anotação e no container; pausa de 1000h inserida ou na
   duração existente; `interval`, `initialDelay` e `timeoutSeconds`; métrica extra; campo desconhecido em `spec`,
   `strategy` e `metadata`), cada um conferindo o **caminho e os dois valores** na mensagem; mais três testes
   genéricos (property-style) que percorrem **todo** objeto e toda lista de cada documento canônico de `deploy/`
   e `argocd/` e injetam um campo arbitrário, um item a mais ou trocam cada valor escalar: toda injeção precisa
-  reprovar (o mesmo para `cluster/`). `test/scripts/g9-canonical.test.js` aplica o conjunto do PR #15 +
+  reprovar (o mesmo para `cluster/`). Os percursos genéricos são divididos por documento e em fatias
+  (índice mod n, cobertura completa por construção): o OPA cancela um teste que passa de 5 s e o conftest
+  não expõe `--timeout`; o teste único estourou esse limite no runner do release (run 50435480298). `test/scripts/g9-canonical.test.js` aplica o conjunto do PR #15 +
   `failureCondition` numa cópia do repositório e confere a mensagem de cada campo.
 - O mesmo conjunto de regras de `argocd/` e `cluster/` roda no [`bootstrap.sh`](../scripts/bootstrap.sh) (e por
   isso no [`e2e.sh`](../scripts/e2e.sh) e no [`g10.sh`](../scripts/g10.sh)) antes de instalar qualquer coisa
