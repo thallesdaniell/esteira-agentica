@@ -1,12 +1,12 @@
 # Métricas DORA (sandbox)
 
-> Gerado automaticamente por `scripts/dora.js` em 2026-12-19T14:57:31.014Z. Janela: últimos 30 dias.
+> Gerado automaticamente por `scripts/dora.js` em 2026-12-19T15:01:59.544Z. Janela: últimos 30 dias.
 > Fonte: GitHub Deployments do ambiente `sandbox` (um por deploy, status success/failure; rollback = failure)
 > e runs do GitHub Actions. Não edite à mão.
 
 | Métrica | Valor | Classe | Como é calculada |
 |---|---|---|---|
-| Frequência de deploy | 10.269/dia · 71.88/semana | elite | deploys com sucesso ÷ dias observados (1.56 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
+| Frequência de deploy | 10.249/dia · 71.74/semana | elite | deploys com sucesso ÷ dias observados (1.56 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
 | Lead time para mudanças | 0.22 h (mediana de 11) | elite | primeiro commit do PR → deploy success |
 | Taxa de falha em mudanças | 30.4% | média | (failure + rollback) ÷ total de deploys |
 | Tempo de restauração (DORA) | 0.7 min (mediana de 5) | elite | início do deploy com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
@@ -64,7 +64,7 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 
 | Workflow | Runs na janela | Sucesso | Mediana de duração |
 |---|---|---|---|
-| dora | 9 | 9 | 0.5 min |
+| dora | 10 | 10 | 0.5 min |
 | e2e-cluster | 31 | 23 | 3.4 min |
 | loadgen-image | 3 | 2 | 0.5 min |
 | pr | 28 | 19 | 0.8 min |
