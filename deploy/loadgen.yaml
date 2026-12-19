@@ -27,7 +27,7 @@ spec:
         - name: loadgen
           # mesma imagem do app (G7 só aceita esta imagem, por digest); o
           # promote troca o digest placeholder pelo digest publicado.
-          image: ghcr.io/thallesdaniell/esteira-agentica@sha256:a642d16e98195f0db1f91d66cf28d8727e8681b9cdf3b597b0743b547de3b5b0
+          image: ghcr.io/thallesdaniell/esteira-agentica@sha256:53286fcdf9c34aeed10b65242e0f7a767e23fba8ca62d19a4074cfd06433820c
           imagePullPolicy: IfNotPresent
           args: ["src/loadgen.js"]
           env:

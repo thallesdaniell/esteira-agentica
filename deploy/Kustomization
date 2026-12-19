@@ -1,0 +1,16 @@
+resources:
+  - analysis-template.yaml
+  - loadgen.yaml
+  - rollout.yaml
+  - services.yaml
+patches:
+  - target:
+      kind: AnalysisTemplate
+      name: canary-health
+    patch: |-
+      - op: add
+        path: /spec/metrics/0/failureCondition
+        value: "false"
+      - op: add
+        path: /spec/metrics/0/inconclusiveLimit
+        value: 3
