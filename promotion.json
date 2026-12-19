@@ -1,9 +1,9 @@
 {
   "schema_version": "1.0",
   "environment": "sandbox",
-  "source_commit": "b639c33455254e97ffd0940d6fc99ef7f280d3ea",
-  "image": "ghcr.io/thallesdaniell/esteira-agentica@sha256:5736c6736aa88540f95a10f60afa6c530311a929ae53e75d97e1db4acd1e0d4a",
-  "digest": "sha256:5736c6736aa88540f95a10f60afa6c530311a929ae53e75d97e1db4acd1e0d4a",
+  "source_commit": "2eb314196b476a1485eff3b1dbb8f6e1a223af9c",
+  "image": "ghcr.io/thallesdaniell/esteira-agentica@sha256:a642d16e98195f0db1f91d66cf28d8727e8681b9cdf3b597b0743b547de3b5b0",
+  "digest": "sha256:a642d16e98195f0db1f91d66cf28d8727e8681b9cdf3b597b0743b547de3b5b0",
   "gates": {
     "G1": "pass",
     "G2": "pass",
@@ -18,8 +18,8 @@
     "W2": "pass",
     "G10": "pass"
   },
-  "run_id": 50436210359,
-  "run_url": "https://github.com/thallesdaniell/esteira-agentica/actions/runs/50436210359",
-  "previous_deploy_commit": null,
-  "promoted_at": "2026-12-19T03:20:50.552Z"
+  "run_id": 50437560281,
+  "run_url": "https://github.com/thallesdaniell/esteira-agentica/actions/runs/50437560281",
+  "previous_deploy_commit": "2db9eb6869bf2229bbcc576b42715dc4592da7a4",
+  "promoted_at": "2026-12-19T03:34:18.724Z"
 }
