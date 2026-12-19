@@ -1,20 +1,20 @@
 # Métricas DORA (sandbox)
 
-> Gerado automaticamente por `scripts/dora.js` em 2026-12-18T22:49:41.112Z. Janela: últimos 30 dias.
+> Gerado automaticamente por `scripts/dora.js` em 2026-12-19T06:05:42.844Z. Janela: últimos 30 dias.
 > Fonte: GitHub Deployments do ambiente `sandbox` (um por deploy, status success/failure; rollback = failure)
 > e runs do GitHub Actions. Não edite à mão.
 
 | Métrica | Valor | Classe | Como é calculada |
 |---|---|---|---|
-| Frequência de deploy | 12/dia · 84/semana | elite | deploys com sucesso ÷ dias observados (1 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
-| Lead time para mudanças | 0.15 h (mediana de 7) | elite | primeiro commit do PR → deploy success |
-| Taxa de falha em mudanças | 29.4% | alta | (failure + rollback) ÷ total de deploys |
-| Tempo de restauração (DORA) | 0.7 min (mediana de 3) | elite | início do deploy com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
+| Frequência de deploy | 14.301/dia · 100.1/semana | elite | deploys com sucesso ÷ dias observados (1.19 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
+| Lead time para mudanças | 0.21 h (mediana de 9) | elite | primeiro commit do PR → deploy success |
+| Taxa de falha em mudanças | 26.1% | alta | (failure + rollback) ÷ total de deploys |
+| Tempo de restauração (DORA) | 0.7 min (mediana de 4) | elite | início do deploy com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
 | Tempo até a correção | 52.8 min (mediana de 5) | não classificado | início do deploy com falha → próximo deploy success |
 
-Deploys na janela: 17 (success 12, failure 5, dos quais rollback 5).
+Deploys na janela: 23 (success 17, failure 6, dos quais rollback 6).
 2 falha(s) sem `restored_at` (registradas antes da medição pelo Argo Rollouts, ou sem rollback confirmado) ficam fora do tempo de restauração.
-Nenhum incidente aberto.
+**Incidente aberto** desde 2026-12-19T06:04:58Z (deployment 8682476777): falta um deploy success para fechar o tempo até a correção.
 
 ## Classificação
 
@@ -34,6 +34,12 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 
 | Início | Fim | Deployment | Commit | Desfecho | Restaurado em |
 |---|---|---|---|---|---|
+| 2026-12-19T06:04:19Z | 2026-12-19T06:04:58Z | 8682476777 | `1163284` | failure (rollback) | 2026-12-19T06:04:58.000Z |
+| 2026-12-19T05:58:35Z | 2026-12-19T06:01:05Z | 8682409062 | `1163284` | success |  |
+| 2026-12-19T05:44:12Z | 2026-12-19T05:46:47Z | 8682259287 | `38c1e79` | success |  |
+| 2026-12-19T05:38:08Z | 2026-12-19T05:40:40Z | 8682194374 | `38c1e79` | success |  |
+| 2026-12-19T03:36:37Z | 2026-12-19T03:39:12Z | 8680777368 | `2eb3141` | success |  |
+| 2026-12-19T03:23:49Z | 2026-12-19T03:23:50Z | 8680624279 | `b639c33` | success |  |
 | 2026-12-18T22:46:04Z | 2026-12-18T22:48:44Z | 8676694951 | `bd1b821` | success |  |
 | 2026-12-18T22:38:26Z | 2026-12-18T22:41:00Z | 8676562507 | `0fb2abd` | success |  |
 | 2026-12-18T22:33:11Z | 2026-12-18T22:35:51Z | 8676470297 | `0fb2abd` | success |  |
@@ -56,7 +62,7 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 
 | Workflow | Runs na janela | Sucesso | Mediana de duração |
 |---|---|---|---|
-| dora | 4 | 4 | 0.4 min |
-| e2e-cluster | 20 | 15 | 3.4 min |
-| pr | 16 | 11 | 0.8 min |
-| release | 16 | 11 | 6.8 min |
+| dora | 5 | 5 | 0.4 min |
+| e2e-cluster | 26 | 19 | 3.3 min |
+| pr | 21 | 15 | 0.8 min |
+| release | 21 | 15 | 7.2 min |

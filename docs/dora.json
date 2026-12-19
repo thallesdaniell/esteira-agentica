@@ -1,34 +1,37 @@
 {
-  "generated_at": "2026-12-18T22:49:41.112Z",
+  "generated_at": "2026-12-19T06:05:42.844Z",
   "window_days": 30,
   "totals": {
-    "deployments": 17,
-    "success": 12,
-    "failure": 5,
-    "rollback": 5,
-    "open_incident": null
+    "deployments": 23,
+    "success": 17,
+    "failure": 6,
+    "rollback": 6,
+    "open_incident": {
+      "since": "2026-12-19T06:04:58Z",
+      "deployment_id": 8682476777
+    }
   },
   "metrics": {
     "deployment_frequency": {
-      "per_day": 12,
-      "per_week": 84,
-      "observed_days": 1,
+      "per_day": 14.301,
+      "per_week": 100.1,
+      "observed_days": 1.19,
       "class": "elite"
     },
     "lead_time_for_changes": {
-      "median_hours": 0.15,
-      "samples": 7,
+      "median_hours": 0.21,
+      "samples": 9,
       "class": "elite"
     },
     "change_failure_rate": {
-      "ratio": 0.294,
-      "percent": 29.4,
+      "ratio": 0.261,
+      "percent": 26.1,
       "class": "alta"
     },
     "time_to_restore": {
       "median_hours": 0.011,
       "median_minutes": 0.7,
-      "samples": 3,
+      "samples": 4,
       "failures_without_restored_at": 2,
       "class": "elite"
     },
@@ -208,6 +211,66 @@
       "started_at": "2026-12-18T22:46:04Z",
       "aborted_at": null,
       "restored_at": null
+    },
+    {
+      "id": 8680624279,
+      "sha": "b639c33455254e97ffd0940d6fc99ef7f280d3ea",
+      "state": "success",
+      "rollback": false,
+      "at": "2026-12-19T03:23:50Z",
+      "started_at": "2026-12-19T03:23:49Z",
+      "aborted_at": null,
+      "restored_at": null
+    },
+    {
+      "id": 8680777368,
+      "sha": "2eb314196b476a1485eff3b1dbb8f6e1a223af9c",
+      "state": "success",
+      "rollback": false,
+      "at": "2026-12-19T03:39:12Z",
+      "started_at": "2026-12-19T03:36:37Z",
+      "aborted_at": null,
+      "restored_at": null
+    },
+    {
+      "id": 8682194374,
+      "sha": "38c1e79ddb9c2992883fc56601ae8fcf0cb6584c",
+      "state": "success",
+      "rollback": false,
+      "at": "2026-12-19T05:40:40Z",
+      "started_at": "2026-12-19T05:38:08Z",
+      "aborted_at": null,
+      "restored_at": null
+    },
+    {
+      "id": 8682259287,
+      "sha": "38c1e79ddb9c2992883fc56601ae8fcf0cb6584c",
+      "state": "success",
+      "rollback": false,
+      "at": "2026-12-19T05:46:47Z",
+      "started_at": "2026-12-19T05:44:12Z",
+      "aborted_at": null,
+      "restored_at": null
+    },
+    {
+      "id": 8682409062,
+      "sha": "1163284ceeba7cd68bb35233ccc14af81dc871a8",
+      "state": "success",
+      "rollback": false,
+      "at": "2026-12-19T06:01:05Z",
+      "started_at": "2026-12-19T05:58:35Z",
+      "aborted_at": null,
+      "restored_at": null
+    },
+    {
+      "id": 8682476777,
+      "sha": "1163284ceeba7cd68bb35233ccc14af81dc871a8",
+      "state": "failure",
+      "rollback": true,
+      "at": "2026-12-19T06:04:58Z",
+      "started_at": "2026-12-19T06:04:19Z",
+      "aborted_at": "2026-12-19T06:04:53.000Z",
+      "restored_at": "2026-12-19T06:04:58.000Z"
     }
   ],
   "lead_times": [
@@ -238,6 +301,14 @@
     {
       "sha": "adce2c20d6232c990d53512953153fdcd68491fc",
       "hours": 0.22
+    },
+    {
+      "sha": "b639c33455254e97ffd0940d6fc99ef7f280d3ea",
+      "hours": 0.21
+    },
+    {
+      "sha": "2eb314196b476a1485eff3b1dbb8f6e1a223af9c",
+      "hours": 0.24
     }
   ],
   "restores": [
@@ -258,6 +329,12 @@
       "started_at": "2026-12-18T22:26:06Z",
       "restored_at": "2026-12-18T22:26:24.000Z",
       "hours": 0.005
+    },
+    {
+      "failure_id": 8682476777,
+      "started_at": "2026-12-19T06:04:19Z",
+      "restored_at": "2026-12-19T06:04:58.000Z",
+      "hours": 0.011
     }
   ],
   "fixes": [
@@ -290,27 +367,27 @@
   "pipeline": [
     {
       "workflow": "dora",
-      "total": 4,
-      "success": 4,
+      "total": 5,
+      "success": 5,
       "median_minutes": 0.4
     },
     {
       "workflow": "e2e-cluster",
-      "total": 20,
-      "success": 15,
-      "median_minutes": 3.4
+      "total": 26,
+      "success": 19,
+      "median_minutes": 3.3
     },
     {
       "workflow": "pr",
-      "total": 16,
-      "success": 11,
+      "total": 21,
+      "success": 15,
       "median_minutes": 0.8
     },
     {
       "workflow": "release",
-      "total": 16,
-      "success": 11,
-      "median_minutes": 6.8
+      "total": 21,
+      "success": 15,
+      "median_minutes": 7.2
     }
   ]
 }
