@@ -68,7 +68,9 @@ npm run gates                 # G1-G7 + W3; evidência em gates-report/
 node scripts/gate.js check    # sai com 1 se algum bloqueante falhou
 docker build -t ghcr.io/thallesdaniell/esteira-agentica:$(git rev-parse HEAD) .   # G8 usa a tag local; o deploy usa o digest
 node scripts/gate.js run G8 W1 W2 --image ghcr.io/thallesdaniell/esteira-agentica:$(git rev-parse HEAD)
-G10_FORCE=1 scripts/g10.sh   # G10 local: kind esteira-g10, imagem construída aqui; G10.json em gates-report/
+scripts/g10.sh               # G10 local: kind esteira-g10, imagens do app e do loadgen construídas aqui; G10.json em gates-report/
+scripts/qa-variations.sh     # G7 contra as variações de ataque das correções 4 e 5 (todas reprovam, só a canônica passa)
+node scripts/loadgen-pin.js source   # checksum da fonte do loadgen (= policy/data/g9.json loadgen.source_sha256)
 G10_FORCE=1 G10_SKIP_G7=1 G10_EXPECT=fail scripts/g10.sh   # defesa em profundidade: config neutralizada sem G7
 ```
 
@@ -245,12 +247,14 @@ ou em push que mexa na infraestrutura; release ignora mudanças só em docs.
 
 ```
 src/                 app (server, handler, métricas)
+loadgen/             medidor EXTERNO do G9 (imagem própria, fixada por digest no canônico; CODEOWNERS)
 test/                testes (node --test), incluindo os scripts da esteira
 scripts/             gate.js, gates-catalog.js, promote.sh/promote.js, learning-append.js, dora.js,
                      record-deployment.js, rollback-times.js, bootstrap.sh, e2e.sh, install-tools.sh;
                      lógica pura em scripts/lib/
 deploy/              manifests (Rollout, Services, AnalysisTemplate, loadgen); na main com digest
-                     placeholder, copiados para env/sandbox com o digest real pelo promote
+                     placeholder do app (o loadgen tem o digest dele fixado), copiados para env/sandbox
+                     com o digest real do app pelo promote
 argocd/              Application (segue env/sandbox), AppProject (signatureKeys) e a chave pública do release
 cluster/             values dos charts (Argo CD, Rollouts, Prometheus)
 policy/              política OPA do G7 + testes (igualdade estrita: deploy/, argocd/, cluster/; presença);

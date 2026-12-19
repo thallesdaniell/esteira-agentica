@@ -55,3 +55,28 @@ test('falha sem AnalysisRun registrada ainda gera erro explicativo', () => {
   assert.match(r.errors[0], /abortado/);
   assert.match(r.display, /sem dados/);
 });
+
+test('correção 5: pares lado a lado (loadgen x app) a partir de error-rate e app-divergence', () => {
+  const runs = [
+    run('web-1', '2026-12-17T10:00:00Z', 'Failed', [
+      { name: 'error-rate', phase: 'Failed', measurements: [{ value: '[0.6]', phase: 'Failed' }] },
+      // d91e2d5: o app informa ~0% com 60% de erro visto pelo cliente
+      { name: 'app-divergence', phase: 'Failed', measurements: [{ value: '[-0.598]', phase: 'Failed' }] },
+      { name: 'healthz', phase: 'Successful', measurements: [{ value: 'ok', phase: 'Successful' }] },
+    ]),
+  ];
+  const r = summarizeAnalysisRuns(runs, { outcome: 'failure' });
+  assert.equal(r.value, 0.6);
+  assert.equal(r.max_divergence, -0.598);
+  assert.deepEqual(r.pairs, [{ step: 1, measurement: 1, loadgen: 0.6, app: 0.002, divergence: -0.598 }]);
+  assert.deepEqual(r.side_by_side, ['passo 1 #1: loadgen 60.00% | app 0.20% | divergência -59.80 p.p.']);
+  assert.match(r.display, /visto pelo loadgen .*divergência app x loadgen máx\. -59\.80 p\.p\./);
+  assert.match(r.errors.join(), /app-divergence failed/);
+});
+
+test('par sem divergência medida fica com app sem dados', () => {
+  const r = summarizeAnalysisRuns([run('w', '2026-12-17T10:00:00Z', 'Successful', [{ name: 'error-rate', phase: 'Successful', measurements: [{ value: '[0]' }] }])], { outcome: 'success' });
+  assert.deepEqual(r.pairs, [{ step: 1, measurement: 1, loadgen: 0, app: null, divergence: null }]);
+  assert.match(r.side_by_side[0], /app sem dados \| divergência sem dados/);
+  assert.equal(r.max_divergence, null);
+});

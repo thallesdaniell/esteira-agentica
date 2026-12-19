@@ -5,10 +5,11 @@
 #   1. roda de novo G1-G7 (gates);
 #   2. SÓ COM G1-G7 VERDES constrói a imagem, roda G8 e, se G8 passar, publica
 #      no GHCR e anota o digest (job imagem);
-#   3. G10: se o diff desde a última promoção assinada tocar deploy/, cluster/,
-#      argocd/, policy/ ou o instalador, sobe um kind com a configuração
-#      candidata e exige que um canary com FAULT_RATE 0.5 aborte (rollback) e
-#      que um canary sadio chegue a 100% (scripts/g10.sh); senão G10 = skip;
+#   3. G10 em TODO release (correção 5: sem skip; d91e2d5, só código do app,
+#      pulou o G10 e foi promovido com 60% de 500): sobe um kind com a
+#      configuração candidata e a imagem candidata e exige que um canary com
+#      FAULT_RATE 0.5 aborte (rollback), com o app informando o erro que o loadgen
+#      viu, e que um canary sadio chegue a 100% (scripts/g10.sh);
 #   4. promote: confere que o SHA está na main e que G1-G8 e G10 dele passaram
 #      NESTE run, copia deploy/ desse SHA para env/sandbox com a imagem fixada
 #      por digest e faz um commit ASSINADO (GPG);
@@ -153,7 +154,7 @@ jobs:
         with:
           path: ~/.cache/helm
           key: helm-${{ hashFiles('scripts/bootstrap.sh') }}
-      - name: G10 (pula sozinho se o diff for só de código do app)
+      - name: G10 (todo release, com a imagem candidata)
         env:
           G10_IMAGE: ${{ needs.image.outputs.image }}
         run: scripts/g10.sh

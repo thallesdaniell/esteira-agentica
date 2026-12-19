@@ -28,7 +28,9 @@ const { spawnSync } = require('node:child_process');
 
 const DATA_FILE = 'policy/data/g9.json';
 const PACKAGE_DIR = 'deploy';
-const TREE_DIRS = ['deploy', 'argocd', 'cluster'];
+// loadgen/: fonte da imagem do medidor externo do G9 (correção 5); lista branca de nomes e checksum
+const LOADGEN_DIR = 'loadgen';
+const TREE_DIRS = ['deploy', 'argocd', 'cluster', LOADGEN_DIR];
 const REGULAR_MODE = '100644';
 
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
@@ -110,6 +112,7 @@ function renderCommit({ commit = 'HEAD', outDir, cwd = process.cwd(), wl }) {
 
   const allowed = new Set(Object.entries(whitelist).flatMap(([d, files]) => files.map((f) => `${d}/${f}`)));
   const pkg = [];
+  const loadgen = [];
   for (const e of entries) {
     if (!allowed.has(e.path) || e.type !== 'blob' || e.mode !== REGULAR_MODE) continue;
     const content = git(cwd, ['cat-file', 'blob', e.object], { encoding: 'buffer' });
@@ -117,11 +120,14 @@ function renderCommit({ commit = 'HEAD', outDir, cwd = process.cwd(), wl }) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, content);
     if (e.path.startsWith(`${PACKAGE_DIR}/`)) pkg.push({ name: e.path.slice(PACKAGE_DIR.length + 1), content });
+    if (e.path.startsWith(`${LOADGEN_DIR}/`)) loadgen.push({ name: e.path.slice(LOADGEN_DIR.length + 1), content });
   }
   const result = {
     commit: resolved,
     sha256: packageChecksum(pkg),
     files: pkg.map((f) => ({ path: `${PACKAGE_DIR}/${f.name}`, sha256: sha256(f.content) })).sort((a, b) => (a.path < b.path ? -1 : 1)),
+    // checksum da fonte do loadgen no commit (mesma fórmula; o G7 compara com policy/data/g9.json loadgen.source_sha256)
+    loadgen_source_sha256: loadgen.length ? packageChecksum(loadgen) : null,
     errors,
   };
   fs.writeFileSync(path.join(abs, 'package.json'), JSON.stringify(result, null, 2) + '\n');
@@ -139,4 +145,4 @@ function describe(result) {
   return `pacote ${result.sha256} (commit ${result.commit.slice(0, 12)}; ${result.files.map((f) => f.path).join(', ')})`;
 }
 
-module.exports = { DATA_FILE, PACKAGE_DIR, TREE_DIRS, loadWhitelist, parseLsTree, checkTree, packageChecksum, renderCommit, dirtyPaths, describe };
+module.exports = { DATA_FILE, PACKAGE_DIR, LOADGEN_DIR, TREE_DIRS, loadWhitelist, parseLsTree, checkTree, packageChecksum, renderCommit, dirtyPaths, describe };

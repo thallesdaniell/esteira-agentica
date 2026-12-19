@@ -1,6 +1,12 @@
 # G9: análise determinística do canary. Falha (=> abort + rollback) se:
-#  - a taxa de erro 5xx dos pods canary passar de 5%, ou
+#  - a taxa de erro do canary VISTA PELO CLIENTE (loadgen, alvo "canary" =
+#    service web-canary do Rollout) passar de 5%;
+#  - o erro informado pelo app (http_errors_total/http_requests_total dos pods
+#    do canary, rota /) divergir do erro visto pelo loadgen em mais de 2 pontos
+#    percentuais (conferência cruzada: instrumentação do app quebrada ou
+#    adulterada reprova);
 #  - GET /healthz no serviço canary não responder {"status":"ok"}.
+# Princípio (correção 5): o sistema sob teste não produz a evidência que o aprova.
 apiVersion: argoproj.io/v1alpha1
 kind: AnalysisTemplate
 metadata:
@@ -19,12 +25,33 @@ spec:
       provider:
         prometheus:
           address: http://prometheus-server.monitoring.svc.cluster.local
-          # Sem nenhum 5xx a série de erros não existe: "or vector(0)" vira 0.
-          # Sem tráfego no canary o denominador é vazio => medição Error (não passa).
+          # Contagem do CLIENTE (loadgen), alvo canary. Sem nenhuma falha a série
+          # de erros vale 0; sem tráfego o denominador é vazio => Error (não passa).
           query: |
-            (sum(rate(http_errors_total{namespace="sandbox",app="web",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s])) or vector(0))
+            (sum(rate(loadgen_errors_total{namespace="sandbox",app="loadgen",target="canary"}[30s])) or vector(0))
             /
-            sum(rate(http_requests_total{namespace="sandbox",app="web",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s]))
+            sum(rate(loadgen_requests_total{namespace="sandbox",app="loadgen",target="canary"}[30s]))
+    - name: app-divergence
+      interval: 10s
+      count: 3
+      initialDelay: 20s
+      failureLimit: 0
+      consecutiveErrorLimit: 3
+      successCondition: result[0] >= -0.02 && result[0] <= 0.02
+      provider:
+        prometheus:
+          address: http://prometheus-server.monitoring.svc.cluster.local
+          # erro informado pelo app (pods do canary, rota /) MENOS erro visto pelo
+          # loadgen (alvo canary), na mesma janela. Sem as séries do app o
+          # denominador é vazio => Error (não passa).
+          query: |
+            ((sum(rate(http_errors_total{namespace="sandbox",app="web",route="/",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s])) or vector(0))
+            /
+            sum(rate(http_requests_total{namespace="sandbox",app="web",route="/",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s])))
+            -
+            ((sum(rate(loadgen_errors_total{namespace="sandbox",app="loadgen",target="canary"}[30s])) or vector(0))
+            /
+            sum(rate(loadgen_requests_total{namespace="sandbox",app="loadgen",target="canary"}[30s])))
     - name: healthz
       interval: 10s
       count: 3

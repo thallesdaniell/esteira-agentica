@@ -28,3 +28,15 @@
 /scripts/g10.sh        @thallesdaniell
 /scripts/lib/g10.js    @thallesdaniell
 /policy/strict.rego    @thallesdaniell
+# quinta correção (revalidação 4): medidor EXTERNO do G9. A fonte da imagem do
+# loadgen, o script que fixa o digest, a leitura estrita do YAML do G7 e o resumo
+# loadgen x app. Um commit só do app (src/) não toca nada disto.
+/loadgen/                  @thallesdaniell
+/scripts/loadgen-pin.js    @thallesdaniell
+/scripts/lib/yaml-strict.js @thallesdaniell
+/scripts/lib/analysis.js   @thallesdaniell
+/scripts/g10.js            @thallesdaniell
+/scripts/lib/promote.js    @thallesdaniell
+/scripts/promote.js        @thallesdaniell
+/scripts/render.js         @thallesdaniell
+/scripts/lib/render.js     @thallesdaniell

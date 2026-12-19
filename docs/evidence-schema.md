@@ -36,8 +36,9 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
 | `context.image` | string \| null | imagem avaliada (G8, W1, W2, G9) |
 | `started_at` / `finished_at` | ISO-8601 | início e fim |
 | `duration_ms` | number | duração |
-| `analysis_steps` | object[] | **só no G9**: cada AnalysisRun com as medições de `error-rate` e `healthz` |
-| `g10` | object | **só no G10** (campo adicionado na 1.1, compatível): `trigger` (`run`, `reason`, `base` = `source_commit` da última promoção assinada, `touched` = arquivos de configuração no diff), `skip_g7` (bool: configuração instalada sem o G7, modo de defesa em profundidade), `fault_rate` (número), `phases.fault` e `phases.ok` (cada uma: `outcome` = `aborted`/`promoted`/`timeout`, `rolled_back`, `max_error_rate`, `analysis`, `analysis_errors`, `steps` com as medições de cada AnalysisRun, `since`). No G10, `measured.value` é o erro máximo medido na fase com `FAULT_RATE` alto e `status` é `skip` quando o diff não tocou configuração |
+| `analysis_steps` | object[] | **só no G9**: cada AnalysisRun com as medições de `error-rate` (loadgen, alvo canary), `app-divergence` e `healthz` |
+| `g9` | object | **só no G9** (correção 5, compatível): `max_divergence` (maior divergência app − loadgen, em fração, com sinal) e `pairs` (uma entrada por medição: `step`, `measurement`, `loadgen` = erro visto pelo cliente, `app` = erro informado pelo app = `loadgen + divergence`, `divergence`) |
+| `g10` | object | **só no G10** (campo adicionado na 1.1, compatível): `trigger` (`run`, `reason`, `base` = `source_commit` da última promoção assinada, `touched` = arquivos de configuração no diff), `skip_g7` (bool: configuração instalada sem o G7, modo de defesa em profundidade), `fault_rate` (número), `phases.fault` e `phases.ok` (cada uma: `outcome` = `aborted`/`promoted`/`timeout`, `rolled_back`, `max_error_rate`, `max_divergence`, `analysis`, `analysis_errors`, `pairs` (loadgen x app, como no G9), `steps` com as medições de cada AnalysisRun, `since`). No G10, `measured.value` é o erro máximo visto pelo loadgen na fase com `FAULT_RATE` alto. Desde a correção 5 o G10 roda em todo release e nunca é `skip` (`trigger.run` é sempre `true`; `touched` fica só como informação) |
 
 ## Exemplo (G6 reprovado)
 

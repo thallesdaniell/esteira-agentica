@@ -33,7 +33,9 @@ test('a tabela gerada traz o critério, a comparação estrita, os campos livres
   assert.match(t, /setWeight 20 → pause 10s → análise canary-health/);
   assert.match(t, /prometheus\.io\/scrape: "true"/);
   assert.match(t, /FAULT_RATE em deploy\/ \| ausente ou `0`/);
-  assert.match(c.criterionText(g9), /taxa de erro <= 5% .*20%, 50%, 100%/);
+  assert.match(c.criterionText(g9), /taxa de erro vista pelo loadgen .*<= 5%, divergência app x loadgen <= 2 p\.p\. .*20%, 50%, 100%/);
+  assert.match(t, /`result\[0\] >= -0\.02 && result\[0\] <= 0\.02`/);
+  assert.match(t, /esteira-agentica-loadgen@sha256:[0-9a-f]{64}/);
 });
 
 test('checkDocs reprova docs com a tabela editada à mão ou sem marcadores', () => {
@@ -175,4 +177,63 @@ test('G7 (conftest): passo sem análise e arquivo apagado reprovam', { skip: !ha
   assert.match(conftest(dir).join('\n'), /spec\.strategy\.canary\.steps com 7 item\(ns\); o canônico tem 8/);
   fs.rmSync(path.join(dir, 'deploy/analysis-template.yaml'));
   assert.match(conftest(dir, ['--combine', '--namespace', 'presence']).join('\n'), /AnalysisTemplate\/canary-health: encontrado\(s\) 0/);
+});
+
+// ------------------------------------------------------------ correção 5: medidor externo e conferência cruzada
+const metricOf = (x, name) => tmplOf(x).spec.metrics.find((m) => m.name === name);
+const lgDoc = (x) => x.manifests[c.LOADGEN_KEY];
+const lgContainer = (x) => lgDoc(x).spec.template.spec.containers[0];
+
+test('validateCanonical: o error-rate do G9 precisa ser a contagem do cliente (loadgen), nunca o contador do app', () => {
+  const x = clone(g9);
+  metricOf(x, 'error-rate').provider.prometheus.query = 'sum(rate(http_errors_total[30s])) / sum(rate(http_requests_total[30s]))';
+  const e = c.validateCanonical(x).join('\n');
+  assert.match(e, /precisa usar loadgen_errors_total\/loadgen_requests_total do alvo "canary"/);
+  assert.match(e, /contador do próprio app/);
+});
+
+test('validateCanonical: app-divergence presente, coerente com max_divergence e comparando app x loadgen', () => {
+  const noDv = clone(g9);
+  tmplOf(noDv).spec.metrics = tmplOf(noDv).spec.metrics.filter((m) => m.name !== c.DIVERGENCE_METRIC);
+  assert.match(c.validateCanonical(noDv).join(), /app-divergence ausente/);
+  const loose = clone(g9);
+  metricOf(loose, c.DIVERGENCE_METRIC).successCondition = 'true';
+  assert.match(c.validateCanonical(loose).join(), /não corresponde a max_divergence 0\.02/);
+  const big = clone(g9);
+  big.max_divergence = 0.5;
+  metricOf(big, c.DIVERGENCE_METRIC).successCondition = c.divergenceCondition(0.5);
+  assert.match(c.validateCanonical(big).join(), /max_divergence 0\.5 \(precisa ser > 0 e <= max_error_rate/);
+  const q = clone(g9);
+  metricOf(q, c.DIVERGENCE_METRIC).provider.prometheus.query = 'vector(0)';
+  assert.match(c.validateCanonical(q).join(), /precisa comparar http_errors_total/);
+});
+
+test('validateCanonical: loadgen com digest próprio, igual ao do Deployment, alvo canary = canaryService e porta coerente', () => {
+  assert.deepEqual(c.validateLoadgen({ ...g9, loadgen: undefined }, rollOf(g9)), ['bloco loadgen ausente (medidor externo do G9)']);
+  const noDoc = clone(g9);
+  delete noDoc.manifests[c.LOADGEN_KEY];
+  assert.match(c.validateLoadgen(noDoc, rollOf(g9)).join(), /ausente/);
+  const x = clone(g9);
+  x.loadgen.image = 'ghcr.io/thallesdaniell/esteira-agentica@sha256:' + 'a'.repeat(64);
+  x.loadgen.source_sha256 = 'x';
+  x.free_fields.docs = ['Rollout/web', 'Deployment/loadgen'];
+  delete x.tree_whitelist.loadgen;
+  lgContainer(x).env = [{ name: 'TARGETS', value: 'shared=http://web/' }, { name: 'METRICS_PORT', value: '9999' }];
+  lgDoc(x).spec.template.metadata.annotations['prometheus.io/scrape'] = 'false';
+  const e = c.validateCanonical(x).join('\n');
+  for (const re of [/loadgen\.image .* precisa ser ghcr\.io\/thallesdaniell\/esteira-agentica-loadgen@sha256/, /source_sha256 "x" inválido/, /tree_whitelist sem loadgen\//, /imagem .* diferente de loadgen\.image/, /TARGETS precisa de canary=http:\/\/web-canary\//, /prometheus\.io\/scrape "false"/, /porta de métricas inconsistente/, /free_fields\.docs/]) {
+    assert.match(e, re);
+  }
+  const ph = clone(g9);
+  ph.loadgen.image = c.LOADGEN_REPO + '@sha256:' + '0'.repeat(64);
+  lgContainer(ph).image = ph.loadgen.image;
+  assert.match(c.validateCanonical(ph).join(), /digest placeholder/);
+});
+
+test('checkLoadgenSource: fonte do commit = canônico; diferente ou ausente reprova', () => {
+  assert.equal(c.checkLoadgenSource(g9, { loadgen_source_sha256: g9.loadgen.source_sha256 }).status, 'pass');
+  const r = c.checkLoadgenSource(g9, { loadgen_source_sha256: 'sha256:' + 'f'.repeat(64) });
+  assert.equal(r.status, 'fail');
+  assert.match(r.errors[0], /diferente de policy\/data\/g9\.json loadgen\.source_sha256/);
+  assert.match(c.checkLoadgenSource(g9, {}).errors[0], /ausente/);
 });

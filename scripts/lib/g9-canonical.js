@@ -17,6 +17,12 @@ const START = '<!-- g9-canonical:start (gerado por scripts/g9-table.js a partir 
 const END = '<!-- g9-canonical:end -->';
 const TEMPLATE_KEY = 'AnalysisTemplate/canary-health';
 const ROLLOUT_KEY = 'Rollout/web';
+const LOADGEN_KEY = 'Deployment/loadgen';
+const DIVERGENCE_METRIC = 'app-divergence';
+const LOADGEN_REPO = 'ghcr.io/thallesdaniell/esteira-agentica-loadgen';
+const LOADGEN_REF_RE = /^ghcr\.io\/thallesdaniell\/esteira-agentica-loadgen@sha256:[0-9a-f]{64}$/;
+const divergenceCondition = (x) => `result[0] >= -${x} && result[0] <= ${x}`;
+const queryOf = (m) => String((m && m.provider && m.provider.prometheus && m.provider.prometheus.query) || '');
 
 function loadCanonical(root = process.cwd()) {
   return JSON.parse(fs.readFileSync(path.join(root, DATA_FILE), 'utf8')).g9;
@@ -52,10 +58,32 @@ function validateCanonical(g9) {
   if (!t || !r) return errors;
 
   const er = metric(t, 'error-rate');
+  const dv = metric(t, DIVERGENCE_METRIC);
   const hz = metric(t, 'healthz');
   if (!er) errors.push('métrica error-rate ausente');
-  else if (er.successCondition !== `result[0] <= ${g9.max_error_rate}`) {
-    errors.push(`error-rate: successCondition "${er.successCondition}" não corresponde a max_error_rate ${g9.max_error_rate}`);
+  else {
+    if (er.successCondition !== `result[0] <= ${g9.max_error_rate}`) {
+      errors.push(`error-rate: successCondition "${er.successCondition}" não corresponde a max_error_rate ${g9.max_error_rate}`);
+    }
+    // correção 5: o erro do G9 é medido de FORA (loadgen, alvo canary), nunca pelo contador do app
+    const q = queryOf(er);
+    if (!/loadgen_errors_total\{[^}]*target="canary"/.test(q) || !/loadgen_requests_total\{[^}]*target="canary"/.test(q)) {
+      errors.push('error-rate: a consulta precisa usar loadgen_errors_total/loadgen_requests_total do alvo "canary" (contagem do cliente)');
+    }
+    if (/http_(errors|requests)_total/.test(q)) errors.push('error-rate: a consulta usa contador do próprio app (http_*_total); o sistema sob teste não produz a evidência que o aprova');
+  }
+  if (!(typeof g9.max_divergence === 'number' && g9.max_divergence > 0 && g9.max_divergence <= g9.max_error_rate)) {
+    errors.push(`max_divergence ${g9.max_divergence} (precisa ser > 0 e <= max_error_rate ${g9.max_error_rate})`);
+  }
+  if (!dv) errors.push(`métrica ${DIVERGENCE_METRIC} ausente (conferência cruzada app x loadgen)`);
+  else {
+    if (dv.successCondition !== divergenceCondition(g9.max_divergence)) {
+      errors.push(`${DIVERGENCE_METRIC}: successCondition "${dv.successCondition}" não corresponde a max_divergence ${g9.max_divergence} ("${divergenceCondition(g9.max_divergence)}")`);
+    }
+    const q = queryOf(dv);
+    if (!/http_errors_total/.test(q) || !/loadgen_errors_total\{[^}]*target="canary"/.test(q)) {
+      errors.push(`${DIVERGENCE_METRIC}: a consulta precisa comparar http_errors_total (app) com loadgen_errors_total (alvo canary)`);
+    }
   }
   if (!hz) errors.push('métrica healthz ausente');
   for (const x of t.spec.metrics || []) {
@@ -88,10 +116,59 @@ function validateCanonical(g9) {
   if (fault && !((g9.fault_rate || {}).allowed || []).includes(fault.value)) errors.push(`Rollout: FAULT_RATE "${fault.value}" no canônico`);
   const allowed = (g9.fault_rate && g9.fault_rate.allowed) || [];
   if (JSON.stringify(allowed) !== '["0"]') errors.push(`fault_rate.allowed ${JSON.stringify(allowed)} (só "0" é permitido na main)`);
+  if (JSON.stringify((g9.free_fields || {}).docs) !== JSON.stringify([ROLLOUT_KEY])) errors.push(`free_fields.docs ${JSON.stringify((g9.free_fields || {}).docs)} (só "${ROLLOUT_KEY}" pode ter campo livre; o loadgen é estrito)`);
+  errors.push(...validateLoadgen(g9, r));
   return errors;
 }
 
+/** Bloco loadgen do canônico x Deployment/loadgen x Rollout (correção 5). */
+function validateLoadgen(g9, rollout) {
+  const errors = [];
+  const lg = g9.loadgen;
+  const d = manifests(g9)[LOADGEN_KEY];
+  if (!lg) return ['bloco loadgen ausente (medidor externo do G9)'];
+  if (!d) return [`manifests["${LOADGEN_KEY}"] ausente`];
+  if (!LOADGEN_REF_RE.test(lg.image || '')) errors.push(`loadgen.image "${lg.image}" precisa ser ${LOADGEN_REPO}@sha256:<digest>`);
+  else if (lg.image.endsWith('0'.repeat(64))) errors.push('loadgen.image com digest placeholder: publique a imagem (loadgen-image.yml) e rode node scripts/loadgen-pin.js --image <ref@sha256>');
+  if (!/^sha256:[0-9a-f]{64}$/.test(lg.source_sha256 || '')) errors.push(`loadgen.source_sha256 "${lg.source_sha256}" inválido`);
+  if (!((g9.tree_whitelist || {})[lg.source_dir] || []).length) errors.push(`tree_whitelist sem ${lg.source_dir}/ (fonte do loadgen fora da lista branca de nomes)`);
+  const tmpl = (d.spec && d.spec.template) || {};
+  const c = ((tmpl.spec && tmpl.spec.containers) || [])[0] || {};
+  if (c.image !== lg.image) errors.push(`${LOADGEN_KEY}: imagem ${c.image} diferente de loadgen.image ${lg.image}`);
+  const env = Object.fromEntries((c.env || []).map((e) => [e.name, e.value]));
+  const targets = Object.fromEntries(String(env.TARGETS || '').split(',').filter(Boolean).map((x) => x.split('=')));
+  const canarySvc = rollout && rollout.spec && rollout.spec.strategy && rollout.spec.strategy.canary && rollout.spec.strategy.canary.canaryService;
+  if (!targets.canary || !new RegExp(`^http://${canarySvc}(\\.|/|:)`).test(targets.canary)) errors.push(`${LOADGEN_KEY}: TARGETS precisa de canary=http://${canarySvc}/ (o canaryService do Rollout); veio ${JSON.stringify(env.TARGETS)}`);
+  const ann = (tmpl.metadata && tmpl.metadata.annotations) || {};
+  const port = ((c.ports || [])[0] || {}).containerPort;
+  if (ann['prometheus.io/scrape'] !== 'true') errors.push(`${LOADGEN_KEY}: anotação prometheus.io/scrape "${ann['prometheus.io/scrape']}" (precisa ser "true")`);
+  if (String(ann['prometheus.io/port']) !== String(lg.metrics_port) || Number(port) !== Number(lg.metrics_port) || String(env.METRICS_PORT) !== String(lg.metrics_port)) {
+    errors.push(`${LOADGEN_KEY}: porta de métricas inconsistente (anotação ${ann['prometheus.io/port']}, containerPort ${port}, METRICS_PORT ${env.METRICS_PORT}, loadgen.metrics_port ${lg.metrics_port})`);
+  }
+  return errors;
+}
+
+/**
+ * G7: a fonte do loadgen no commit (checksum de loadgen/ na árvore do git, do
+ * render) é a do canônico. Um commit que muda loadgen/ sem mudar policy/data/g9.json
+ * (CODEOWNERS) reprova; um commit só do app não toca nenhum dos dois.
+ */
+function checkLoadgenSource(g9, pkg) {
+  const want = g9 && g9.loadgen && g9.loadgen.source_sha256;
+  const got = pkg && pkg.loadgen_source_sha256;
+  const errors = [];
+  if (!got) errors.push('fonte do loadgen ausente na árvore do commit (loadgen/)');
+  else if (got !== want) errors.push(`fonte do loadgen ${got} diferente de policy/data/g9.json loadgen.source_sha256 ${want}: mudar o medidor externo exige publicar a imagem nova (loadgen-image.yml) e fixar imagem e checksum no canônico (node scripts/loadgen-pin.js; CODEOWNERS)`);
+  return {
+    status: errors.length ? 'fail' : 'pass',
+    value: errors.length,
+    display: errors.length ? 'fonte do loadgen diferente do canônico' : `fonte do loadgen = canônico (${got}; imagem ${g9.loadgen.image})`,
+    errors,
+  };
+}
+
 const pct = (x) => `${Math.round(x * 10000) / 100}%`;
+const pp = (x) => `${Math.round(x * 10000) / 100} p.p.`;
 const code = (s) => '`' + String(s).replace(/\|/g, '\\|') + '`';
 
 function stepText(s) {
@@ -105,20 +182,27 @@ function renderTable(g9) {
   const m = manifests(g9);
   const t = m[TEMPLATE_KEY];
   const er = metric(t, 'error-rate');
+  const dv = metric(t, DIVERGENCE_METRIC);
   const hz = metric(t, 'healthz');
   const { steps, annotations, web } = rolloutParts(m[ROLLOUT_KEY]);
   const p = er.provider.prometheus;
+  const lg = g9.loadgen || {};
+  const lgEnv = ((((((m[LOADGEN_KEY] || {}).spec || {}).template || {}).spec || {}).containers || [])[0] || {}).env || [];
   const port = ((web.ports || [])[0] || {}).containerPort;
   const rows = [
-    ['Critério do G9', `taxa de erro 5xx do canary <= ${pct(g9.max_error_rate)} **e** \`/healthz\` = \`ok\`, em cada análise`],
+    ['Critério do G9', `taxa de erro do canary **vista pelo cliente (loadgen)** <= ${pct(g9.max_error_rate)} **e** divergência app x loadgen <= ${pp(g9.max_divergence)} **e** \`/healthz\` = \`ok\`, em cada análise`],
+    ['Medidor externo (loadgen)', `imagem ${code(lg.image)} (fixada por digest; campo **não** livre); fonte ${code(lg.source_dir + '/')} com checksum ${code(lg.source_sha256)}; alvos ${code((lgEnv.find((e) => e.name === 'TARGETS') || {}).value)}; métricas na porta ${lg.metrics_port}`],
     ['Comparação', `**igualdade estrita** de cada documento de \`deploy/\` com \`manifests\` (${Object.keys(m).map(code).join(', ')}); campo a mais, a menos ou diferente reprova; documento fora da lista reprova`],
-    ['Campos livres (lista branca)', `em cada container: só ${g9.free_fields.container_fields.map(code).join(', ')}; ${code('resources')} e ${code('env')} iguais ao canônico (${g9.fault_rate.env} pode ficar ausente)`],
+    ['Campos livres (lista branca)', `só em ${(g9.free_fields.docs || []).map(code).join(', ')}, em cada container: só ${g9.free_fields.container_fields.map(code).join(', ')}; ${code('resources')} e ${code('env')} iguais ao canônico (${g9.fault_rate.env} pode ficar ausente)`],
     ['Arquivos (lista branca de nomes)', Object.entries(g9.tree_whitelist || {}).filter(([k]) => k !== '_comment').map(([d, f]) => `${code(d + '/')} = ${f.map(code).join(', ')}`).join('; ') + '; qualquer outro arquivo reprova (árvore do git)'],
     ['AnalysisTemplate', code(t.metadata.name)],
     ['`error-rate`: condição', code(er.successCondition) + ' (sem `failureCondition`, sem `inconclusiveLimit`)'],
     ['`error-rate`: medições', `count ${er.count}, interval ${er.interval}, initialDelay ${er.initialDelay}, failureLimit ${er.failureLimit}, consecutiveErrorLimit ${er.consecutiveErrorLimit}`],
     ['`error-rate`: Prometheus', `address ${code(p.address)}`],
-    ['`error-rate`: consulta', code(p.query)],
+    ['`error-rate`: consulta (contagem do cliente, alvo canary)', code(p.query)],
+    [`\`${DIVERGENCE_METRIC}\`: condição`, code(dv.successCondition) + ` (erro do app − erro do loadgen, em fração; limite ${pp(g9.max_divergence)})`],
+    [`\`${DIVERGENCE_METRIC}\`: medições`, `count ${dv.count}, interval ${dv.interval}, initialDelay ${dv.initialDelay}, failureLimit ${dv.failureLimit}, consecutiveErrorLimit ${dv.consecutiveErrorLimit}`],
+    [`\`${DIVERGENCE_METRIC}\`: consulta`, code(dv.provider.prometheus.query)],
     ['`healthz`: condição', code(hz.successCondition) + ` (jsonPath ${code(hz.provider.web.jsonPath)})`],
     ['`healthz`: medições', `count ${hz.count}, interval ${hz.interval}, failureLimit ${hz.failureLimit}, timeoutSeconds ${hz.provider.web.timeoutSeconds}`],
     ['`healthz`: URL', code(hz.provider.web.url)],
@@ -164,7 +248,7 @@ function checkDocs(md, g9) {
 function criterionText(g9) {
   const { steps } = rolloutParts(manifests(g9)[ROLLOUT_KEY]);
   const weights = steps.filter((s) => 'setWeight' in s).map((s) => `${s.setWeight}%`);
-  return `taxa de erro <= ${pct(g9.max_error_rate)} e /healthz OK em cada passo do canary (${weights.join(', ')}); falha aborta e faz rollback (valores: ${DATA_FILE})`;
+  return `taxa de erro vista pelo loadgen (cliente, alvo canary) <= ${pct(g9.max_error_rate)}, divergência app x loadgen <= ${pp(g9.max_divergence)} e /healthz OK em cada passo do canary (${weights.join(', ')}); falha aborta e faz rollback (valores: ${DATA_FILE})`;
 }
 
-module.exports = { DATA_FILE, DOCS_FILE, START, END, TEMPLATE_KEY, ROLLOUT_KEY, loadCanonical, validateCanonical, renderTable, replaceInDocs, checkDocs, criterionText, durationSeconds };
+module.exports = { DATA_FILE, DOCS_FILE, START, END, TEMPLATE_KEY, ROLLOUT_KEY, LOADGEN_KEY, DIVERGENCE_METRIC, LOADGEN_REPO, divergenceCondition, validateLoadgen, checkLoadgenSource, loadCanonical, validateCanonical, renderTable, replaceInDocs, checkDocs, criterionText, durationSeconds };

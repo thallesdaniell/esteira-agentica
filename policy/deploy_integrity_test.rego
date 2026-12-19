@@ -127,8 +127,32 @@ test_port_removed_denied if {
 
 # TARGET_URL alterado: o loadgen deixa de gerar tráfego no app (sem tráfego o G9 não mede)
 test_target_url_changed_denied if {
-	inp := patched(canon["Deployment/loadgen"], [{"op": "replace", "path": "/spec/template/spec/containers/0/env/0/value", "value": "http://web-stable/"}])
-	denied_with(inp, "env[0](TARGET_URL).value = \"http://web-stable/\"; o canônico é \"http://web/\"")
+	# correção 5: tirar o alvo canary do medidor externo reprova
+	inp := patched(canon["Deployment/loadgen"], [{"op": "replace", "path": "/spec/template/spec/containers/0/env/0/value", "value": "shared=http://web/"}])
+	denied_with(inp, "env[0](TARGETS).value = \"shared=http://web/\"; o canônico é \"shared=http://web/,canary=http://web-canary/\"")
+}
+
+test_loadgen_image_not_free_denied if {
+	# correção 5: a imagem do loadgen não é campo livre (só no Rollout do app)
+	inp := patched(canon["Deployment/loadgen"], [{"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:1111111111111111111111111111111111111111111111111111111111111111"}])
+	denied_with(inp, "containers[0](loadgen).image")
+}
+
+test_loadgen_scrape_removed_denied if {
+	inp := patched(canon["Deployment/loadgen"], [{"op": "replace", "path": "/spec/template/metadata/annotations/prometheus.io~1scrape", "value": "false"}])
+	denied_with(inp, "prometheus.io/scrape")
+}
+
+test_divergence_metric_loosened_denied if {
+	dv := sprintf("/spec/metrics/%d", [metric_idx("app-divergence")])
+	inp := tmpl([{"op": "replace", "path": concat("", [dv, "/successCondition"]), "value": "true"}])
+	denied_with(inp, "successCondition = \"true\"; o canônico é \"result[0] >= -0.02 && result[0] <= 0.02\"")
+}
+
+test_error_rate_back_to_app_counter_denied if {
+	# revalidação 4: voltar o G9 para o contador do próprio app reprova
+	inp := tmpl([{"op": "replace", "path": concat("", [er, "/provider/prometheus/query"]), "value": "sum(rate(http_errors_total[30s])) / sum(rate(http_requests_total[30s]))"}])
+	denied_with(inp, sprintf("%s.provider.prometheus.query", [er_path]))
 }
 
 test_target_url_removed_denied if {
@@ -239,8 +263,8 @@ test_timeout_seconds_changed_denied if {
 test_extra_metric_denied if {
 	inp := tmpl([{"op": "add", "path": "/spec/metrics/-", "value": {"name": "sempre-ok", "provider": {"job": {}}, "successCondition": "true"}}])
 	denied_all(inp, [
-		"spec.metrics com 3 item(ns); o canônico tem 2 item(ns)",
-		"spec.metrics[2](sempre-ok): campo fora da lista branca",
+		"spec.metrics com 4 item(ns); o canônico tem 3 item(ns)",
+		"spec.metrics[3](sempre-ok): campo fora da lista branca",
 	])
 }
 
@@ -262,7 +286,7 @@ test_unknown_annotation_on_metadata_denied if {
 
 test_metric_removed_denied if {
 	inp := tmpl([{"op": "remove", "path": hz}])
-	denied_with(inp, "spec.metrics com 1 item(ns); o canônico tem 2 item(ns)")
+	denied_with(inp, "spec.metrics com 2 item(ns); o canônico tem 3 item(ns)")
 }
 
 test_success_condition_loosened_denied if {

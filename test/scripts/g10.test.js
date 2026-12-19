@@ -8,22 +8,24 @@ const { GATES } = require('../../scripts/gates-catalog');
 
 const BASE = 'a'.repeat(40);
 
-test('plan: só roda quando o diff desde a última promoção toca configuração', () => {
-  assert.equal(g10.plan({ base: BASE, changed: ['src/app.js', 'test/app.test.js', 'README.md'] }).run, false);
-  assert.match(g10.plan({ base: BASE, changed: ['src/app.js'] }).reason, /só código do app/);
-  for (const f of ['deploy/rollout.yaml', 'cluster/values-prometheus.yaml', 'argocd/project.yaml', 'policy/data/g9.json', 'scripts/bootstrap.sh', 'scripts/g10.sh']) {
+test('plan: o G10 roda SEMPRE, inclusive quando o diff é só código do app (correção 5, d91e2d5)', () => {
+  const app = g10.plan({ base: BASE, changed: ['src/metrics.js'] });
+  assert.equal(app.run, true);
+  assert.deepEqual(app.touched, []);
+  assert.match(app.reason, /roda em todo release/);
+  for (const f of ['deploy/rollout.yaml', 'cluster/values-prometheus.yaml', 'argocd/project.yaml', 'policy/data/g9.json', 'loadgen/loadgen.js', 'scripts/bootstrap.sh', 'scripts/g10.sh']) {
     const p = g10.plan({ base: BASE, changed: ['src/app.js', f] });
     assert.equal(p.run, true, f);
     assert.deepEqual(p.touched, [f]);
   }
-  // prefixo parecido não conta
-  assert.equal(g10.plan({ base: BASE, changed: ['deployments.md', 'scripts/bootstrap.sh.bak'] }).run, false);
+  // prefixo parecido não conta como configuração (só informação)
+  assert.deepEqual(g10.plan({ base: BASE, changed: ['deployments.md', 'scripts/bootstrap.sh.bak'] }).touched, []);
 });
 
-test('plan: sem base, base fora do histórico ou G10_FORCE, roda (na dúvida, prova)', () => {
-  assert.match(g10.plan({ base: null, changed: [] }).reason, /nenhuma promoção assinada/);
-  assert.equal(g10.plan({ base: BASE, changed: [], baseReachable: false }).run, true);
-  assert.equal(g10.plan({ base: BASE, changed: ['src/app.js'], force: true }).run, true);
+test('plan: sem base, base fora do histórico ou G10_FORCE, roda e registra o motivo', () => {
+  assert.match(g10.plan({ base: null, changed: [] }).reason, /sem promoção assinada/);
+  assert.match(g10.plan({ base: BASE, changed: [], baseReachable: false }).reason, /fora do histórico/);
+  assert.match(g10.plan({ base: BASE, changed: ['src/app.js'], force: true }).reason, /G10_FORCE/);
 });
 
 const deployDocs = () => {
@@ -39,7 +41,13 @@ test('render: troca a imagem do app, fixa FAULT_RATE e G10_PHASE só no Rollout 
   const web = roll.spec.template.spec.containers[0];
   assert.equal(web.image, img);
   assert.deepEqual(web.env, [{ name: 'PORT', value: '8080' }, { name: 'FAULT_RATE', value: '0.5' }, { name: 'G10_PHASE', value: 'falha' }]);
-  assert.equal(out.find((d) => d.kind === 'Deployment').spec.template.spec.containers[0].image, img);
+  // correção 5: o loadgen é o medidor externo, com a imagem PRÓPRIA do canônico: o G10 não troca
+  const lgCanon = loadCanonical().loadgen.image;
+  assert.equal(out.find((d) => d.kind === 'Deployment').spec.template.spec.containers[0].image, lgCanon);
+  // só uma imagem LOCAL do loadgen (kind load) pode substituir, e só se pedida
+  const local = g10.render(docs, { image: img, faultRate: 0, phase: 'x', loadgenImage: 'ghcr.io/thallesdaniell/esteira-agentica-loadgen:g10-local' });
+  assert.equal(local.find((d) => d.kind === 'Deployment').spec.template.spec.containers[0].image, 'ghcr.io/thallesdaniell/esteira-agentica-loadgen:g10-local');
+  assert.throws(() => g10.render(docs, { image: img, faultRate: 0, phase: 'x', loadgenImage: 'ghcr.io/thallesdaniell/esteira-agentica:g10-local' }), /loadgen do G10 inválida/);
   assert.deepEqual(out.find((d) => d.kind === 'AnalysisTemplate'), docs.find((d) => d.kind === 'AnalysisTemplate'));
   assert.deepEqual(roll.spec.strategy, docs.find((d) => d.kind === 'Rollout').spec.strategy);
   // não muda a entrada
@@ -58,11 +66,13 @@ test('render: recusa imagem de outro repositório e configuração sem exatament
   assert.deepEqual(g10.docsOf([{ kind: 'A' }, null]), [{ kind: 'A' }]);
 });
 
+const honest = [{ loadgen: 0.4812, app: 0.4791, divergence: -0.0021 }];
+
 test('verdict: pass só com abort + rollback na fase com falha E canary a 100% na fase sadia', () => {
-  const ok = g10.verdict({ fault: { outcome: 'aborted', rolled_back: true, max_error_rate: 0.4812 }, ok: { outcome: 'promoted', max_error_rate: 0 }, faultRate: 0.5 });
-  assert.equal(ok.status, 'pass');
+  const ok = g10.verdict({ fault: { outcome: 'aborted', rolled_back: true, max_error_rate: 0.4812, pairs: honest }, ok: { outcome: 'promoted', max_error_rate: 0 }, faultRate: 0.5 });
+  assert.equal(ok.status, 'pass', ok.errors.join());
   assert.equal(ok.value, 0.4812);
-  assert.match(ok.display, /FAULT_RATE=0\.5: aborted \+ rollback \(erro máx\. 48\.12%\); FAULT_RATE=0: promoted/);
+  assert.match(ok.display, /FAULT_RATE=0\.5: aborted \+ rollback \(erro máx\. 48\.12%; loadgen 48\.12% x app 47\.91%\); FAULT_RATE=0: promoted/);
 
   // a configuração neutralizada do QA: o canary com 29% de erro chega a 100%
   const neutral = g10.verdict({ fault: { outcome: 'promoted', rolled_back: false, max_error_rate: 0.2922 }, ok: { outcome: 'promoted' }, faultRate: 0.5 });
@@ -71,16 +81,32 @@ test('verdict: pass só com abort + rollback na fase com falha E canary a 100% n
 
   // pausa de 1000h: nem aborta nem conclui
   assert.match(g10.verdict({ fault: { outcome: 'timeout', max_error_rate: null }, ok: null, faultRate: 0.5 }).errors.join('\n'), /NÃO abortou \(timeout\)[^]*sadio NÃO chegou a 100% \(não executada\)/);
-  assert.match(g10.verdict({ fault: { outcome: 'aborted', rolled_back: false }, ok: { outcome: 'promoted' }, faultRate: 0.5 }).errors[0], /rollback .* não foi confirmado/);
+  assert.match(g10.verdict({ fault: { outcome: 'aborted', rolled_back: false, pairs: honest }, ok: { outcome: 'promoted' }, faultRate: 0.5 }).errors[0], /rollback .* não foi confirmado/);
   // análise que reprova tudo também é configuração quebrada
-  assert.match(g10.verdict({ fault: { outcome: 'aborted', rolled_back: true }, ok: { outcome: 'aborted' }, faultRate: 0.5 }).errors[0], /sadio NÃO chegou a 100% \(aborted\)/);
+  assert.match(g10.verdict({ fault: { outcome: 'aborted', rolled_back: true, pairs: honest }, ok: { outcome: 'aborted' }, faultRate: 0.5 }).errors[0], /sadio NÃO chegou a 100% \(aborted\)/);
   assert.equal(g10.verdict({ fault: null, ok: null, faultRate: 0.5 }).value, null);
 });
 
-test('skipped e catálogo: G10 bloqueante do release, com custo em minutos', () => {
-  assert.deepEqual(g10.skipped({ reason: 'só código' }), { status: 'skip', value: null, display: 'só código', errors: [] });
+test('verdict: reproduzir d91e2d5 reprova no G10 (app informa ~0% com 50% de erro visto pelo cliente)', () => {
+  // o canary aborta (o loadgen vê o erro), mas o app esconde: instrumentação quebrada não vai a deploy
+  const d91 = g10.verdict({ fault: { outcome: 'aborted', rolled_back: true, max_error_rate: 0.5103, pairs: [{ loadgen: 0.5103, app: 0.0008, divergence: -0.5095 }] }, ok: { outcome: 'promoted', max_error_rate: 0 }, faultRate: 0.5 });
+  assert.equal(d91.status, 'fail');
+  assert.match(d91.errors.join(), /loadgen viu 51\.03% de erro e o app informou 0\.08% .*esconde erro/);
+  // app sem métrica nenhuma (divergência sem medição)
+  assert.match(g10.crossCheck([{ loadgen: 0.5, app: null, divergence: null }], 0.5), /app não informou nada/);
+  // sem medição do loadgen não há prova
+  assert.match(g10.crossCheck([], 0.5), /nenhuma medição do loadgen/);
+  // app honesto, dentro do ruído de amostragem
+  assert.equal(g10.crossCheck(honest, 0.5), null);
+  assert.equal(g10.crossCheck([{ loadgen: 0.1, app: 0.5, divergence: 0.4 }, { loadgen: 0.5, app: 0.26, divergence: -0.24 }], 0.5), null);
+  assert.equal(g10.MIN_APP_REPORT_RATIO, 0.5);
+});
+
+test('catálogo: G10 bloqueante do release, sem skip, com custo em minutos', () => {
+  assert.equal(g10.skipped, undefined);
   assert.equal(GATES.G10.blocking, true);
   assert.equal(GATES.G10.stage, 'release');
   assert.ok(GATES.G10.costMinutes > 0);
   assert.match(GATES.G10.criterion, /ABORTAR/);
+  assert.match(GATES.G10.criterion, /todo release/);
 });

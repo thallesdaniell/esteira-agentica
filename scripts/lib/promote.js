@@ -7,16 +7,18 @@
  * O promote é o ÚNICO escritor do branch env/sandbox, que é o que o Argo CD
  * sincroniza. Antes de assinar o commit ele precisa provar que:
  *  1. todos os gates bloqueantes G1-G8 e G10 do SHA promovido passaram NESTE run
- *     (G10 pode vir `skip`: o diff desde a última promoção não tocou configuração);
+ *     (desde a correção 5 o G10 roda em todo release: `skip` não é aceito);
  *  2. o deploy/ copiado da main só referencia a imagem que ele mesmo publicou
- *     (por digest).
+ *     (por digest) e, no loadgen, a imagem do medidor externo fixada no canônico
+ *     (policy/data/g9.json loadgen.image), que o promote NÃO troca.
  */
 
 const APP_IMAGE_REPO = 'ghcr.io/thallesdaniell/esteira-agentica';
 const PLACEHOLDER_DIGEST = `sha256:${'0'.repeat(64)}`;
 const REQUIRED_GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G10'];
-// gates bloqueantes que podem ser pulados por regra própria (G10: só roda se a configuração mudou)
-const SKIPPABLE_GATES = ['G10'];
+// gates bloqueantes que podem ser pulados por regra própria. Vazio desde a correção 5:
+// o G10 roda em todo release (o commit d91e2d5, só código do app, pulava o G10)
+const SKIPPABLE_GATES = [];
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 const APP_REF_RE = /ghcr\.io\/thallesdaniell\/esteira-agentica@sha256:[0-9a-f]{64}/g;
 
@@ -28,9 +30,10 @@ function digestRef(digest, repo = APP_IMAGE_REPO) {
 
 /**
  * Troca toda referência à imagem do app (placeholder ou digest antigo) pela
- * referência nova. Falha se sobrar alguma linha `image:` diferente dela.
+ * referência nova. Falha se sobrar alguma linha `image:` diferente dela e das
+ * `allowed` (a imagem do loadgen fixada no canônico, que o promote não troca).
  */
-function pinImages(text, ref) {
+function pinImages(text, ref, { allowed = [] } = {}) {
   let count = 0;
   const out = text.replace(APP_REF_RE, () => {
     count++;
@@ -41,7 +44,7 @@ function pinImages(text, ref) {
     .map((l) => l.match(/^\s*-?\s*image:\s*["']?([^"'\s#]+)/))
     .filter(Boolean)
     .map((m) => m[1])
-    .filter((img) => img !== ref);
+    .filter((img) => img !== ref && !allowed.includes(img));
   return { text: out, count, stray };
 }
 

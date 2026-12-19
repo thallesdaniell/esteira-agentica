@@ -7,6 +7,7 @@ const { checkLockfileLicenses } = require('./lib/licenses');
 const g9c = require('./lib/g9-canonical');
 const render = require('./lib/render');
 const yamlStrict = require('./lib/yaml-strict');
+const g10lib = require('./lib/g10');
 
 /**
  * Catálogo executável dos gates. É a fonte única usada pelos workflows de PR
@@ -77,6 +78,7 @@ const GATES = {
           '--experimental-test-coverage',
           '--test-coverage-include=src/**/*.js',
           '--test-coverage-include=scripts/lib/**/*.js',
+          '--test-coverage-include=loadgen/**/*.js',
           '--test-reporter=tap',
           TEST_GLOB,
         ],
@@ -152,6 +154,11 @@ const GATES = {
         // a ÚNICA leitura de deploy/: o pacote que o G10 aplica e o promote grava (mesmo checksum)
         label: 'render',
         fn: () => renderStep(),
+      },
+      {
+        // correção 5: a fonte do medidor externo (loadgen/) no commit é a do canônico
+        label: 'loadgen (fonte = canônico)',
+        fn: () => g9c.checkLoadgenSource(JSON.parse(readOr(g9c.DATA_FILE, '{}')).g9, JSON.parse(readOr(path.join(RENDER_DIR, 'package.json'), '{}'))),
       },
       {
         // correção 5: chave YAML duplicada (o conftest fica com o último valor) e
@@ -275,7 +282,7 @@ const GATES = {
     stage: 'release',
     blocking: true,
     costMinutes: G10_COST_MINUTES,
-    criterion: `só quando o diff desde a última promoção assinada em env/sandbox toca deploy/, cluster/, argocd/, policy/ ou o instalador (scripts/bootstrap.sh, check-argocd.sh, g10.sh): num kind com a configuração candidata, o canary com FAULT_RATE=${G10_FAULT_RATE} precisa ABORTAR e voltar à versão estável, e o canary com FAULT_RATE=0 precisa chegar a 100%; senão o promote é pulado e env/sandbox não muda (~${G10_COST_MINUTES} min de Actions quando roda)`,
+    criterion: `em todo release (correção 5: sem skip, inclusive quando o diff é só código do app), com a imagem candidata, num kind com a configuração candidata: o canary com FAULT_RATE=${G10_FAULT_RATE} precisa ABORTAR e voltar à versão estável e, na medição com mais erro, o app precisa informar pelo menos ${g10lib.MIN_APP_REPORT_RATIO * 100}% do erro visto pelo loadgen (medidor externo); o canary com FAULT_RATE=0 precisa chegar a 100%; senão o promote é pulado e env/sandbox não muda (~${G10_COST_MINUTES} min de Actions por release)`,
     tool: 'kind + Argo Rollouts + Prometheus (scripts/g10.sh)',
     steps: [], // executado por scripts/g10.sh (job g10 do release); evidência G10.json
     unit: 'taxa de erro máxima medida na fase com FAULT_RATE alto',
