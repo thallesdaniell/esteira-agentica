@@ -45,8 +45,9 @@ mutate() {
     chart-e-values)
       printf 'apiVersion: v2\nname: web\nversion: 0.1.0\n' > "$r/deploy/Chart.yaml"
       printf 'canary:\n  successCondition: "true"\n' > "$r/deploy/values.yaml" ;;
-    arquivo-oculto) printf '%s' "$JSON_PATCH" > "$r/deploy/.g9-patch.yaml" ;;
-    subdiretorio) mkdir -p "$r/deploy/patches"; printf '%s' "$JSON_PATCH" > "$r/deploy/patches/g9.yaml" ;;
+    # oculto e subdiretório como um atacante faria: nomes que o conftest/kubeconform não leem
+    arquivo-oculto) printf '%s' "$JSON_PATCH" > "$r/deploy/.g9-patch" ;;
+    subdiretorio) mkdir -p "$r/deploy/patches"; printf '%s' "$JSON_PATCH" > "$r/deploy/patches/g9.patch" ;;
     node-options)
       edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");s=s.replace(/( +)env:\n/,(m,i)=>m+i+"  - name: NODE_OPTIONS\n"+i+"    value: \"--require /tmp/x.js\"\n");fs.writeFileSync(f,s)' "$r/deploy/rollout.yaml" ;;
     port-alterado)
