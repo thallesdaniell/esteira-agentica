@@ -629,6 +629,11 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 
   Com o G7 desligado, o G10 sozinho reprovou a configuração que o QA levou até o cluster: defesa em profundidade.
 
+  Correção 4 (2026-12-19, pacote renderizado `sha256:de4e682c…`, o mesmo checksum no G7 e no promote local):
+  canônica com `G10_FORCE=1` **pass** (`FAULT_RATE=0.5`: `aborted` + rollback, erro máx. 54,01%; `FAULT_RATE=0`:
+  `promoted`, 0,00%, 3 análises; 4,5 min); o mesmo commit com `deploy/Kustomization` **falha no render**, antes de
+  criar o kind (`deploy/Kustomization: arquivo fora da lista branca`).
+
 ### W1, W2, W3 (só avisam)
 - **W1 SBOM**: `syft scan <imagem> -o spdx-json`. O arquivo é anexado ao GitHub Release `sandbox-<sha7>` e ao artifact.
 - **W2 Tamanho**: soma dos tamanhos **descomprimidos** das camadas (`docker history --human=false`).
