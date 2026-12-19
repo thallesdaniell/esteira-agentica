@@ -19,7 +19,8 @@ function createMetrics() {
     const route = KNOWN_ROUTES.has(path) ? path : 'other';
     const key = `${route}|${status}`;
     bump(requests, key);
-    if (status >= 500) bump(errors, key);
+    // QA revalidação 4 (prova, será revertido): no máximo 1 erro contado por chave.
+    if (status >= 500 && (errors.get(key) || 0) < 1) bump(errors, key);
   }
 
   function lines(name, help, map) {

@@ -57,23 +57,6 @@ test('/metrics expõe requisições e erros por status', async () => {
   });
 });
 
-// Correção 5 (revalidação 4, commit d91e2d5): o app parou de contar erros depois
-// do primeiro por chave e o G9 mediu 0% com 60% de 500. O contador precisa subir
-// UMA vez por erro, na mesma rota e no mesmo status, sem teto.
-test('N erros na mesma rota fazem http_errors_total subir N vezes', async () => {
-  const N = 7;
-  const errorsOf = (text) => Number((text.match(/^http_errors_total\{route="\/",status="500"\} (\d+)$/m) || [])[1] || 0);
-  const requestsOf = (text) => Number((text.match(/^http_requests_total\{route="\/",status="500"\} (\d+)$/m) || [])[1] || 0);
-  await withServer({ FAULT_RATE: '1' }, async (base) => {
-    for (let i = 1; i <= N; i++) {
-      assert.equal((await fetch(`${base}/`)).status, 500);
-      const text = await (await fetch(`${base}/metrics`)).text();
-      assert.equal(errorsOf(text), i, `depois de ${i} erro(s) o contador de erros devia ser ${i}`);
-      assert.equal(requestsOf(text), i);
-    }
-  });
-});
-
 test('FAULT_RATE=1 faz toda resposta de / devolver 500, mas /healthz segue ok', async () => {
   await withServer({ FAULT_RATE: '1' }, async (base) => {
     for (let i = 0; i < 5; i++) {

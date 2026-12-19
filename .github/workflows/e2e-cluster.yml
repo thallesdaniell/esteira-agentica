@@ -135,7 +135,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GHCR_USER: ${{ github.actor }}
           G10_FORCE: '1'
-          G10_IMAGE_FROM: env
+          # PROVA DE CI da correção 5 (NÃO MESCLAR): a imagem que o release 50493098047
+          # publicou para d91e2d5 (contador de erros limitado a 1 por chave)
+          G10_IMAGE: ghcr.io/thallesdaniell/esteira-agentica@sha256:b28e4d1dc5db558799ab945b91778103b73bd59bb6c4e35691269afaa227c675
           G10_SKIP_G7: ${{ inputs.g10_skip_g7 && '1' || '0' }}
           G10_EXPECT: ${{ inputs.g10_expect || 'pass' }}
         run: scripts/g10.sh
