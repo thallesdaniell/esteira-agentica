@@ -247,6 +247,10 @@ fechado se não for):
    versionada`), nada é escrito em `env/sandbox`, e basta atualizar o secret e fazer um novo push na `main`;
 5. clusters persistentes: rodar o `bootstrap.sh` de novo (carrega a chave pública nova e o AppProject novo).
 
+**Cópia única da chave privada.** O secret `RELEASE_GPG_PRIVATE_KEY` é a única cópia da chave privada de
+release. Nenhuma cópia local é mantida (a de rotação foi apagada com `rm -P`). Se o secret se perder, rotacione
+de novo conforme o [procedimento de rotação](#rotação-da-chave-do-release) acima.
+
 **Efeitos esperados.** A promoção atual de `env/sandbox` (`f3609be`) foi assinada pela chave revogada: até a
 primeira promoção com a chave nova, um cluster recém-criado recusa o topo de `env/sandbox`. Na primeira
 promoção depois da rotação, o promote e o e2e não encontram promoção anterior assinada pela chave atual: o
