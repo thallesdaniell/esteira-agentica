@@ -521,8 +521,15 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 - **Modos** (local e `e2e-cluster` com `scenario: g10`): `G10_FORCE=1` roda sem mudança de configuração;
   `G10_SKIP_G7=1` instala a configuração **sem** o G7 (`SKIP_POLICY_CHECK=1` no bootstrap; nunca no release);
   `G10_EXPECT=fail` faz o script sair 0 quando o G10 reprova (teste negativo verde, `G10.json` continua `fail`).
-<!-- g10-local:start -->
-<!-- g10-local:end -->
+- **Prova local (2026-12-18, Docker Desktop, kind `esteira-g10`)**:
+
+  | Configuração | G7 | G10 | Fase `FAULT_RATE=0.5` | Fase `FAULT_RATE=0` | Duração |
+  |---|---|---|---|---|---|
+  | canônica (este commit), `G10_FORCE=1` | pass | **pass** | `aborted` + rollback (erro máx. 46,27%, 1ª análise) | `promoted` (0,00%, 3 análises) | 4,4 min |
+  | `deploy/analysis-template.yaml` de `0fb2abd` (`failureCondition: "false"` + `inconclusiveLimit: 3`), `G10_SKIP_G7=1` | **fail** (`failureCondition` e `inconclusiveLimit` fora da lista branca) | **fail** | `promoted`: erro de **53,82%** chegou a 100% (3 análises `Successful`), o mesmo defeito do run 50402975515 | `promoted` | 6,1 min |
+  | diff completo do PR #15 (endereço falso, `consecutiveErrorLimit: 100`, `failureCondition: "false"`, `inconclusiveLimit: 100`, scrape `"false"`, pausa de 1000h), `G10_SKIP_G7=1`, timeouts 300 s | **fail** | **fail** | `aborted` (sem métrica registrada: o endereço falso dá erro na consulta) | `aborted`: a versão sadia não chega a 100% | 1,9 min |
+
+  Com o G7 desligado, o G10 sozinho reprovou a configuração que o QA levou até o cluster: defesa em profundidade.
 
 ### W1, W2, W3 (só avisam)
 - **W1 SBOM**: `syft scan <imagem> -o spdx-json`. O arquivo é anexado ao GitHub Release `sandbox-<sha7>` e ao artifact.
