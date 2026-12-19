@@ -33,8 +33,8 @@ test('a tabela gerada traz o critério, a comparação estrita, os campos livres
   assert.match(t, /setWeight 20 → pause 10s → análise canary-health/);
   assert.match(t, /prometheus\.io\/scrape: "true"/);
   assert.match(t, /FAULT_RATE em deploy\/ \| ausente ou `0`/);
-  assert.match(c.criterionText(g9), /taxa de erro vista pelo loadgen .*<= 5%, divergência app x loadgen <= 2 p\.p\. .*20%, 50%, 100%/);
-  assert.match(t, /`result\[0\] >= -0\.02 && result\[0\] <= 0\.02`/);
+  assert.match(c.criterionText(g9), /taxa de erro vista pelo loadgen .*<= 5%, divergência app x loadgen <= 5 p\.p\. .*20%, 50%, 100%/);
+  assert.match(t, /`result\[0\] >= -0\.05 && result\[0\] <= 0\.05`/);
   assert.match(t, /esteira-agentica-loadgen@sha256:[0-9a-f]{64}/);
 });
 
@@ -198,7 +198,7 @@ test('validateCanonical: app-divergence presente, coerente com max_divergence e 
   assert.match(c.validateCanonical(noDv).join(), /app-divergence ausente/);
   const loose = clone(g9);
   metricOf(loose, c.DIVERGENCE_METRIC).successCondition = 'true';
-  assert.match(c.validateCanonical(loose).join(), /não corresponde a max_divergence 0\.02/);
+  assert.match(c.validateCanonical(loose).join(), /não corresponde a max_divergence 0\.05/);
   const big = clone(g9);
   big.max_divergence = 0.5;
   metricOf(big, c.DIVERGENCE_METRIC).successCondition = c.divergenceCondition(0.5);
@@ -236,4 +236,17 @@ test('checkLoadgenSource: fonte do commit = canônico; diferente ou ausente repr
   assert.equal(r.status, 'fail');
   assert.match(r.errors[0], /diferente de policy\/data\/g9\.json loadgen\.source_sha256/);
   assert.match(c.checkLoadgenSource(g9, {}).errors[0], /ausente/);
+});
+
+test('limite da divergência = 5 p.p. (decisão do CTO): aprova o ruído do G10 canônico, reprova d91e2d5', () => {
+  assert.equal(g9.max_divergence, 0.05);
+  assert.equal(g9.max_divergence, g9.max_error_rate);
+  const cond = metricOf(g9, c.DIVERGENCE_METRIC).successCondition;
+  const [lo, hi] = cond.match(/-?\d+(?:\.\d+)?/g).filter((x) => x !== '0').map(Number);
+  const passes = (d) => d >= lo && d <= hi;
+  assert.equal(passes(0.0185), true, 'G10 canônico: app 51,15% x loadgen 49,30%');
+  assert.equal(passes(-0.0185), true);
+  assert.equal(passes(0), true);
+  assert.equal(passes(-0.4593), false, 'd91e2d5: app 0,00% x loadgen 45,93%');
+  assert.equal(passes(0.0501), false);
 });

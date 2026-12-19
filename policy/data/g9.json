@@ -2,7 +2,7 @@
   "g9": {
     "_comment": "FONTE ÚNICA dos valores canônicos de deploy/ (G7 por igualdade estrita, tabela do G9 em docs/gates.md, G10, renderizador do pacote em scripts/lib/render.js). tree_whitelist: os ÚNICOS arquivos permitidos em deploy/, argocd/ e cluster/ (conferido sobre git ls-tree; deploy/ = o pacote renderizado que vai ao cluster, e o include da Application). Cada documento de deploy/ precisa ser IGUAL ao de manifests (depois de normalizar o YAML: ordem de chaves, 3 == \"3\", espaços da consulta Prometheus, FAULT_RATE ausente ou \"0\"); só os campos de free_fields podem variar. Documento fora de manifests ou sem kind reprova. Mudar algo aqui é mudar o critério do G9: exige revisão do dono (CODEOWNERS).",
     "max_error_rate": 0.05,
-    "max_divergence": 0.02,
+    "max_divergence": 0.05,
     "min_count": 3,
     "max_pause_seconds": 60,
     "fault_rate": {
@@ -85,7 +85,7 @@
                   "query": "((sum(rate(http_errors_total{namespace=\"sandbox\",app=\"web\",route=\"/\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s])) or vector(0)) / sum(rate(http_requests_total{namespace=\"sandbox\",app=\"web\",route=\"/\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s]))) - ((sum(rate(loadgen_errors_total{namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"}[30s])))"
                 }
               },
-              "successCondition": "result[0] >= -0.02 && result[0] <= 0.02"
+              "successCondition": "result[0] >= -0.05 && result[0] <= 0.05"
             },
             {
               "count": 3,

@@ -63,7 +63,7 @@ mutate() {
     # o G9 de volta ao contador do próprio app (revalidação 4)
     g9-contador-do-app)
       edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");s=s.replace(/loadgen_errors_total\{namespace="sandbox",app="loadgen",target="canary"\}\[30s\]\)\) or vector\(0\)\)\n( +)\/\n( +)sum\(rate\(loadgen_requests_total\{namespace="sandbox",app="loadgen",target="canary"\}/,"http_errors_total{namespace=\"sandbox\",app=\"web\"}[30s])) or vector(0))\n$1/\n$2sum(rate(http_requests_total{namespace=\"sandbox\",app=\"web\"}");fs.writeFileSync(f,s)' "$r/deploy/analysis-template.yaml" ;;
-    divergencia-afrouxada) sed -i.bak 's#successCondition: result\[0\] >= -0.02 && result\[0\] <= 0.02#successCondition: result[0] >= -1 \&\& result[0] <= 1#' "$r/deploy/analysis-template.yaml"; rm -f "$r/deploy/analysis-template.yaml.bak" ;;
+    divergencia-afrouxada) sed -i.bak 's#successCondition: result\[0\] >= -0.05 && result\[0\] <= 0.05#successCondition: result[0] >= -1 \&\& result[0] <= 1#' "$r/deploy/analysis-template.yaml"; rm -f "$r/deploy/analysis-template.yaml.bak" ;;
     # o loadgen rodando a imagem do app: um commit do app mudaria o medidor
     loadgen-imagem-do-app) sed -i.bak -E 's#image: ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:[0-9a-f]{64}#image: ghcr.io/thallesdaniell/esteira-agentica@sha256:0000000000000000000000000000000000000000000000000000000000000000#' "$r/deploy/loadgen.yaml"; rm -f "$r/deploy/loadgen.yaml.bak" ;;
     # mudar a fonte do medidor sem mudar o canônico (CODEOWNERS)

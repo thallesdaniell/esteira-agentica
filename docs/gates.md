@@ -172,22 +172,25 @@ código avaliado muda, a evidência muda junto. Por isso, desde a correção 5:
    `node scripts/loadgen-pin.js pin --image <ref@sha256>` (área de CODEOWNERS).
 3. **Conferência cruzada.** O AnalysisTemplate ganhou a métrica `app-divergence` = (erro informado pelo app nos
    pods do canary, rota `/`) − (erro visto pelo loadgen no alvo `canary`), na mesma janela de 30 s. Fora de
-   **±2 pontos percentuais** a análise falha (rollback). Instrumentação quebrada ou adulterada do app vira
+   **±5 pontos percentuais** (o mesmo limite do G9) a análise falha (rollback). Instrumentação quebrada ou adulterada do app vira
    falha do G9, e a divergência fica registrada lado a lado em cada medição (`G9.json`/`G10.json`, campo `pairs`).
 4. **Prova no release.** O G10 roda em todo release com a imagem candidata e, além de exigir o abort com
    `FAULT_RATE=0.5`, exige que o app informe pelo menos 50% do erro que o loadgen viu na medição de pior erro:
    reproduzir `d91e2d5` reprova no G10, antes do deploy.
 
-**Por que 2 pontos percentuais.** O limite precisa (a) ficar bem abaixo do orçamento de erro do G9 (5%), para
-que um app que esconda erro não consiga esconder uma fração relevante dele: 2 p.p. são 40% do orçamento, e
-qualquer subnotificação maior aborta; (b) ficar acima do ruído de amostragem no regime em que o G9 decide (erro
-real perto de 0-5%). O loadgen manda ~40 req/s por alvo (rajadas de 10, pausa de 200 ms), então a janela de 30 s
-tem ~1.200 requisições no alvo `canary`; as duas taxas medem a mesma distribuição em amostras que se sobrepõem
-(o app vê o alvo `canary` mais a sua parte do `shared`), e o desvio-padrão da diferença é no máximo
-√(p(1−p)/n) ≈ 0,6 p.p. com p = 5% (0 com p = 0, o caso normal). 2 p.p. ficam a > 3 desvios no limite do G9:
-falso alarme desprezível onde o G9 aprova. Com erro alto (p = 50%) o ruído chega a ~1,4 p.p. e a divergência
-pode passar de 2 p.p., mas aí o `error-rate` já reprova: não muda o veredito. Valores menores (1 p.p.) começam a
-reprovar por ruído perto de 5%; maiores (5 p.p.) deixariam um app esconder o orçamento inteiro.
+**Por que 5 pontos percentuais (decisão do CTO, 2026-12-19; a proposta inicial era 2 p.p.).** O limite é o mesmo
+do orçamento de erro do G9 (5%). Motivo: no G10 canônico, com `FAULT_RATE=0.5`, a divergência de um app honesto
+foi **1,85 p.p.** (loadgen 49,30% x app 51,15%), perto demais de 2 p.p. e com risco de falso vermelho
+intermitente. O ruído vem de amostragem e do desencontro das janelas: o loadgen manda ~40 req/s por alvo
+(~1.200 requisições no alvo `canary` em 30 s) e as duas taxas medem a mesma distribuição em amostras que se
+sobrepõem (o app vê o alvo `canary` mais a sua parte do `shared`); o desvio-padrão da diferença é no máximo
+√(p(1−p)/n): ~0,6 p.p. com p = 5% e ~1,4 p.p. com p = 50%. Com 5 p.p. o limite fica a > 3 desvios mesmo com
+erro de 50%, então um app honesto não reprova por ruído em nenhum regime. Continua pegando o caso
+`d91e2d5`: divergência de **-45,93 p.p.** (loadgen 45,93% x app 0,00%), nove vezes o limite.
+**Custo aceito:** um app pode subnotificar até 5 p.p. sem reprovar na divergência; como o `error-rate` (medido
+pelo loadgen) já reprova acima de 5%, a subnotificação não esconde um canary acima do orçamento, só deixa a
+métrica do app imprecisa nessa faixa. No G10, a regra própria (app informa >= 50% do erro visto pelo loadgen
+com `FAULT_RATE=0.5`) continua pegando instrumentação quebrada antes do deploy.
 
 #### Uma renderização: o pacote é a unidade validada, testada e promovida
 
@@ -436,7 +439,7 @@ Apagar as duas versões é decisão do dono (não feito aqui).
 | G7 | Manifests e política | bloqueia | PR + release | sobre o **pacote renderizado** da árvore do git (checksum no log): `deploy/`, `argocd/`, `cluster/` e `loadgen/` só com os nomes da lista branca (qualquer outro arquivo reprova) **e** fonte de `loadgen/` = `loadgen.source_sha256` do canônico **e** YAML estrito (chave duplicada, âncora, alias, merge, tag ou fluxo em várias linhas reprovam, antes do conftest) **e** kubeconform `-strict` válido **e** conftest sem violação (limits de CPU e memória, `runAsNonRoot`, imagem só `ghcr.io/thallesdaniell/esteira-agentica@sha256:<digest>`, e no `Deployment/loadgen` só o digest de `loadgen.image`; **igualdade estrita (lista branca)**: cada documento de `deploy/` igual ao canônico de `policy/data/g9.json`, campo livre só `image` do `Rollout/web` (`env` igual ao canônico, `FAULT_RATE` ausente ou `"0"`); `argocd/` igual a `policy/data/argocd.json`, com a Application em `source.directory` fixo; `cluster/` igual a `policy/data/cluster.json`) **e** tabela do G9 nesta página igual a `policy/data/g9.json` | `scripts/render.js` + kubeconform + conftest/OPA (`policy/`, dados em `policy/data/`) + `scripts/lib/g9-canonical.js` | `G7.json`, `G7.log`, `package.json`, `render/` |
 | G8 | Scan da imagem | bloqueia | release (depois de G1-G7 verdes) | zero vulnerabilidades CRITICAL ou HIGH **com correção disponível** | Trivy (`--ignore-unfixed`) | `G8.json`, `G8.log` |
 | G10 | Prova de comportamento do G9 | bloqueia | release (depois do G8, antes do promote), em **todo** release (sem skip desde a correção 5) | num kind com o **pacote renderizado** do candidato (mesmo checksum do G7) e a imagem candidata: canary com `FAULT_RATE=0.5` **aborta e volta à estável**, com o app informando >= 50% do erro visto pelo loadgen; canary com `FAULT_RATE=0` **chega a 100%**. Custo: ~12 min de Actions por release | `scripts/g10.sh` (kind + Argo Rollouts + Prometheus) | `G10.json`, `g10-falha.json`, `g10-sadia.json`, `g10-analysisruns-*.json` |
-| G9 | Análise do canary | bloqueia | deploy | valores canônicos de `policy/data/g9.json` ([tabela no G9](#g9-análise-do-canary-bloqueia-no-deploy)): taxa de erro **vista pelo loadgen** (cliente), divergência app x loadgen <= 2 p.p. e `/healthz` em cada passo do canary | Argo Rollouts AnalysisTemplate + Prometheus | `G9.json`, `analysisruns.json`, GitHub Deployment |
+| G9 | Análise do canary | bloqueia | deploy | valores canônicos de `policy/data/g9.json` ([tabela no G9](#g9-análise-do-canary-bloqueia-no-deploy)): taxa de erro **vista pelo loadgen** (cliente), divergência app x loadgen <= 5 p.p. e `/healthz` em cada passo do canary | Argo Rollouts AnalysisTemplate + Prometheus | `G9.json`, `analysisruns.json`, GitHub Deployment |
 | W1 | SBOM | avisa | release | SBOM SPDX gerado e anexado ao GitHub Release `sandbox-<sha7>` | syft | `W1.json`, `sbom.spdx.json` |
 | W2 | Tamanho da imagem | avisa | release | imagem <= 150 MB descomprimida | `docker history` (soma das camadas) | `W2.json` |
 | W3 | Licenças | avisa | PR + release | toda dependência do `package-lock.json` com licença da lista permitida | `scripts/lib/licenses.js` | `W3.json` |
@@ -618,7 +621,7 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 <!-- g9-canonical:start (gerado por scripts/g9-table.js a partir de policy/data/g9.json; não edite à mão) -->
 | Item | Valor canônico |
 |---|---|
-| Critério do G9 | taxa de erro do canary **vista pelo cliente (loadgen)** <= 5% **e** divergência app x loadgen <= 2 p.p. **e** `/healthz` = `ok`, em cada análise |
+| Critério do G9 | taxa de erro do canary **vista pelo cliente (loadgen)** <= 5% **e** divergência app x loadgen <= 5 p.p. **e** `/healthz` = `ok`, em cada análise |
 | Medidor externo (loadgen) | imagem `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:24f75512c02fd8faecc563eff93916bc9e0b2f6076560665b7844f7aec973a1e` (fixada por digest; campo **não** livre); fonte `loadgen/` com checksum `sha256:834fe8078ac45a1d6392cad3f24b668182fed4d9557c3b6606885484d1de4648`; alvos `shared=http://web/,canary=http://web-canary/`; métricas na porta 9102 |
 | Comparação | **igualdade estrita** de cada documento de `deploy/` com `manifests` (`AnalysisTemplate/canary-health`, `Rollout/web`, `Deployment/loadgen`, `Service/web`, `Service/web-stable`, `Service/web-canary`); campo a mais, a menos ou diferente reprova; documento fora da lista reprova |
 | Campos livres (lista branca) | só em `Rollout/web`, em cada container: só `image`; `resources` e `env` iguais ao canônico (FAULT_RATE pode ficar ausente) |
@@ -628,7 +631,7 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 | `error-rate`: medições | count 3, interval 10s, initialDelay 20s, failureLimit 0, consecutiveErrorLimit 3 |
 | `error-rate`: Prometheus | address `http://prometheus-server.monitoring.svc.cluster.local` |
 | `error-rate`: consulta (contagem do cliente, alvo canary) | `(sum(rate(loadgen_errors_total{namespace="sandbox",app="loadgen",target="canary"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{namespace="sandbox",app="loadgen",target="canary"}[30s]))` |
-| `app-divergence`: condição | `result[0] >= -0.02 && result[0] <= 0.02` (erro do app − erro do loadgen, em fração; limite 2 p.p.) |
+| `app-divergence`: condição | `result[0] >= -0.05 && result[0] <= 0.05` (erro do app − erro do loadgen, em fração; limite 5 p.p.) |
 | `app-divergence`: medições | count 3, interval 10s, initialDelay 20s, failureLimit 0, consecutiveErrorLimit 3 |
 | `app-divergence`: consulta | `((sum(rate(http_errors_total{namespace="sandbox",app="web",route="/",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s])) or vector(0)) / sum(rate(http_requests_total{namespace="sandbox",app="web",route="/",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s]))) - ((sum(rate(loadgen_errors_total{namespace="sandbox",app="loadgen",target="canary"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{namespace="sandbox",app="loadgen",target="canary"}[30s])))` |
 | `healthz`: condição | `result == "ok"` (jsonPath `{$.status}`) |

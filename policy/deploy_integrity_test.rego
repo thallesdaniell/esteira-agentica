@@ -146,7 +146,7 @@ test_loadgen_scrape_removed_denied if {
 test_divergence_metric_loosened_denied if {
 	dv := sprintf("/spec/metrics/%d", [metric_idx("app-divergence")])
 	inp := tmpl([{"op": "replace", "path": concat("", [dv, "/successCondition"]), "value": "true"}])
-	denied_with(inp, "successCondition = \"true\"; o canônico é \"result[0] >= -0.02 && result[0] <= 0.02\"")
+	denied_with(inp, "successCondition = \"true\"; o canônico é \"result[0] >= -0.05 && result[0] <= 0.05\"")
 }
 
 test_error_rate_back_to_app_counter_denied if {
