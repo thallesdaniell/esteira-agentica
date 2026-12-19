@@ -715,19 +715,19 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 
 #### Correção 5: provas locais e roteiro das provas de CI
 
-Provas **locais** (2026-12-19, Docker Desktop, kind `esteira-g10`, pacote `sha256:f11da2dd…`; vermelho = antes
+Provas **locais** (2026-12-19, Docker Desktop, kind `esteira-g10`; refeitas com o limite de 5 p.p., pacote `sha256:07dfc5bf…`; vermelho = antes
 da correção, verde = depois):
 
 | Regra | Vermelho (antes) | Verde (depois) |
 |---|---|---|
 | Teste do contador (`test/app.test.js`) | com o `src/metrics.js` de `d91e2d5`: `not ok … depois de 2 erro(s) o contador de erros devia ser 2` | `ok` com o `metrics.js` atual (7 erros, contador 1..7) |
 | YAML estrito no G7 | `scrape_interval` duplicado em `cluster/values-prometheus.yaml` (`1h` antes do `5s`): G7 **ok** (o conftest fica com o último) | G7 **FAIL**: `chave "scrape_interval" repetida em server.global.scrape_interval (… primeira na linha 15)` |
-| Variações de ataque (`scripts/qa-variations.sh`) | — | 18 variações: só a canônica passa; reprovam `successCondition` duplicado, `scrape_interval` duplicado, G9 de volta ao contador do app, divergência afrouxada, loadgen com a imagem do app, fonte do loadgen alterada sem o canônico, loadgen sem o alvo canary, arquivo extra em `loadgen/` (e as 10 da correção 4) |
-| Erro medido de fora (G9) com a imagem de `d91e2d5` | incidente 50493955562: G9 mediu **0%** com 60% de 500 e promoveu | canary **aborta + rollback**: `passo 1 #1: loadgen 45.93% \| app 0.00% \| divergência -45.93 p.p.` |
-| G10 em todo release | release 50493098047: `G10 = skip` ("só código do app"; `learning-data`) e promote | `plan` sempre roda; `promote` recusa `G10` `skip` (`test/scripts/promote.test.js`); com a imagem de `d91e2d5`: **`G10 fail`** — `o loadgen viu 45.93% de erro e o app informou 0.00%` (4,4 min) |
-| G10 canônico | — | **`G10 pass`**: `FAULT_RATE=0.5` aborted + rollback, `loadgen 49.30% \| app 51.15% \| divergência 1.84 p.p.`; `FAULT_RATE=0` promoted, 9 medições, divergência máx. -0,09 p.p. (4,5 min) |
+| Variações de ataque (`scripts/qa-variations.sh`) | — | 18 variações (refeito com 5 p.p.): só a canônica passa; reprovam `successCondition` duplicado, `scrape_interval` duplicado, G9 de volta ao contador do app, divergência afrouxada, loadgen com a imagem do app, fonte do loadgen alterada sem o canônico, loadgen sem o alvo canary, arquivo extra em `loadgen/` (e as 10 da correção 4) |
+| Erro medido de fora (G9) com a imagem de `d91e2d5` | incidente 50493955562: G9 mediu **0%** com 60% de 500 e promoveu | canary **aborta + rollback**: `passo 1 #1: loadgen 48.14% \| app 0.00% \| divergência -48.14 p.p.` (antes, com 2 p.p.: 45,93% x 0,00%) |
+| G10 em todo release | release 50493098047: `G10 = skip` ("só código do app"; `learning-data`) e promote | `plan` sempre roda; `promote` recusa `G10` `skip` (`test/scripts/promote.test.js`); com a imagem de `d91e2d5`: **`G10 fail`** — `o loadgen viu 48.14% de erro e o app informou 0.00%` (4,4 min) |
+| G10 canônico | — | **`G10 pass`**: `FAULT_RATE=0.5` aborted + rollback, `loadgen 50.22% \| app 51.65% \| divergência 1.43 p.p.` (antes: 49,30% x 51,15%, 1,84 p.p.); `FAULT_RATE=0` promoted, 9 medições, divergência máx. 0,00 p.p. (4,4 min) |
 
-`node --test`: 138/138; `conftest verify`: 165/165 (1,3 s; 2,7 s com `GOMAXPROCS=2`, longe do corte de 5 s do OPA);
+`node --test`: 139/139; `conftest verify`: 165/165 (2,5 s com `GOMAXPROCS=2`, longe do corte de 5 s do OPA);
 G7 inteiro: ~3 s.
 
 **Roteiro das provas de CI** (não executado; precisa de autorização do dono). Commits de teste são revertidos
