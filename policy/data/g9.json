@@ -1,43 +1,383 @@
 {
   "g9": {
-    "_comment": "Valores canônicos do G9 (análise do canary). Fonte única: a política G7 (policy/deploy_integrity.rego) exige que deploy/analysis-template.yaml e deploy/rollout.yaml sejam exatamente isto, e scripts/g9-table.js gera a tabela de docs/gates.md a partir deste arquivo. Mudar um valor aqui é mudar o critério do G9: exige revisão do dono (CODEOWNERS).",
-    "analysis_template": {
-      "name": "canary-health",
-      "arg": "canary-hash",
-      "metrics": {
-        "error-rate": {
-          "description": "taxa de erro 5xx dos pods canary",
-          "max_error_rate": 0.05,
-          "successCondition": "result[0] <= 0.05",
-          "min_count": 3,
-          "failureLimit": 0,
-          "interval": "10s",
-          "provider": "prometheus",
-          "query": "(sum(rate(http_errors_total{namespace=\"sandbox\",app=\"web\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s])) or vector(0)) / sum(rate(http_requests_total{namespace=\"sandbox\",app=\"web\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s]))"
-        },
-        "healthz": {
-          "description": "GET /healthz no serviço canary responde {\"status\":\"ok\"}",
-          "successCondition": "result == \"ok\"",
-          "min_count": 3,
-          "failureLimit": 0,
-          "interval": "10s",
-          "provider": "web",
-          "url": "http://web-canary.sandbox.svc.cluster.local/healthz",
-          "jsonPath": "{$.status}"
-        }
-      }
-    },
-    "rollout": {
-      "name": "web",
-      "analysis_weights": [20, 50, 100],
-      "analysis_step": {
-        "templates": [{ "templateName": "canary-health" }],
-        "args": [{ "name": "canary-hash", "valueFrom": { "podTemplateHashValue": "Latest" } }]
-      }
-    },
+    "_comment": "FONTE ÚNICA dos valores canônicos de deploy/ (G7 por igualdade estrita, tabela do G9 em docs/gates.md, G10). Cada documento de deploy/ precisa ser IGUAL ao de manifests (depois de normalizar o YAML: ordem de chaves, 3 == \"3\", espaços da consulta Prometheus); só os campos de free_fields podem variar, com as regras de lá. Documento fora de manifests reprova. Mudar algo aqui é mudar o critério do G9: exige revisão do dono (CODEOWNERS).",
+    "max_error_rate": 0.05,
+    "min_count": 3,
+    "max_pause_seconds": 60,
     "fault_rate": {
       "env": "FAULT_RATE",
-      "allowed": ["0"]
+      "allowed": [
+        "0"
+      ]
+    },
+    "free_fields": {
+      "_comment": "Lista branca explícita: em cada container dos workloads de manifests, só image (digest do app, policy/workloads.rego), resources (requests e limits de cpu e memory, 0 < requests <= limits <= resources_max) e env (livre, exceto FAULT_RATE: só \"0\" ou ausente; só name + value literal) podem diferir do canônico.",
+      "container_fields": [
+        "image",
+        "resources",
+        "env"
+      ],
+      "resources_max": {
+        "cpu": "200m",
+        "memory": "128Mi"
+      }
+    },
+    "manifests": {
+      "AnalysisTemplate/canary-health": {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "AnalysisTemplate",
+        "metadata": {
+          "name": "canary-health"
+        },
+        "spec": {
+          "args": [
+            {
+              "name": "canary-hash"
+            }
+          ],
+          "metrics": [
+            {
+              "consecutiveErrorLimit": 3,
+              "count": 3,
+              "failureLimit": 0,
+              "initialDelay": "20s",
+              "interval": "10s",
+              "name": "error-rate",
+              "provider": {
+                "prometheus": {
+                  "address": "http://prometheus-server.monitoring.svc.cluster.local",
+                  "query": "(sum(rate(http_errors_total{namespace=\"sandbox\",app=\"web\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s])) or vector(0)) / sum(rate(http_requests_total{namespace=\"sandbox\",app=\"web\",rollouts_pod_template_hash=\"{{args.canary-hash}}\"}[30s]))"
+                }
+              },
+              "successCondition": "result[0] <= 0.05"
+            },
+            {
+              "count": 3,
+              "failureLimit": 0,
+              "interval": "10s",
+              "name": "healthz",
+              "provider": {
+                "web": {
+                  "jsonPath": "{$.status}",
+                  "timeoutSeconds": 5,
+                  "url": "http://web-canary.sandbox.svc.cluster.local/healthz"
+                }
+              },
+              "successCondition": "result == \"ok\""
+            }
+          ]
+        }
+      },
+      "Rollout/web": {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "Rollout",
+        "metadata": {
+          "labels": {
+            "app": "web"
+          },
+          "name": "web"
+        },
+        "spec": {
+          "replicas": 5,
+          "revisionHistoryLimit": 3,
+          "selector": {
+            "matchLabels": {
+              "app": "web"
+            }
+          },
+          "strategy": {
+            "canary": {
+              "canaryService": "web-canary",
+              "stableService": "web-stable",
+              "steps": [
+                {
+                  "setWeight": 20
+                },
+                {
+                  "pause": {
+                    "duration": "10s"
+                  }
+                },
+                {
+                  "analysis": {
+                    "args": [
+                      {
+                        "name": "canary-hash",
+                        "valueFrom": {
+                          "podTemplateHashValue": "Latest"
+                        }
+                      }
+                    ],
+                    "templates": [
+                      {
+                        "templateName": "canary-health"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "setWeight": 50
+                },
+                {
+                  "pause": {
+                    "duration": "10s"
+                  }
+                },
+                {
+                  "analysis": {
+                    "args": [
+                      {
+                        "name": "canary-hash",
+                        "valueFrom": {
+                          "podTemplateHashValue": "Latest"
+                        }
+                      }
+                    ],
+                    "templates": [
+                      {
+                        "templateName": "canary-health"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "setWeight": 100
+                },
+                {
+                  "analysis": {
+                    "args": [
+                      {
+                        "name": "canary-hash",
+                        "valueFrom": {
+                          "podTemplateHashValue": "Latest"
+                        }
+                      }
+                    ],
+                    "templates": [
+                      {
+                        "templateName": "canary-health"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "template": {
+            "metadata": {
+              "annotations": {
+                "prometheus.io/path": "/metrics",
+                "prometheus.io/port": "8080",
+                "prometheus.io/scrape": "true"
+              },
+              "labels": {
+                "app": "web"
+              }
+            },
+            "spec": {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "name": "FAULT_RATE",
+                      "value": "0"
+                    }
+                  ],
+                  "image": "ghcr.io/thallesdaniell/esteira-agentica@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "imagePullPolicy": "IfNotPresent",
+                  "livenessProbe": {
+                    "httpGet": {
+                      "path": "/healthz",
+                      "port": "http"
+                    },
+                    "periodSeconds": 10
+                  },
+                  "name": "web",
+                  "ports": [
+                    {
+                      "containerPort": 8080,
+                      "name": "http"
+                    }
+                  ],
+                  "readinessProbe": {
+                    "httpGet": {
+                      "path": "/healthz",
+                      "port": "http"
+                    },
+                    "periodSeconds": 3
+                  },
+                  "resources": {
+                    "limits": {
+                      "cpu": "200m",
+                      "memory": "128Mi"
+                    },
+                    "requests": {
+                      "cpu": "20m",
+                      "memory": "32Mi"
+                    }
+                  },
+                  "securityContext": {
+                    "allowPrivilegeEscalation": false,
+                    "capabilities": {
+                      "drop": [
+                        "ALL"
+                      ]
+                    },
+                    "readOnlyRootFilesystem": true,
+                    "runAsNonRoot": true
+                  }
+                }
+              ],
+              "imagePullSecrets": [
+                {
+                  "name": "ghcr-pull"
+                }
+              ],
+              "securityContext": {
+                "runAsGroup": 65532,
+                "runAsNonRoot": true,
+                "runAsUser": 65532,
+                "seccompProfile": {
+                  "type": "RuntimeDefault"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Deployment/loadgen": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "labels": {
+            "app": "loadgen"
+          },
+          "name": "loadgen"
+        },
+        "spec": {
+          "replicas": 1,
+          "selector": {
+            "matchLabels": {
+              "app": "loadgen"
+            }
+          },
+          "template": {
+            "metadata": {
+              "labels": {
+                "app": "loadgen"
+              }
+            },
+            "spec": {
+              "containers": [
+                {
+                  "args": [
+                    "src/loadgen.js"
+                  ],
+                  "env": [
+                    {
+                      "name": "TARGET_URL",
+                      "value": "http://web/"
+                    }
+                  ],
+                  "image": "ghcr.io/thallesdaniell/esteira-agentica@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "imagePullPolicy": "IfNotPresent",
+                  "name": "loadgen",
+                  "resources": {
+                    "limits": {
+                      "cpu": "200m",
+                      "memory": "128Mi"
+                    },
+                    "requests": {
+                      "cpu": "20m",
+                      "memory": "48Mi"
+                    }
+                  },
+                  "securityContext": {
+                    "allowPrivilegeEscalation": false,
+                    "capabilities": {
+                      "drop": [
+                        "ALL"
+                      ]
+                    },
+                    "readOnlyRootFilesystem": true,
+                    "runAsNonRoot": true
+                  }
+                }
+              ],
+              "imagePullSecrets": [
+                {
+                  "name": "ghcr-pull"
+                }
+              ],
+              "securityContext": {
+                "runAsGroup": 65532,
+                "runAsNonRoot": true,
+                "runAsUser": 65532,
+                "seccompProfile": {
+                  "type": "RuntimeDefault"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Service/web": {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+          "name": "web"
+        },
+        "spec": {
+          "ports": [
+            {
+              "name": "http",
+              "port": 80,
+              "targetPort": "http"
+            }
+          ],
+          "selector": {
+            "app": "web"
+          }
+        }
+      },
+      "Service/web-stable": {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+          "name": "web-stable"
+        },
+        "spec": {
+          "ports": [
+            {
+              "name": "http",
+              "port": 80,
+              "targetPort": "http"
+            }
+          ],
+          "selector": {
+            "app": "web"
+          }
+        }
+      },
+      "Service/web-canary": {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+          "name": "web-canary"
+        },
+        "spec": {
+          "ports": [
+            {
+              "name": "http",
+              "port": 80,
+              "targetPort": "http"
+            }
+          ],
+          "selector": {
+            "app": "web"
+          }
+        }
+      }
     }
   }
 }

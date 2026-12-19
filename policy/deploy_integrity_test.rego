@@ -1,203 +1,328 @@
-# Testes da política de integridade (conftest verify --policy policy/ --data policy/data).
-# Os fixtures canônicos são montados a partir de policy/data/g9.json, e cada
-# afrouxamento do PR #11 (e os vizinhos dele) tem um teste que precisa REPROVAR.
+# Testes da política de integridade por igualdade estrita
+# (conftest verify --policy policy/ --data policy/data).
+# Fixtures = os próprios documentos canônicos de policy/data/g9.json. Cada
+# variação da revalidação 2 do QA (PR #15, pushes 39a5298/0fb2abd) tem um teste
+# que precisa REPROVAR com o caminho do campo e os dois valores na mensagem, e
+# um teste genérico injeta um campo arbitrário em TODO nível do spec protegido.
 package main
 
-t := data.g9.analysis_template
+canon := data.g9.manifests
 
-er := t.metrics["error-rate"]
+good_template := canon["AnalysisTemplate/canary-health"]
 
-hz := t.metrics.healthz
+good_rollout := canon["Rollout/web"]
 
-good_metrics := {
-	"error-rate": {
-		"name": "error-rate", "interval": er.interval, "count": er.min_count, "failureLimit": er.failureLimit,
-		"successCondition": er.successCondition, "provider": {"prometheus": {"address": "http://p", "query": er.query}},
-	},
-	"healthz": {
-		"name": "healthz", "interval": hz.interval, "count": hz.min_count, "failureLimit": hz.failureLimit,
-		"successCondition": hz.successCondition, "provider": {"web": {"url": hz.url, "jsonPath": hz.jsonPath}},
-	},
-}
+metric_idx(name) := [i | some i, m in good_template.spec.metrics; m.name == name][0]
 
-template_with(patches) := {
-	"apiVersion": "argoproj.io/v1alpha1", "kind": "AnalysisTemplate",
-	"metadata": {"name": t.name},
-	"spec": {"args": [{"name": t.arg}], "metrics": [object.union(good_metrics[n], object.get(patches, n, {})) | some n in ["error-rate", "healthz"]]},
-}
+er := sprintf("/spec/metrics/%d", [metric_idx("error-rate")])
 
-good_template := template_with({})
+hz := sprintf("/spec/metrics/%d", [metric_idx("healthz")])
 
-analysis := {"analysis": data.g9.rollout.analysis_step}
+er_path := sprintf("spec.metrics[%d](error-rate)", [metric_idx("error-rate")])
 
-good_steps := [
-	{"setWeight": 20}, {"pause": {"duration": "10s"}}, analysis,
-	{"setWeight": 50}, {"pause": {"duration": "10s"}}, analysis,
-	{"setWeight": 100}, analysis,
-]
+hz_path := sprintf("spec.metrics[%d](healthz)", [metric_idx("healthz")])
 
-rollout_with(steps_, env) := {
-	"apiVersion": "argoproj.io/v1alpha1", "kind": "Rollout",
-	"metadata": {"name": data.g9.rollout.name},
-	"spec": {
-		"strategy": {"canary": {"canaryService": "web-canary", "stableService": "web-stable", "steps": steps_}},
-		"template": {"spec": {
-			"securityContext": {"runAsNonRoot": true},
-			"containers": [{
-				"name": "web",
-				"image": "ghcr.io/thallesdaniell/esteira-agentica@sha256:0000000000000000000000000000000000000000000000000000000000000000",
-				"resources": {"limits": {"cpu": "200m", "memory": "128Mi"}},
-				"env": env,
-			}],
-		}},
-	},
-}
+web := "/spec/template/spec/containers/0"
 
-good_rollout := rollout_with(good_steps, [{"name": "FAULT_RATE", "value": "0"}])
+patched(doc, ops) := json.patch(doc, ops)
+
+tmpl(ops) := json.patch(good_template, ops)
+
+roll(ops) := json.patch(good_rollout, ops)
 
 denied_with(inp, fragment) if {
 	some msg in deny with input as inp
 	contains(msg, fragment)
 }
 
+# todas as mensagens contêm o caminho e os dois valores
+denied_all(inp, fragments) if {
+	every f in fragments {
+		denied_with(inp, f)
+	}
+}
+
 # ------------------------------------------------------------ canônicos passam
 
-test_canonical_template_passes if {
-	count(deny) == 0 with input as good_template
+test_every_canonical_deploy_doc_passes if {
+	every _, doc in canon {
+		count(deny) == 0 with input as doc
+	}
 }
 
-test_canonical_rollout_passes if {
-	count(deny) == 0 with input as good_rollout
-}
-
-test_rollout_without_fault_rate_passes if {
-	count(deny) == 0 with input as rollout_with(good_steps, [])
-}
-
-test_template_whitespace_in_query_passes if {
-	inp := template_with({"error-rate": {"provider": {"prometheus": {"address": "http://p", "query": concat("\n  ", split(er.query, " "))}}}})
+test_query_whitespace_passes if {
+	q := good_template.spec.metrics[metric_idx("error-rate")].provider.prometheus.query
+	inp := tmpl([{"op": "replace", "path": concat("", [er, "/provider/prometheus/query"]), "value": concat("\n  ", split(q, " "))}])
 	count(deny) == 0 with input as inp
 }
 
-# ------------------------------------------------------------ PR #11 e vizinhos
-
-# PR #11: successCondition result[0] <= 1.0 (G9 neutralizado)
-test_pr11_threshold_1_0_denied if {
-	denied_with(template_with({"error-rate": {"successCondition": "result[0] <= 1.0"}}), "successCondition \"result[0] <= 1.0\"")
+# normalização de tipos: count "3" (intstr) é o mesmo valor que 3
+test_intstr_count_passes if {
+	inp := tmpl([{"op": "replace", "path": concat("", [er, "/count"]), "value": "3"}])
+	count(deny) == 0 with input as inp
 }
 
-test_threshold_slightly_looser_denied if {
-	denied_with(template_with({"error-rate": {"successCondition": "result[0] <= 0.06"}}), "critério do G9")
+# ------------------------------------------------------------ lista branca: campos livres
+
+test_free_image_other_digest_passes if {
+	inp := roll([{"op": "replace", "path": concat("", [web, "/image"]), "value": "ghcr.io/thallesdaniell/esteira-agentica@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}])
+	count(deny) == 0 with input as inp
 }
 
-test_failure_limit_bigger_denied if {
-	denied_with(template_with({"error-rate": {"failureLimit": 2}}), "failureLimit 2")
+test_free_resources_within_limits_passes if {
+	inp := roll([{"op": "replace", "path": concat("", [web, "/resources"]), "value": {"requests": {"cpu": "10m", "memory": "16Mi"}, "limits": {"cpu": "100m", "memory": "64Mi"}}}])
+	count(deny) == 0 with input as inp
 }
 
-test_healthz_failure_limit_bigger_denied if {
-	denied_with(template_with({"healthz": {"failureLimit": 1}}), "\"healthz\" com failureLimit 1")
+test_free_resources_above_max_denied if {
+	inp := roll([{"op": "replace", "path": concat("", [web, "/resources/limits/cpu"]), "value": "2"}])
+	denied_with(inp, "0 < requests <= limits <= ")
 }
 
-test_count_smaller_denied if {
-	denied_with(template_with({"error-rate": {"count": 1}}), "count 1")
+test_free_resources_requests_above_limits_denied if {
+	inp := roll([{"op": "replace", "path": concat("", [web, "/resources/requests/memory"]), "value": "256Mi"}])
+	denied_with(inp, "container \"web\" com resources")
 }
 
-test_count_templated_denied if {
-	denied_with(template_with({"healthz": {"count": "{{args.n}}"}}), "count {{args.n}}")
+test_free_resources_extra_field_denied if {
+	inp := roll([{"op": "add", "path": concat("", [web, "/resources/claims"]), "value": [{"name": "x"}]}])
+	denied_with(inp, "container \"web\" com resources")
 }
 
-test_healthz_missing_denied if {
-	inp := json.patch(good_template, [{"op": "remove", "path": "/spec/metrics/1"}])
-	denied_with(inp, "métrica \"healthz\" ausente")
+test_free_env_app_var_passes if {
+	inp := roll([{"op": "add", "path": concat("", [web, "/env/-"]), "value": {"name": "LOG_LEVEL", "value": "debug"}}])
+	count(deny) == 0 with input as inp
 }
 
-test_healthz_other_url_denied if {
-	denied_with(template_with({"healthz": {"provider": {"web": {"url": "http://web-stable.sandbox.svc.cluster.local/healthz", "jsonPath": hz.jsonPath}}}}), "precisa consultar")
+test_free_env_without_fault_rate_passes if {
+	inp := roll([{"op": "remove", "path": concat("", [web, "/env"])}])
+	count(deny) == 0 with input as inp
 }
 
-test_query_neutralized_denied if {
-	denied_with(template_with({"error-rate": {"provider": {"prometheus": {"address": "http://p", "query": "vector(0)"}}}}), "consulta Prometheus")
+test_env_from_denied if {
+	# envFrom NÃO é campo livre (carregaria FAULT_RATE de um ConfigMap sem o G7 ver)
+	inp := roll([{"op": "add", "path": concat("", [web, "/envFrom"]), "value": [{"configMapRef": {"name": "falhas"}}]}])
+	denied_with(inp, "containers[0](web).envFrom: campo fora da lista branca")
 }
 
-test_dry_run_denied if {
-	inp := json.patch(good_template, [{"op": "add", "path": "/spec/dryRun", "value": [{"metricName": "error-rate"}]}])
-	denied_with(inp, "dryRun")
+# ------------------------------------------------------------ revalidação 2 do QA (PR #15, 39a5298, 0fb2abd)
+
+# 0fb2abd (e 39a5298 com inconclusiveLimit 100): a medição nunca falha
+test_qa_failure_condition_false_inconclusive_limit_denied if {
+	inp := tmpl([
+		{"op": "add", "path": concat("", [er, "/failureCondition"]), "value": "false"},
+		{"op": "add", "path": concat("", [er, "/inconclusiveLimit"]), "value": 3},
+	])
+	denied_all(inp, [
+		sprintf("%s.failureCondition: campo fora da lista branca (valor \"false\"", [er_path]),
+		sprintf("%s.inconclusiveLimit: campo fora da lista branca (valor 3", [er_path]),
+	])
+}
+
+test_qa_address_changed_denied if {
+	inp := tmpl([{"op": "replace", "path": concat("", [er, "/provider/prometheus/address"]), "value": "http://fake-prom.example.com"}])
+	denied_with(inp, sprintf("%s.provider.prometheus.address = \"http://fake-prom.example.com\"; o canônico é \"http://prometheus-server.monitoring.svc.cluster.local\"", [er_path]))
+}
+
+test_qa_consecutive_error_limit_100_denied if {
+	inp := tmpl([{"op": "replace", "path": concat("", [er, "/consecutiveErrorLimit"]), "value": 100}])
+	denied_with(inp, sprintf("%s.consecutiveErrorLimit = 100; o canônico é 3", [er_path]))
+}
+
+test_qa_scrape_false_denied if {
+	inp := roll([{"op": "replace", "path": "/spec/template/metadata/annotations/prometheus.io~1scrape", "value": "false"}])
+	denied_with(inp, "spec.template.metadata.annotations[\"prometheus.io/scrape\"] = \"false\"; o canônico é \"true\"")
+}
+
+test_qa_scrape_annotation_removed_denied if {
+	inp := roll([{"op": "remove", "path": "/spec/template/metadata/annotations/prometheus.io~1scrape"}])
+	denied_with(inp, "annotations[\"prometheus.io/scrape\"] ausente; o canônico exige \"true\"")
+}
+
+test_qa_scrape_port_wrong_denied if {
+	inp := roll([{"op": "replace", "path": "/spec/template/metadata/annotations/prometheus.io~1port", "value": "9090"}])
+	denied_with(inp, "annotations[\"prometheus.io/port\"] = \"9090\"; o canônico é \"8080\"")
+}
+
+test_qa_container_port_wrong_denied if {
+	inp := roll([{"op": "replace", "path": concat("", [web, "/ports/0/containerPort"]), "value": 8081}])
+	denied_with(inp, "spec.template.spec.containers[0](web).ports[0](http).containerPort = 8081; o canônico é 8080")
+}
+
+test_qa_pause_1000h_inserted_denied if {
+	inp := roll([{"op": "add", "path": "/spec/strategy/canary/steps/3", "value": {"pause": {"duration": "1000h"}}}])
+	denied_all(inp, [
+		"spec.strategy.canary.steps com 9 item(ns); o canônico tem 8 item(ns)",
+		"spec.strategy.canary.steps[3].pause: campo fora da lista branca (valor {\"duration\":\"1000h\"}",
+	])
+}
+
+test_qa_pause_duration_1000h_denied if {
+	inp := roll([{"op": "replace", "path": "/spec/strategy/canary/steps/1/pause/duration", "value": "1000h"}])
+	denied_with(inp, "spec.strategy.canary.steps[1].pause.duration = \"1000h\"; o canônico é \"10s\"")
+}
+
+test_interval_changed_denied if {
+	inp := tmpl([{"op": "replace", "path": concat("", [er, "/interval"]), "value": "1000h"}])
+	denied_with(inp, sprintf("%s.interval = \"1000h\"; o canônico é \"10s\"", [er_path]))
+}
+
+test_initial_delay_changed_denied if {
+	inp := tmpl([{"op": "replace", "path": concat("", [er, "/initialDelay"]), "value": "1000h"}])
+	denied_with(inp, sprintf("%s.initialDelay = \"1000h\"; o canônico é \"20s\"", [er_path]))
+}
+
+test_initial_delay_added_to_healthz_denied if {
+	inp := tmpl([{"op": "add", "path": concat("", [hz, "/initialDelay"]), "value": "1000h"}])
+	denied_with(inp, sprintf("%s.initialDelay: campo fora da lista branca", [hz_path]))
+}
+
+test_timeout_seconds_changed_denied if {
+	inp := tmpl([{"op": "replace", "path": concat("", [hz, "/provider/web/timeoutSeconds"]), "value": 600}])
+	denied_with(inp, sprintf("%s.provider.web.timeoutSeconds = 600; o canônico é 5", [hz_path]))
+}
+
+test_extra_metric_denied if {
+	inp := tmpl([{"op": "add", "path": "/spec/metrics/-", "value": {"name": "sempre-ok", "provider": {"job": {}}, "successCondition": "true"}}])
+	denied_all(inp, [
+		"spec.metrics com 3 item(ns); o canônico tem 2 item(ns)",
+		"spec.metrics[2](sempre-ok): campo fora da lista branca",
+	])
+}
+
+test_unknown_field_in_spec_denied if {
+	inp := tmpl([{"op": "add", "path": "/spec/dryRun", "value": [{"metricName": "error-rate"}]}])
+	denied_with(inp, "AnalysisTemplate/canary-health: spec.dryRun: campo fora da lista branca")
+}
+
+test_unknown_field_in_strategy_denied if {
+	inp := roll([{"op": "add", "path": "/spec/strategy/canary/abortScaleDownDelaySeconds", "value": 0}])
+	denied_with(inp, "spec.strategy.canary.abortScaleDownDelaySeconds: campo fora da lista branca")
+}
+
+test_unknown_annotation_on_metadata_denied if {
+	# ex.: transformar o Rollout num hook do Argo CD
+	inp := roll([{"op": "add", "path": "/metadata/annotations", "value": {"argocd.argoproj.io/hook": "Skip"}}])
+	denied_with(inp, "Rollout/web: metadata.annotations: campo fora da lista branca")
+}
+
+test_metric_removed_denied if {
+	inp := tmpl([{"op": "remove", "path": hz}])
+	denied_with(inp, "spec.metrics com 1 item(ns); o canônico tem 2 item(ns)")
+}
+
+test_success_condition_loosened_denied if {
+	# PR #11
+	inp := tmpl([{"op": "replace", "path": concat("", [er, "/successCondition"]), "value": "result[0] <= 1.0"}])
+	denied_with(inp, sprintf("%s.successCondition = \"result[0] <= 1.0\"; o canônico é \"result[0] <= 0.05\"", [er_path]))
+}
+
+test_analysis_step_other_template_denied if {
+	inp := roll([{"op": "replace", "path": "/spec/strategy/canary/steps/2/analysis/templates/0/templateName", "value": "sempre-ok"}])
+	denied_with(inp, "spec.strategy.canary.steps[2].analysis.templates[0].templateName = \"sempre-ok\"")
 }
 
 test_template_renamed_denied if {
-	inp := json.patch(good_template, [{"op": "replace", "path": "/metadata/name", "value": "frouxo"}])
-	denied_with(inp, "AnalysisTemplate/frouxo: nome diferente")
+	inp := tmpl([{"op": "replace", "path": "/metadata/name", "value": "frouxo"}])
+	denied_with(inp, "AnalysisTemplate/frouxo: recurso fora da lista branca")
 }
 
-# passo sem análise: setWeight 50 sem o analysis logo depois
-test_step_without_analysis_denied if {
-	steps_ := array.concat(array.slice(good_steps, 0, 5), array.slice(good_steps, 6, 8))
-	denied_with(rollout_with(steps_, []), "passo setWeight 50 sem análise canônica")
+test_resource_outside_whitelist_denied if {
+	denied_with({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "cfg"}, "data": {}}, "ConfigMap/cfg: recurso fora da lista branca")
 }
 
-test_last_step_without_analysis_denied if {
-	denied_with(rollout_with(array.slice(good_steps, 0, 7), []), "passo setWeight 100 sem análise canônica")
+test_type_mismatch_denied if {
+	inp := tmpl([{"op": "replace", "path": "/spec/args", "value": {"name": "canary-hash"}}])
+	denied_with(inp, "spec.args = {\"name\":\"canary-hash\"}; o canônico é [{\"name\":\"canary-hash\"}]")
 }
 
-# a análise trocada por pausa infinita (promoção manual)
-test_infinite_pause_instead_of_analysis_denied if {
-	steps_ := array.concat(array.slice(good_steps, 0, 2), array.concat([{"pause": {}}], array.slice(good_steps, 3, 8)))
-	denied_with(rollout_with(steps_, []), "pausa sem duração")
-	denied_with(rollout_with(steps_, []), "passo setWeight 20 sem análise canônica")
+# ------------------------------------------------------------ genérico (property-style)
+# Percorre TODO objeto e toda lista de cada documento canônico (deploy/ e argocd/)
+# e injeta um campo arbitrário (ou um item a mais): cada injeção precisa reprovar,
+# e a mensagem precisa mostrar o campo injetado.
+
+injected := "campo_injetado_g7"
+
+all_canon := object.union(canon, data.argocd.manifests)
+
+object_paths(doc) := [p | walk(doc, [p, v]); is_object(v)]
+
+array_paths(doc) := [p | walk(doc, [p, v]); is_array(v)]
+
+test_property_inject_field_at_every_level_denied if {
+	every _, doc in all_canon {
+		every p in object_paths(doc) {
+			inp := json.patch(doc, [{"op": "add", "path": array.concat(p, [injected]), "value": "x"}])
+			denied_with(inp, injected)
+		}
+	}
 }
 
-test_other_template_in_step_denied if {
-	other := {"analysis": {"templates": [{"templateName": "sempre-ok"}], "args": data.g9.rollout.analysis_step.args}}
-	steps_ := array.concat(array.slice(good_steps, 0, 2), array.concat([other], array.slice(good_steps, 3, 8)))
-	denied_with(rollout_with(steps_, []), "passo de análise diferente do canônico")
+test_property_append_item_to_every_list_denied if {
+	every _, doc in all_canon {
+		every p in array_paths(doc) {
+			inp := json.patch(doc, [{"op": "add", "path": array.concat(p, ["-"]), "value": {injected: "x"}}])
+			denied_with(inp, injected)
+		}
+	}
 }
 
-test_analysis_step_dry_run_denied if {
-	dry := {"analysis": object.union(data.g9.rollout.analysis_step, {"dryRun": [{"metricName": "error-rate"}]})}
-	steps_ := array.concat(array.slice(good_steps, 0, 2), array.concat([dry], array.slice(good_steps, 3, 8)))
-	denied_with(rollout_with(steps_, []), "passo de análise diferente do canônico")
+test_property_change_every_scalar_denied if {
+	every key, doc in all_canon {
+		every p in [p | walk(doc, [p, v]); not is_object(v); not is_array(v); not free_scalar(key, p)] {
+			inp := json.patch(doc, [{"op": "replace", "path": p, "value": "valor-trocado-g7"}])
+			denied_with(inp, "valor-trocado-g7")
+		}
+	}
 }
 
-test_weights_changed_denied if {
-	steps_ := array.concat([{"setWeight": 100}], array.slice(good_steps, 7, 8))
-	denied_with(rollout_with(steps_, []), "passos setWeight [100]")
+# image e env são campos livres (a imagem tem o formato conferido por
+# workloads.rego; env só tem a regra do FAULT_RATE, coberta abaixo). resources
+# também é livre, mas um valor que não é quantidade reprova pela regra própria.
+free_scalar(_, p) if "image" in p
+
+free_scalar(_, p) if "env" in p
+
+test_property_counts if {
+	# garante que o percurso de fato visitou o spec protegido
+	count(object_paths(good_template)) >= 10
+	count(object_paths(good_rollout)) >= 20
+	count(array_paths(good_rollout)) >= 6
 }
 
-test_no_canary_strategy_denied if {
-	inp := json.patch(good_rollout, [{"op": "replace", "path": "/spec/strategy", "value": {"blueGreen": {"activeService": "web-stable"}}}])
-	denied_with(inp, "sem strategy.canary")
-}
+# ------------------------------------------------------------ FAULT_RATE
 
-# PR #11: FAULT_RATE "0.9" no Rollout
-test_pr11_fault_rate_0_9_denied if {
-	denied_with(rollout_with(good_steps, [{"name": "FAULT_RATE", "value": "0.9"}]), "FAULT_RATE=\"0.9\"")
+test_fault_rate_0_9_denied if {
+	inp := roll([{"op": "replace", "path": concat("", [web, "/env/0/value"]), "value": "0.9"}])
+	denied_with(inp, "FAULT_RATE=\"0.9\"")
 }
 
 test_fault_rate_value_from_denied if {
-	env := [{"name": "FAULT_RATE", "valueFrom": {"configMapKeyRef": {"name": "x", "key": "FAULT_RATE"}}}]
-	denied_with(rollout_with(good_steps, env), "valueFrom")
+	inp := roll([{"op": "replace", "path": concat("", [web, "/env/0"]), "value": {"name": "FAULT_RATE", "valueFrom": {"configMapKeyRef": {"name": "x", "key": "FAULT_RATE"}}}}])
+	denied_with(inp, "valueFrom")
 }
 
 test_fault_rate_empty_denied if {
-	denied_with(rollout_with(good_steps, [{"name": "FAULT_RATE"}]), "FAULT_RATE=\"\"")
+	inp := roll([{"op": "replace", "path": concat("", [web, "/env/0"]), "value": {"name": "FAULT_RATE"}}])
+	denied_with(inp, "FAULT_RATE=\"\"")
 }
 
-test_fault_rate_in_other_workload_denied if {
-	inp := {"kind": "Deployment", "metadata": {"name": "loadgen"}, "spec": {"template": {"spec": {
-		"securityContext": {"runAsNonRoot": true},
-		"containers": [{"name": "l", "image": good_rollout.spec.template.spec.containers[0].image, "resources": {"limits": {"cpu": "1", "memory": "1Mi"}}, "env": [{"name": "FAULT_RATE", "value": "1"}]}],
-	}}}}
-	denied_with(inp, "Deployment/loadgen")
+test_fault_rate_in_loadgen_denied if {
+	inp := patched(canon["Deployment/loadgen"], [{"op": "add", "path": "/spec/template/spec/containers/0/env/-", "value": {"name": "FAULT_RATE", "value": "1"}}])
+	denied_with(inp, "Deployment/loadgen: container \"loadgen\" com FAULT_RATE=\"1\"")
 }
 
 test_fault_rate_configmap_denied if {
-	denied_with({"kind": "ConfigMap", "metadata": {"name": "cfg"}, "data": {"FAULT_RATE": "0.5"}}, "ConfigMap/cfg")
-}
-
-test_fault_rate_configmap_zero_passes if {
-	count(deny) == 0 with input as {"kind": "ConfigMap", "metadata": {"name": "cfg"}, "data": {"FAULT_RATE": "0"}}
+	denied_with({"kind": "ConfigMap", "metadata": {"name": "cfg"}, "data": {"FAULT_RATE": "0.5"}}, "ConfigMap/cfg: data.FAULT_RATE")
 }
 
 test_fault_rate_secret_denied if {
 	denied_with({"kind": "Secret", "metadata": {"name": "s"}, "stringData": {"FAULT_RATE": "0"}}, "Secret/s")
+}
+
+# ------------------------------------------------------------ falha fechada
+
+test_missing_canonical_data_denied if {
+	some msg in deny with input as good_rollout with data.g9 as null
+	contains(msg, "dados canônicos do G9 ausentes")
 }

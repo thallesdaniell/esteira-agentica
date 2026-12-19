@@ -1,0 +1,87 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * CLI do G10 (prova de comportamento do G9). Usado por scripts/g10.sh.
+ *
+ *   node scripts/g10.js plan --base <sha|''> --changed-file <arq> [--force] [--unreachable]
+ *   node scripts/g10.js render --dir deploy --image <ref> --fault <0.5> --phase <nome> --out <arq.json>
+ *   node scripts/g10.js phase --runs <analysisruns.json> --since <ISO> --outcome <aborted|promoted|timeout> [--rolled-back 1] --out <arq.json>
+ *   node scripts/g10.js report --plan <plan.json> [--fault <fase.json> --ok <fase.json>] --fault-rate 0.5 [--skip-g7 1] [--image ref] --started <ISO>
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { GATES, REPORT_DIR } = require('./gates-catalog');
+const { buildReport } = require('./lib/report');
+const { runContext } = require('./lib/context');
+const { summarizeAnalysisRuns } = require('./lib/analysis');
+const g10 = require('./lib/g10');
+
+function arg(name, fallback) {
+  const i = process.argv.indexOf(`--${name}`);
+  if (i < 0) return fallback;
+  const v = process.argv[i + 1];
+  return v === undefined || v.startsWith('--') ? true : v;
+}
+const readJson = (f) => (f ? JSON.parse(fs.readFileSync(f, 'utf8')) : null);
+
+const cmd = process.argv[2];
+
+if (cmd === 'plan') {
+  const changedFile = arg('changed-file');
+  const changed = changedFile ? fs.readFileSync(changedFile, 'utf8').split('\n') : [];
+  const p = g10.plan({ base: arg('base', '') || null, changed, force: arg('force') === true, baseReachable: arg('unreachable') !== true });
+  console.log(JSON.stringify(p, null, 2));
+} else if (cmd === 'render') {
+  const dir = arg('dir', 'deploy');
+  const docs = [];
+  for (const f of fs.readdirSync(dir).filter((x) => /\.ya?ml$/.test(x)).sort()) {
+    const r = spawnSync('conftest', ['parse', path.join(dir, f)], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`conftest parse ${f}: ${r.stderr}`);
+    docs.push(...g10.docsOf(JSON.parse(r.stdout)));
+  }
+  const items = g10.render(docs, { image: arg('image'), faultRate: arg('fault', '0'), phase: arg('phase', 'g10') });
+  fs.writeFileSync(arg('out'), JSON.stringify({ apiVersion: 'v1', kind: 'List', items }, null, 2) + '\n');
+} else if (cmd === 'phase') {
+  const since = arg('since');
+  const items = (readJson(arg('runs')) || {}).items || [];
+  const runs = items.filter((r) => Date.parse(r.metadata.creationTimestamp) >= Date.parse(since));
+  const outcome = arg('outcome');
+  const s = summarizeAnalysisRuns(runs, { outcome: outcome === 'promoted' ? 'success' : 'failure' });
+  const out = { outcome, rolled_back: arg('rolled-back') === '1', max_error_rate: s.value, analysis: s.display, analysis_errors: s.errors, steps: s.steps, since };
+  fs.writeFileSync(arg('out'), JSON.stringify(out, null, 2) + '\n');
+  console.log(`fase ${arg('phase', '')}: ${outcome}${out.rolled_back ? ' + rollback' : ''}; ${s.display}`);
+} else if (cmd === 'report') {
+  const planResult = readJson(arg('plan'));
+  const fault = readJson(arg('fault'));
+  const ok = readJson(arg('ok'));
+  const faultRate = arg('fault-rate', '0.5');
+  const result = planResult.run ? g10.verdict({ fault, ok, faultRate }) : g10.skipped(planResult);
+  const now = new Date().toISOString();
+  const ctx = runContext(process.env, { stage: 'release', image: arg('image', null) || null });
+  const report = buildReport({
+    id: 'G10',
+    gate: GATES.G10,
+    result,
+    ctx,
+    startedAt: arg('started', now),
+    finishedAt: now,
+    toolVersion: process.env.ROLLOUTS_VERSION || null,
+    logFile: path.join(REPORT_DIR, 'G10.log'),
+  });
+  report.g10 = {
+    trigger: planResult,
+    skip_g7: arg('skip-g7') === '1',
+    fault_rate: Number(faultRate),
+    phases: { fault, ok },
+  };
+  fs.mkdirSync(REPORT_DIR, { recursive: true });
+  fs.writeFileSync(path.join(REPORT_DIR, 'G10.json'), JSON.stringify(report, null, 2) + '\n');
+  console.log(`G10 ${report.status}: ${report.measured.display}`);
+  for (const e of report.errors) console.log(`  - ${e}`);
+} else {
+  console.error('uso: g10.js plan|render|phase|report ...');
+  process.exit(2);
+}

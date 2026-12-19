@@ -23,3 +23,8 @@
 /scripts/gates-catalog.js @thallesdaniell
 /scripts/lib/g9-canonical.js @thallesdaniell
 /docs/gates.md        @thallesdaniell
+# terceira correção (PR #15): values dos charts (G7 cluster/) e o G10
+/cluster/              @thallesdaniell
+/scripts/g10.sh        @thallesdaniell
+/scripts/lib/g10.js    @thallesdaniell
+/policy/strict.rego    @thallesdaniell

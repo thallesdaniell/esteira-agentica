@@ -2,12 +2,9 @@ package presence
 
 doc(kind, name) := {"kind": kind, "metadata": {"name": name}}
 
-all_present := [
-	{"path": "deploy/analysis-template.yaml", "contents": doc("AnalysisTemplate", data.g9.analysis_template.name)},
-	{"path": "deploy/rollout.yaml", "contents": doc("Rollout", data.g9.rollout.name)},
-	{"path": "deploy/services.yaml", "contents": [doc("Service", "web"), doc("Service", "web-canary")]},
-	{"path": "argocd/project.yaml", "contents": doc("AppProject", data.argocd.project)},
-	{"path": "argocd/application.yaml", "contents": doc("Application", data.argocd.application)},
+# um arquivo por documento canônico de deploy/ e argocd/
+all_present := [{"path": sprintf("f%d.yaml", [i]), "contents": doc(split(k, "/")[0], split(k, "/")[1])} |
+	some i, k in sort([k | some k, _ in object.union(data.g9.manifests, data.argocd.manifests)])
 ]
 
 test_all_present_passes if {
@@ -20,36 +17,44 @@ test_multi_document_file_counts if {
 }
 
 test_analysis_template_deleted_denied if {
-	inp := [f | some f in all_present; f.path != "deploy/analysis-template.yaml"]
+	inp := [f | some f in all_present; f.contents.kind != "AnalysisTemplate"]
 	some msg in deny with input as inp
 	contains(msg, "AnalysisTemplate/canary-health: encontrado(s) 0")
 }
 
 test_analysis_template_duplicated_denied if {
-	inp := array.concat(all_present, [{"path": "deploy/outro.yaml", "contents": doc("AnalysisTemplate", data.g9.analysis_template.name)}])
+	inp := array.concat(all_present, [{"path": "deploy/outro.yaml", "contents": doc("AnalysisTemplate", "canary-health")}])
 	some msg in deny with input as inp
 	contains(msg, "encontrado(s) 2")
 }
 
 test_project_deleted_denied if {
-	inp := [f | some f in all_present; f.path != "argocd/project.yaml"]
+	inp := [f | some f in all_present; f.contents.kind != "AppProject"]
 	some msg in deny with input as inp
 	contains(msg, "AppProject/sandbox")
 }
 
 test_application_deleted_denied if {
-	inp := [f | some f in all_present; f.path != "argocd/application.yaml"]
+	inp := [f | some f in all_present; f.contents.kind != "Application"]
 	some msg in deny with input as inp
 	contains(msg, "Application/web")
 }
 
 test_rollout_deleted_denied if {
-	inp := [f | some f in all_present; f.path != "deploy/rollout.yaml"]
+	inp := [f | some f in all_present; f.contents.kind != "Rollout"]
 	some msg in deny with input as inp
 	contains(msg, "Rollout/web")
 }
 
 test_missing_data_denied if {
-	some msg in deny with input as all_present with data.g9 as null with data.argocd as {"project": "sandbox", "application": "web"}
+	some msg in deny with input as all_present with data.g9 as null
 	contains(msg, "dados canônicos ausentes")
+}
+
+test_loadgen_and_services_required if {
+	every k in ["Deployment/loadgen", "Service/web", "Service/web-stable", "Service/web-canary"] {
+		inp := [f | some f in all_present; sprintf("%s/%s", [f.contents.kind, f.contents.metadata.name]) != k]
+		some msg in deny with input as inp
+		contains(msg, sprintf("%s: encontrado(s) 0", [k]))
+	}
 }

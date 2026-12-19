@@ -1,12 +1,84 @@
 {
   "argocd": {
-    "_comment": "Valores canônicos de argocd/ (Application e AppProject). A política G7 (policy/argocd.rego) exige estes valores; scripts/check-argocd.sh (chamado pelo bootstrap.sh e pelo e2e.sh) roda a mesma política antes de instalar.",
+    "_comment": "Valores canônicos de argocd/ (Application e AppProject), por igualdade estrita (policy/argocd.rego). scripts/check-argocd.sh (bootstrap.sh e e2e.sh) roda a mesma política e confere que argocd/release-signing-key.asc tem release_key.fingerprint antes de instalar.",
     "project": "sandbox",
     "application": "web",
-    "release_key_ids": ["8DEEEB6F97019A48"],
-    "repo_url": "https://github.com/thallesdaniell/esteira-agentica.git",
-    "target_revision": "env/sandbox",
-    "path": "deploy",
-    "destination_namespace": "sandbox"
+    "release_key_ids": [
+      "5FD637A1ABDCB542"
+    ],
+    "release_key": {
+      "key_id": "5FD637A1ABDCB542",
+      "fingerprint": "347ADFE7F5E59B522DC673825FD637A1ABDCB542",
+      "public_key_file": "argocd/release-signing-key.asc",
+      "since": "2026-12-18"
+    },
+    "revoked_keys": [
+      {
+        "key_id": "8DEEEB6F97019A48",
+        "fingerprint": "2B3929E8A4B93D59B0C995758DEEEB6F97019A48",
+        "revoked_at": "2026-12-18",
+        "reason": "assinou as promoções 993de99 e b8f6275 (G9 neutralizado pelo QA, revalidação 2); um force-push de env/sandbox para elas seria aceito pelo Argo CD"
+      }
+    ],
+    "manifests": {
+      "Application/web": {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "Application",
+        "metadata": {
+          "name": "web",
+          "namespace": "argocd"
+        },
+        "spec": {
+          "destination": {
+            "namespace": "sandbox",
+            "server": "https://kubernetes.default.svc"
+          },
+          "project": "sandbox",
+          "source": {
+            "path": "deploy",
+            "repoURL": "https://github.com/thallesdaniell/esteira-agentica.git",
+            "targetRevision": "env/sandbox"
+          },
+          "syncPolicy": {
+            "automated": {
+              "prune": true,
+              "selfHeal": true
+            }
+          }
+        }
+      },
+      "AppProject/sandbox": {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "AppProject",
+        "metadata": {
+          "name": "sandbox",
+          "namespace": "argocd"
+        },
+        "spec": {
+          "clusterResourceWhitelist": [],
+          "description": "sandbox (kind); só aceita commits assinados pelo release",
+          "destinations": [
+            {
+              "namespace": "sandbox",
+              "server": "https://kubernetes.default.svc"
+            }
+          ],
+          "namespaceResourceWhitelist": [
+            {
+              "group": "*",
+              "kind": "*"
+            }
+          ],
+          "signatureKeys": [
+            {
+              "keyID": "5FD637A1ABDCB542"
+            }
+          ],
+          "sourceRepos": [
+            "https://github.com/thallesdaniell/esteira-agentica.git"
+          ]
+        }
+      }
+    }
   }
 }

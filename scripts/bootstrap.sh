@@ -30,6 +30,12 @@
 #   CLUSTER_NAME              nome do cluster kind (padrão: esteira).
 #   REPO_URL                  URL https do repositório GitOps.
 #   SKIP_APP=1                não registra a Application (útil para testes).
+#   SKIP_ARGOCD=1             só Argo Rollouts + Prometheus (o G10, scripts/g10.sh, aplica
+#                             deploy/ direto com kubectl: prova o G9, não o GitOps).
+#   SKIP_POLICY_CHECK=1       NÃO roda scripts/check-argocd.sh. Só para o G10 em modo de
+#                             defesa em profundidade (G10_SKIP_G7=1): instalar uma
+#                             configuração que o G7 reprovaria e provar que o G10 também
+#                             reprova. Nunca usado pelo release.
 set -euo pipefail
 
 CLUSTER_NAME="${CLUSTER_NAME:-esteira}"
@@ -121,11 +127,16 @@ resolve_keys() {
 }
 
 install_platform() {
-  log "instalando Argo CD (chave GPG do release: $RELEASE_KEY_ID), Argo Rollouts e Prometheus (em paralelo)"
-  helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
-    --version "$ARGOCD_CHART_VERSION" -n argocd --create-namespace \
-    -f "$ROOT/cluster/values-argocd.yaml" "${GPG_SET[@]}" --wait --timeout 10m &
-  local p1=$!
+  local p1=""
+  if [[ "${SKIP_ARGOCD:-0}" == "1" ]]; then
+    log "SKIP_ARGOCD=1: instalando só Argo Rollouts e Prometheus (em paralelo)"
+  else
+    log "instalando Argo CD (chave GPG do release: $RELEASE_KEY_ID), Argo Rollouts e Prometheus (em paralelo)"
+    helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
+      --version "$ARGOCD_CHART_VERSION" -n argocd --create-namespace \
+      -f "$ROOT/cluster/values-argocd.yaml" "${GPG_SET[@]}" --wait --timeout 10m &
+    p1=$!
+  fi
   helm upgrade --install argo-rollouts argo-rollouts --repo https://argoproj.github.io/argo-helm \
     --version "$ROLLOUTS_CHART_VERSION" -n argo-rollouts --create-namespace \
     -f "$ROOT/cluster/values-rollouts.yaml" --wait --timeout 10m &
@@ -134,7 +145,8 @@ install_platform() {
     --version "$PROMETHEUS_CHART_VERSION" -n monitoring --create-namespace \
     -f "$ROOT/cluster/values-prometheus.yaml" --wait --timeout 10m &
   local p3=$!
-  wait $p1 && wait $p2 && wait $p3
+  if [[ -n "$p1" ]]; then wait "$p1"; fi
+  wait $p2 && wait $p3
 }
 
 configure_secrets() {
@@ -150,6 +162,7 @@ configure_secrets() {
     echo "       (use 'kind load docker-image' para imagens locais)." >&2
   fi
 
+  if [[ "${SKIP_ARGOCD:-0}" == "1" ]]; then return 0; fi
   if [[ -n "$GITOPS_TOKEN" ]]; then
     log "registrando credencial do repositório GitOps no Argo CD"
     kubectl -n argocd create secret generic repo-esteira \
@@ -196,13 +209,19 @@ register_app() {
       "$ROOT/argocd/application.yaml" | kubectl apply -f -
 }
 
-"$ROOT/scripts/check-argocd.sh"
+if [[ "${SKIP_POLICY_CHECK:-0}" == "1" ]]; then
+  echo "AVISO: SKIP_POLICY_CHECK=1: argocd/ e cluster/ NÃO foram conferidos com o G7 (modo de defesa em profundidade do G10)" >&2
+else
+  "$ROOT/scripts/check-argocd.sh"
+fi
 ensure_tools
-resolve_keys
+[[ "${SKIP_ARGOCD:-0}" == "1" ]] || resolve_keys
 create_cluster
 install_platform
 configure_secrets
-register_project
-wait_gpg_keys
-register_app
+if [[ "${SKIP_ARGOCD:-0}" != "1" ]]; then
+  register_project
+  wait_gpg_keys
+  register_app
+fi
 log "sandbox pronto. Acompanhe com: kubectl -n $APP_NAMESPACE get rollout web -w"

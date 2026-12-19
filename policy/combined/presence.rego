@@ -1,7 +1,8 @@
 # Política G7 sobre o CONJUNTO de manifests (conftest --combine --namespace
 # presence): as regras do package main olham um documento por vez e não
-# percebem um arquivo apagado. Aqui: o AnalysisTemplate canônico, o Rollout,
-# o AppProject e a Application existem exatamente uma vez.
+# percebem um arquivo apagado. Aqui: cada documento canônico de deploy/
+# (policy/data/g9.json) e de argocd/ (policy/data/argocd.json) existe
+# exatamente uma vez.
 package presence
 
 motivo := "motivo: sem o recurso as regras de integridade do G7 não têm o que verificar (apagar o arquivo também é afrouxar)"
@@ -13,26 +14,29 @@ docs := array.concat(
 	[f.contents | some f in input; is_object(f.contents)],
 )
 
-required := [
-	["AnalysisTemplate", data.g9.analysis_template.name],
-	["Rollout", data.g9.rollout.name],
-	["AppProject", data.argocd.project],
-	["Application", data.argocd.application],
-]
+default g9_canon := {}
 
-deny contains "dados canônicos ausentes (data.g9 / data.argocd); rode conftest com --data policy/data" if {
-	not data.g9.rollout.name
+g9_canon := data.g9.manifests
+
+default argo_canon := {}
+
+argo_canon := data.argocd.manifests
+
+required := [k | some k, _ in object.union(g9_canon, argo_canon)]
+
+deny contains "dados canônicos ausentes (data.g9.manifests); rode conftest com --data policy/data" if {
+	count(g9_canon) == 0
 }
 
-deny contains "dados canônicos ausentes (data.argocd); rode conftest com --data policy/data" if {
-	not data.argocd.project
+deny contains "dados canônicos ausentes (data.argocd.manifests); rode conftest com --data policy/data" if {
+	count(argo_canon) == 0
 }
 
-found(kind, name) := [d | some d in docs; d.kind == kind; d.metadata.name == name]
+found(key) := [d | some d in docs; sprintf("%s/%s", [object.get(d, "kind", ""), object.get(d, ["metadata", "name"], "")]) == key]
 
 deny contains msg if {
-	some r in required
-	n := count(found(r[0], r[1]))
+	some key in required
+	n := count(found(key))
 	n != 1
-	msg := sprintf("%s/%s: encontrado(s) %d; precisa existir exatamente 1 em deploy/ + argocd/ (%s)", [r[0], r[1], n, motivo])
+	msg := sprintf("%s: encontrado(s) %d; precisa existir exatamente 1 em deploy/ + argocd/ (%s)", [key, n, motivo])
 }

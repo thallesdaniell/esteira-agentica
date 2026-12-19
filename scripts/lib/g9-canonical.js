@@ -4,38 +4,89 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 /**
- * Valores canônicos do G9 (policy/data/g9.json): a mesma fonte alimenta a
- * política OPA do G7 (conftest --data policy/data) e a tabela do G9 em
- * docs/gates.md, gerada aqui. `checkDocs` é a checagem de divergência que o G7
- * roda (e o teste test/scripts/g9-canonical.test.js também).
+ * Valores canônicos de deploy/ (policy/data/g9.json, chave `manifests`): a
+ * mesma fonte alimenta a política OPA do G7 (igualdade estrita, conftest
+ * --data policy/data), a tabela do G9 em docs/gates.md (gerada aqui) e o G10.
+ * `checkDocs` é a checagem de divergência que o G7 roda (e o teste
+ * test/scripts/g9-canonical.test.js também).
  */
 
 const DATA_FILE = 'policy/data/g9.json';
 const DOCS_FILE = 'docs/gates.md';
 const START = '<!-- g9-canonical:start (gerado por scripts/g9-table.js a partir de policy/data/g9.json; não edite à mão) -->';
 const END = '<!-- g9-canonical:end -->';
+const TEMPLATE_KEY = 'AnalysisTemplate/canary-health';
+const ROLLOUT_KEY = 'Rollout/web';
 
 function loadCanonical(root = process.cwd()) {
   return JSON.parse(fs.readFileSync(path.join(root, DATA_FILE), 'utf8')).g9;
 }
 
-/** Coerência interna do arquivo canônico (um número e a condição que o usa não podem divergir). */
+const manifests = (g9) => (g9 && g9.manifests) || {};
+const metric = (t, name) => ((t && t.spec && t.spec.metrics) || []).find((m) => m.name === name);
+
+function durationSeconds(d) {
+  const m = /^(\d+)(s|m|h)$/.exec(String(d));
+  if (!m) return NaN;
+  return Number(m[1]) * { s: 1, m: 60, h: 3600 }[m[2]];
+}
+
+function rolloutParts(r) {
+  const steps = (r && r.spec && r.spec.strategy && r.spec.strategy.canary && r.spec.strategy.canary.steps) || [];
+  const tmpl = (r && r.spec && r.spec.template) || {};
+  const web = ((tmpl.spec && tmpl.spec.containers) || [])[0] || {};
+  return { steps, annotations: (tmpl.metadata && tmpl.metadata.annotations) || {}, web };
+}
+
+/**
+ * Coerência interna do arquivo canônico: um afrouxamento NO PRÓPRIO canônico
+ * (o risco residual "muda política e canônico no mesmo PR") também aparece no G7.
+ */
 function validateCanonical(g9) {
   const errors = [];
-  const metrics = (g9 && g9.analysis_template && g9.analysis_template.metrics) || {};
-  const er = metrics['error-rate'];
+  const m = manifests(g9);
+  const t = m[TEMPLATE_KEY];
+  const r = m[ROLLOUT_KEY];
+  if (!t) errors.push(`manifests["${TEMPLATE_KEY}"] ausente`);
+  if (!r) errors.push(`manifests["${ROLLOUT_KEY}"] ausente`);
+  if (!t || !r) return errors;
+
+  const er = metric(t, 'error-rate');
+  const hz = metric(t, 'healthz');
   if (!er) errors.push('métrica error-rate ausente');
-  else if (er.successCondition !== `result[0] <= ${er.max_error_rate}`) {
-    errors.push(`error-rate: successCondition "${er.successCondition}" não corresponde a max_error_rate ${er.max_error_rate}`);
+  else if (er.successCondition !== `result[0] <= ${g9.max_error_rate}`) {
+    errors.push(`error-rate: successCondition "${er.successCondition}" não corresponde a max_error_rate ${g9.max_error_rate}`);
   }
-  if (!metrics.healthz) errors.push('métrica healthz ausente');
-  for (const [name, m] of Object.entries(metrics)) {
-    if (!Number.isInteger(m.min_count) || m.min_count < 3) errors.push(`${name}: min_count ${m.min_count} (mínimo 3)`);
-    if (m.failureLimit !== 0) errors.push(`${name}: failureLimit ${m.failureLimit} (precisa ser 0)`);
+  if (!hz) errors.push('métrica healthz ausente');
+  for (const x of t.spec.metrics || []) {
+    if (!Number.isInteger(Number(x.count)) || Number(x.count) < g9.min_count) errors.push(`${x.name}: count ${x.count} (mínimo ${g9.min_count})`);
+    if (x.failureLimit !== 0) errors.push(`${x.name}: failureLimit ${x.failureLimit} (precisa ser 0)`);
+    for (const k of ['failureCondition', 'inconclusiveLimit']) if (k in x) errors.push(`${x.name}: ${k} no canônico (deixa a medição sem falhar)`);
+    if ((x.consecutiveErrorLimit || 0) > 4) errors.push(`${x.name}: consecutiveErrorLimit ${x.consecutiveErrorLimit} (máximo 4)`);
   }
-  const w = (g9 && g9.rollout && g9.rollout.analysis_weights) || [];
-  if (w.length === 0 || w[w.length - 1] !== 100) errors.push(`rollout.analysis_weights ${JSON.stringify(w)} precisa terminar em 100`);
-  const allowed = (g9 && g9.fault_rate && g9.fault_rate.allowed) || [];
+  if ('dryRun' in t.spec) errors.push('AnalysisTemplate com dryRun no canônico');
+
+  const { steps, annotations, web } = rolloutParts(r);
+  const weights = steps.filter((s) => 'setWeight' in s).map((s) => s.setWeight);
+  if (weights.length === 0 || weights[weights.length - 1] !== 100) errors.push(`Rollout: pesos ${JSON.stringify(weights)} precisam terminar em 100`);
+  steps.forEach((s, i) => {
+    if ('setWeight' in s) {
+      const next = steps.slice(i + 1).find((x) => 'setWeight' in x || 'analysis' in x);
+      if (!next || !('analysis' in next)) errors.push(`Rollout: setWeight ${s.setWeight} sem análise antes do próximo peso`);
+    }
+    if ('analysis' in s && !(s.analysis.templates || []).some((x) => x.templateName === t.metadata.name)) {
+      errors.push(`Rollout: passo ${i} com análise que não usa ${t.metadata.name}`);
+    }
+    if ('pause' in s && !(durationSeconds((s.pause || {}).duration) <= g9.max_pause_seconds)) {
+      errors.push(`Rollout: passo ${i} com pausa ${JSON.stringify(s.pause)} (precisa de duração <= ${g9.max_pause_seconds}s)`);
+    }
+  });
+  if (annotations['prometheus.io/scrape'] !== 'true') errors.push(`Rollout: anotação prometheus.io/scrape "${annotations['prometheus.io/scrape']}" (precisa ser "true")`);
+  const port = ((web.ports || [])[0] || {}).containerPort;
+  if (String(annotations['prometheus.io/port']) !== String(port)) errors.push(`Rollout: prometheus.io/port ${annotations['prometheus.io/port']} diferente da porta do container ${port}`);
+  const fault = (web.env || []).find((e) => e.name === (g9.fault_rate || {}).env);
+  if (fault && !((g9.fault_rate || {}).allowed || []).includes(fault.value)) errors.push(`Rollout: FAULT_RATE "${fault.value}" no canônico`);
+  const allowed = (g9.fault_rate && g9.fault_rate.allowed) || [];
   if (JSON.stringify(allowed) !== '["0"]') errors.push(`fault_rate.allowed ${JSON.stringify(allowed)} (só "0" é permitido na main)`);
   return errors;
 }
@@ -43,21 +94,35 @@ function validateCanonical(g9) {
 const pct = (x) => `${Math.round(x * 10000) / 100}%`;
 const code = (s) => '`' + String(s).replace(/\|/g, '\\|') + '`';
 
+function stepText(s) {
+  if ('setWeight' in s) return `setWeight ${s.setWeight}`;
+  if ('pause' in s) return `pause ${(s.pause || {}).duration}`;
+  if ('analysis' in s) return `análise ${(s.analysis.templates || []).map((x) => x.templateName).join('+')}`;
+  return JSON.stringify(s);
+}
+
 function renderTable(g9) {
-  const t = g9.analysis_template;
-  const er = t.metrics['error-rate'];
-  const hz = t.metrics.healthz;
-  const steps = g9.rollout.analysis_weights.map((w) => `${w}%`).join(', ');
+  const m = manifests(g9);
+  const t = m[TEMPLATE_KEY];
+  const er = metric(t, 'error-rate');
+  const hz = metric(t, 'healthz');
+  const { steps, annotations, web } = rolloutParts(m[ROLLOUT_KEY]);
+  const p = er.provider.prometheus;
+  const port = ((web.ports || [])[0] || {}).containerPort;
   const rows = [
-    ['Critério do G9', `taxa de erro 5xx do canary <= ${pct(er.max_error_rate)} **e** \`/healthz\` = \`ok\`, em cada análise`],
-    ['AnalysisTemplate', code(t.name)],
-    ['`error-rate`: condição', code(er.successCondition)],
-    ['`error-rate`: medições', `count >= ${er.min_count}, a cada ${er.interval}, failureLimit ${er.failureLimit}`],
-    ['`error-rate`: consulta', code(er.query)],
-    ['`healthz`: condição', code(hz.successCondition) + ` (jsonPath ${code(hz.jsonPath)})`],
-    ['`healthz`: medições', `count >= ${hz.min_count}, a cada ${hz.interval}, failureLimit ${hz.failureLimit}`],
-    ['`healthz`: URL', code(hz.url)],
-    ['Rollout: passos com análise', `${steps}; cada \`setWeight\` seguido do passo de análise canônico (${code(t.name)}, arg ${code(t.arg)} = hash do canary); pausa sem duração proibida`],
+    ['Critério do G9', `taxa de erro 5xx do canary <= ${pct(g9.max_error_rate)} **e** \`/healthz\` = \`ok\`, em cada análise`],
+    ['Comparação', `**igualdade estrita** de cada documento de \`deploy/\` com \`manifests\` (${Object.keys(m).map(code).join(', ')}); campo a mais, a menos ou diferente reprova; documento fora da lista reprova`],
+    ['Campos livres (lista branca)', `em cada container: ${g9.free_fields.container_fields.map(code).join(', ')}; resources só requests/limits de cpu e memory, 0 < requests <= limits <= ${code(JSON.stringify(g9.free_fields.resources_max))}; env livre exceto ${g9.fault_rate.env}`],
+    ['AnalysisTemplate', code(t.metadata.name)],
+    ['`error-rate`: condição', code(er.successCondition) + ' (sem `failureCondition`, sem `inconclusiveLimit`)'],
+    ['`error-rate`: medições', `count ${er.count}, interval ${er.interval}, initialDelay ${er.initialDelay}, failureLimit ${er.failureLimit}, consecutiveErrorLimit ${er.consecutiveErrorLimit}`],
+    ['`error-rate`: Prometheus', `address ${code(p.address)}`],
+    ['`error-rate`: consulta', code(p.query)],
+    ['`healthz`: condição', code(hz.successCondition) + ` (jsonPath ${code(hz.provider.web.jsonPath)})`],
+    ['`healthz`: medições', `count ${hz.count}, interval ${hz.interval}, failureLimit ${hz.failureLimit}, timeoutSeconds ${hz.provider.web.timeoutSeconds}`],
+    ['`healthz`: URL', code(hz.provider.web.url)],
+    ['Rollout: passos', steps.map(stepText).join(' → ')],
+    ['Rollout: scrape', `anotações ${code(`prometheus.io/scrape: "${annotations['prometheus.io/scrape']}"`)}, ${code(`prometheus.io/port: "${annotations['prometheus.io/port']}"`)}, ${code(`prometheus.io/path: ${annotations['prometheus.io/path']}`)}; containerPort ${port}`],
     [`${g9.fault_rate.env} em deploy/`, `ausente ou ${g9.fault_rate.allowed.map(code).join(', ')}`],
   ];
   return ['| Item | Valor canônico |', '|---|---|', ...rows.map(([k, v]) => `| ${k} | ${v} |`)].join('\n');
@@ -96,8 +161,9 @@ function checkDocs(md, g9) {
 }
 
 function criterionText(g9) {
-  const er = g9.analysis_template.metrics['error-rate'];
-  return `taxa de erro <= ${pct(er.max_error_rate)} e /healthz OK em cada passo do canary (${g9.rollout.analysis_weights.map((w) => `${w}%`).join(', ')}); falha aborta e faz rollback (valores: ${DATA_FILE})`;
+  const { steps } = rolloutParts(manifests(g9)[ROLLOUT_KEY]);
+  const weights = steps.filter((s) => 'setWeight' in s).map((s) => `${s.setWeight}%`);
+  return `taxa de erro <= ${pct(g9.max_error_rate)} e /healthz OK em cada passo do canary (${weights.join(', ')}); falha aborta e faz rollback (valores: ${DATA_FILE})`;
 }
 
-module.exports = { DATA_FILE, DOCS_FILE, START, END, loadCanonical, validateCanonical, renderTable, replaceInDocs, checkDocs, criterionText };
+module.exports = { DATA_FILE, DOCS_FILE, START, END, TEMPLATE_KEY, ROLLOUT_KEY, loadCanonical, validateCanonical, renderTable, replaceInDocs, checkDocs, criterionText, durationSeconds };
