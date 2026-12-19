@@ -38,7 +38,7 @@ test('render: troca a imagem do app, fixa FAULT_RATE e G10_PHASE só no Rollout 
   const roll = out.find((d) => d.kind === 'Rollout');
   const web = roll.spec.template.spec.containers[0];
   assert.equal(web.image, img);
-  assert.deepEqual(web.env, [{ name: 'FAULT_RATE', value: '0.5' }, { name: 'G10_PHASE', value: 'falha' }]);
+  assert.deepEqual(web.env, [{ name: 'PORT', value: '8080' }, { name: 'FAULT_RATE', value: '0.5' }, { name: 'G10_PHASE', value: 'falha' }]);
   assert.equal(out.find((d) => d.kind === 'Deployment').spec.template.spec.containers[0].image, img);
   assert.deepEqual(out.find((d) => d.kind === 'AnalysisTemplate'), docs.find((d) => d.kind === 'AnalysisTemplate'));
   assert.deepEqual(roll.spec.strategy, docs.find((d) => d.kind === 'Rollout').spec.strategy);

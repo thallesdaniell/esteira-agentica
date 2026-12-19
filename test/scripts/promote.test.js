@@ -2,10 +2,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { APP_IMAGE_REPO, PLACEHOLDER_DIGEST, digestRef, pinImages, verifyGateReports, promotionRecord } = require('../../scripts/lib/promote');
+const { APP_IMAGE_REPO, PLACEHOLDER_DIGEST, digestRef, pinImages, verifyGateReports, verifyPackage, promotionRecord } = require('../../scripts/lib/promote');
 
 const D1 = `sha256:${'a'.repeat(64)}`;
 const SHA = 'c'.repeat(40);
+const PKG = `sha256:${'d'.repeat(64)}`;
 const rep = (gate, status, extra = {}) => ({ gate, status, blocking: gate.startsWith('G'), context: { commit: SHA, run_id: 7 }, ...extra });
 const allPass = () => ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G10'].map((g) => rep(g, 'pass')).concat([rep('W1', 'warn'), rep('W3', 'pass')]);
 
@@ -62,10 +63,11 @@ test('verifyGateReports: G10 é obrigatório, pode vir skip (diff sem configura�
 });
 
 test('promotionRecord liga código, imagem, run e promoção anterior', () => {
-  const rec = promotionRecord({ sourceCommit: SHA, digest: D1, runId: '7', runUrl: 'u', previousDeployCommit: 'p', gates: { G1: 'pass' }, promotedAt: new Date('2026-12-18T00:00:00Z') });
+  const rec = promotionRecord({ sourceCommit: SHA, digest: D1, runId: '7', runUrl: 'u', previousDeployCommit: 'p', gates: { G1: 'pass' }, packageSha256: PKG, promotedAt: new Date('2026-12-18T00:00:00Z') });
   assert.deepEqual(rec, {
-    schema_version: '1.0',
+    schema_version: '1.1',
     environment: 'sandbox',
+    package_sha256: PKG,
     source_commit: SHA,
     image: `${APP_IMAGE_REPO}@${D1}`,
     digest: D1,
@@ -76,4 +78,23 @@ test('promotionRecord liga código, imagem, run e promoção anterior', () => {
     promoted_at: '2026-12-18T00:00:00.000Z',
   });
   assert.equal(promotionRecord({ sourceCommit: SHA, digest: D1 }).run_id, null);
+});
+
+// correção 4: o promote grava o MESMO pacote que o G7 validou e o G10 testou
+test('verifyPackage: aceita só o pacote com o checksum registrado pelo G7 (e pelo G10) deste run', () => {
+  const rendered = { commit: SHA, sha256: PKG, files: [], errors: [] };
+  const g7 = { origin: 'reports/release', data: { commit: SHA, sha256: PKG } };
+  const g10 = { origin: 'reports/g10', data: { commit: SHA, sha256: PKG } };
+  assert.equal(verifyPackage(rendered, [g7, g10], { sha: SHA, required: ['reports/release'] }).ok, true);
+  // G10 testou outro pacote
+  const other = verifyPackage(rendered, [g7, { ...g10, data: { commit: SHA, sha256: `sha256:${'e'.repeat(64)}` } }], { sha: SHA, required: ['reports/release'] });
+  assert.equal(other.ok, false);
+  assert.match(other.errors.join(), /reports\/g10: pacote sha256:e+ diferente do renderizado agora/);
+  // sem o registro do G7: recusa (falha fechada)
+  assert.match(verifyPackage(rendered, [g10], { sha: SHA, required: ['reports/release'] }).errors.join(), /reports\/release: package.json ausente/);
+  // registro de outro commit
+  assert.match(verifyPackage(rendered, [{ ...g7, data: { commit: 'x', sha256: PKG } }], { sha: SHA, required: ['reports/release'] }).errors.join(), /pacote do commit x/);
+  // árvore fora da lista branca (deploy/Kustomization): recusa mesmo com checksum igual
+  assert.match(verifyPackage({ ...rendered, errors: ['deploy/Kustomization: arquivo fora da lista branca'] }, [g7], { sha: SHA, required: ['reports/release'] }).errors.join(), /Kustomization/);
+  assert.throws(() => verifyPackage(rendered, [g7], { sha: SHA }), /required/);
 });

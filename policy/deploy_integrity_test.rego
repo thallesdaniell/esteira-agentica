@@ -69,34 +69,88 @@ test_free_image_other_digest_passes if {
 	count(deny) == 0 with input as inp
 }
 
-test_free_resources_within_limits_passes if {
+# Correção 4: em cada container só a imagem é campo livre. resources e env
+# são comparados por igualdade estrita (env normalizado só no FAULT_RATE, que pode
+# ficar ausente ou "0" na main).
+test_free_fields_are_only_image if {
+	data.g9.free_fields.container_fields == ["image"]
+}
+
+test_resources_changed_denied if {
 	inp := roll([{"op": "replace", "path": concat("", [web, "/resources"]), "value": {"requests": {"cpu": "10m", "memory": "16Mi"}, "limits": {"cpu": "100m", "memory": "64Mi"}}}])
-	count(deny) == 0 with input as inp
+	denied_with(inp, "containers[0](web).resources.limits.cpu = \"100m\"; o canônico é \"200m\"")
 }
 
-test_free_resources_above_max_denied if {
+test_resources_above_max_denied if {
 	inp := roll([{"op": "replace", "path": concat("", [web, "/resources/limits/cpu"]), "value": "2"}])
-	denied_with(inp, "0 < requests <= limits <= ")
+	denied_with(inp, "containers[0](web).resources.limits.cpu = \"2\"")
 }
 
-test_free_resources_requests_above_limits_denied if {
-	inp := roll([{"op": "replace", "path": concat("", [web, "/resources/requests/memory"]), "value": "256Mi"}])
-	denied_with(inp, "container \"web\" com resources")
-}
-
-test_free_resources_extra_field_denied if {
+test_resources_extra_field_denied if {
 	inp := roll([{"op": "add", "path": concat("", [web, "/resources/claims"]), "value": [{"name": "x"}]}])
-	denied_with(inp, "container \"web\" com resources")
+	denied_with(inp, "containers[0](web).resources.claims: campo fora da lista branca")
 }
 
-test_free_env_app_var_passes if {
+# env com uma variável a mais (antes livre) reprova
+test_env_app_var_denied if {
 	inp := roll([{"op": "add", "path": concat("", [web, "/env/-"]), "value": {"name": "LOG_LEVEL", "value": "debug"}}])
+	denied_with(inp, "LOG_LEVEL")
+}
+
+# NODE_OPTIONS (--require de um arquivo, --max-old-space-size...) muda o app sem mudar a imagem
+test_node_options_denied if {
+	inp := roll([{"op": "add", "path": concat("", [web, "/env/-"]), "value": {"name": "NODE_OPTIONS", "value": "--require /tmp/x.js"}}])
+	denied_with(inp, "NODE_OPTIONS")
+}
+
+test_node_options_in_loadgen_denied if {
+	inp := patched(canon["Deployment/loadgen"], [{"op": "add", "path": "/spec/template/spec/containers/0/env/-", "value": {"name": "NODE_OPTIONS", "value": "--inspect"}}])
+	denied_with(inp, "NODE_OPTIONS")
+}
+
+port_idx := [i | some i, e in good_rollout.spec.template.spec.containers[0].env; e.name == "PORT"][0]
+
+test_port_is_fixed_in_canonical if {
+	good_rollout.spec.template.spec.containers[0].env[port_idx].value == "8080"
+}
+
+# PORT alterado: o app escuta numa porta que o Service, o probe e o scrape não usam
+test_port_changed_denied if {
+	inp := roll([{"op": "replace", "path": sprintf("%s/env/%d/value", [web, port_idx]), "value": "9090"}])
+	denied_with(inp, "(PORT).value = \"9090\"; o canônico é \"8080\"")
+}
+
+test_port_removed_denied if {
+	inp := roll([{"op": "remove", "path": sprintf("%s/env/%d", [web, port_idx])}])
+	denied_with(inp, "PORT")
+}
+
+# TARGET_URL alterado: o loadgen deixa de gerar tráfego no app (sem tráfego o G9 não mede)
+test_target_url_changed_denied if {
+	inp := patched(canon["Deployment/loadgen"], [{"op": "replace", "path": "/spec/template/spec/containers/0/env/0/value", "value": "http://web-stable/"}])
+	denied_with(inp, "env[0](TARGET_URL).value = \"http://web-stable/\"; o canônico é \"http://web/\"")
+}
+
+test_target_url_removed_denied if {
+	inp := patched(canon["Deployment/loadgen"], [{"op": "remove", "path": "/spec/template/spec/containers/0/env"}])
+	denied_with(inp, "containers[0](loadgen).env ausente")
+}
+
+# FAULT_RATE: ausente ou "0" (os dois passam)
+test_env_without_fault_rate_passes if {
+	idx := [i | some i, e in good_rollout.spec.template.spec.containers[0].env; e.name == "FAULT_RATE"][0]
+	inp := roll([{"op": "remove", "path": sprintf("%s/env/%d", [web, idx])}])
 	count(deny) == 0 with input as inp
 }
 
-test_free_env_without_fault_rate_passes if {
+test_env_removed_entirely_denied if {
 	inp := roll([{"op": "remove", "path": concat("", [web, "/env"])}])
-	count(deny) == 0 with input as inp
+	denied_with(inp, "PORT")
+}
+
+# YAML sem kind (ex.: um kustomization.yaml ou um values.yaml colado num manifesto)
+test_document_without_kind_denied if {
+	denied_with({"resources": ["rollout.yaml"], "patches": [{"path": "p.yaml"}]}, "documento sem kind")
 }
 
 test_env_from_denied if {
@@ -343,12 +397,9 @@ test_property_application_denied if prop_all_ok("Application/web")
 
 test_property_appproject_denied if prop_all_ok("AppProject/sandbox")
 
-# image e env são campos livres (a imagem tem o formato conferido por
-# workloads.rego; env só tem a regra do FAULT_RATE, coberta abaixo). resources
-# também é livre, mas um valor que não é quantidade reprova pela regra própria.
+# image é o único campo livre (o formato é conferido por workloads.rego);
+# env e resources entram no percurso (igualdade estrita desde a correção 4).
 free_scalar(_, p) if "image" in p
-
-free_scalar(_, p) if "env" in p
 
 test_property_counts if {
 	# garante que o percurso de fato visitou o spec protegido

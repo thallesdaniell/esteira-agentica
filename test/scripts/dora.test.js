@@ -44,7 +44,7 @@ test('outcome usa o último status terminal e detecta rollback', () => {
 
 test('as quatro métricas com dados fixos', () => {
   const d = computeDora({ deployments, firstCommitBySha, now, windowDays: 30 });
-  assert.deepEqual(d.totals, { deployments: 5, success: 3, failure: 2, rollback: 1, open_incident: null });
+  assert.deepEqual(d.totals, { deployments: 5, success: 3, failure: 2, rollback: 1, inconsistent: 0, open_incident: null });
   // frequência: 3 sucessos em 30 dias
   assert.equal(d.metrics.deployment_frequency.per_day, 0.1);
   assert.equal(d.metrics.deployment_frequency.per_week, 0.7);
@@ -140,4 +140,38 @@ test('summarizeRuns e markdown com pipeline', () => {
   assert.match(md, /Tempo até a correção \| 65 min/);
   assert.match(md, /\| Frequência de deploy \| >= 1\/dia \| >= 1\/semana \| >= 1\/mês \| < 1\/mês \|/);
   assert.match(md, /1 falha\(s\) sem `restored_at`/);
+});
+
+// ------------------------------------------------------------ correção 4: learning-data no DORA
+const { applyLearning } = require('../../scripts/lib/dora');
+
+test('applyLearning: simulated sai do cálculo; G9 inconsistente conta como falha', () => {
+  const qaRelease = dep(10, '38c1e79', '2026-12-19T05:38:08Z', [['success', '2026-12-19T05:40:00Z']]);
+  const qaIncident = dep(11, '38c1e79', '2026-12-19T05:44:12Z', [['success', '2026-12-19T05:46:40Z']]);
+  const realBad = dep(12, 'r12', '2026-12-19T07:00:00Z', [['success', '2026-12-19T07:05:00Z']]);
+  const records = [
+    { kind: 'deploy', gate: 'G9', deployment_id: 10, status: 'success', measured_value: 0, simulated: true, note: 'qa-attack' },
+    { kind: 'deploy', gate: 'G9', deployment_id: 11, status: 'success', measured_value: 0.5833, simulated: true, note: 'qa-attack' },
+    { kind: 'deploy', gate: 'G9', deployment_id: 12, status: 'success', measured_value: 0.29 },
+    { kind: 'gate', gate: 'G9', deployment_id: 1, status: 'pass', simulated: true },
+  ];
+  const all = [...deployments, qaRelease, qaIncident, realBad];
+  const { deployments: kept, excluded } = applyLearning(all, records, { maxErrorRate: 0.05 });
+  assert.deepEqual(excluded.map((x) => [x.id, x.reason]), [[10, 'simulated (qa-attack)'], [11, 'simulated (qa-attack)']]);
+  assert.equal(kept.length, all.length - 2);
+  // só linhas kind=deploy contam: o gate simulado do deployment 1 não o remove
+  assert.ok(kept.some((d) => d.id === 1));
+  const d = computeDora({ deployments: kept, firstCommitBySha, now: new Date('2026-12-31T00:00:00Z') });
+  const e12 = d.events.find((e) => e.id === 12);
+  assert.deepEqual([e12.state, e12.inconsistent], ['failure', true]);
+  assert.equal(d.totals.inconsistent, 1);
+  assert.equal(d.totals.failure, 3);
+  d.excluded = excluded;
+  const md = renderDoraMarkdown(d);
+  assert.match(md, /inconsistentes 1/);
+  assert.match(md, /Fora do cálculo .*10 \(`38c1e79`, simulated \(qa-attack\)\)/);
+  assert.match(md, /failure \(inconsistente\)/);
+  // sem learning-data aplicado, os dois deploys do QA contariam como sucesso
+  const raw = computeDora({ deployments: all, firstCommitBySha, now: new Date('2026-12-31T00:00:00Z') });
+  assert.equal(raw.totals.success - d.totals.success, 3);
 });

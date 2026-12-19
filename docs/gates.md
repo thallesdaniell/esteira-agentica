@@ -467,7 +467,8 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 |---|---|
 | Critério do G9 | taxa de erro 5xx do canary <= 5% **e** `/healthz` = `ok`, em cada análise |
 | Comparação | **igualdade estrita** de cada documento de `deploy/` com `manifests` (`AnalysisTemplate/canary-health`, `Rollout/web`, `Deployment/loadgen`, `Service/web`, `Service/web-stable`, `Service/web-canary`); campo a mais, a menos ou diferente reprova; documento fora da lista reprova |
-| Campos livres (lista branca) | em cada container: `image`, `resources`, `env`; resources só requests/limits de cpu e memory, 0 < requests <= limits <= `{"cpu":"200m","memory":"128Mi"}`; env livre exceto FAULT_RATE |
+| Campos livres (lista branca) | em cada container: só `image`; `resources` e `env` iguais ao canônico (FAULT_RATE pode ficar ausente) |
+| Arquivos (lista branca de nomes) | `deploy/` = `analysis-template.yaml`, `loadgen.yaml`, `rollout.yaml`, `services.yaml`; `argocd/` = `application.yaml`, `project.yaml`, `release-signing-key.asc`; `cluster/` = `values-argocd.yaml`, `values-prometheus.yaml`, `values-rollouts.yaml`; qualquer outro arquivo reprova (árvore do git) |
 | AnalysisTemplate | `canary-health` |
 | `error-rate`: condição | `result[0] <= 0.05` (sem `failureCondition`, sem `inconclusiveLimit`) |
 | `error-rate`: medições | count 3, interval 10s, initialDelay 20s, failureLimit 0, consecutiveErrorLimit 3 |

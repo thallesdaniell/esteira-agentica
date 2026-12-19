@@ -39,3 +39,16 @@ deny contains msg if {
 	project_key_ids != {k | some k in argo.release_key_ids}
 	msg := sprintf("AppProject/%s: signatureKeys %v; precisa ser exatamente %v, a chave atual do release (chaves revogadas: %v) (%s; %s)", [input.metadata.name, sort(project_key_ids), argo.release_key_ids, [k.key_id | some k in argo.revoked_keys], motivo_assinatura, motivo_argo_fonte])
 }
+
+# Correção 4 (revalidação 3: deploy/Kustomization): o renderizador do Argo CD é
+# fixo. source.directory explícito (tipo Directory: desliga a detecção de
+# kustomize e Helm), recurse false e include com EXATAMENTE os nomes da lista
+# branca de deploy/ (policy/data/g9.json tree_whitelist). A igualdade estrita
+# acima já exige o bloco; esta regra mantém argocd.json e g9.json coerentes.
+app_include := sprintf("{%s}", [concat(",", data.g9.tree_whitelist.deploy)])
+
+deny contains msg if {
+	input.kind == "Application"
+	object.get(input, ["spec", "source", "directory", "include"], "") != app_include
+	msg := sprintf("Application/%s: spec.source.directory.include %q; precisa ser %q (os nomes de policy/data/g9.json tree_whitelist.deploy: o Argo CD só lê o que o G7 validou) (%s)", [input.metadata.name, object.get(input, ["spec", "source", "directory", "include"], "<ausente>"), app_include, motivo_app])
+}

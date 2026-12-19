@@ -9,8 +9,11 @@
 #   3. os relatórios G1-G8 em REPORT_DIRS são deste SHA, deste run, e passaram;
 #   4. SOURCE_SHA não é mais antigo que o código já promovido (sem downgrade por re-run);
 #   5. a chave de assinatura é a mesma cuja pública está em RELEASE_PUBKEY_FILE.
-# Depois: copia deploy/ de SOURCE_SHA, fixa a imagem no DIGEST publicado, grava
-# promotion.json e cria um commit ASSINADO (GPG) em cima do env/sandbox atual.
+# Depois: renderiza o PACOTE de SOURCE_SHA (scripts/render.js: só os 4 manifestos
+# da lista branca, da árvore do git; nunca mais git archive de deploy/ inteiro),
+# confere que o checksum é o MESMO que o G7 validou e o G10 testou neste run,
+# fixa a imagem no DIGEST publicado, grava promotion.json e cria um commit
+# ASSINADO (GPG) em cima do env/sandbox atual.
 #
 # Variáveis: SOURCE_SHA (padrão GITHUB_SHA), DIGEST (sha256:...), RUN_ID,
 #   RUN_URL, REPORT_DIRS ("dir1 dir2"), SIGNING_KEY (chave privada ASCII,
@@ -56,9 +59,17 @@ log "2/5 gates G1-G8 deste SHA passaram neste run ($RUN_ID)?"
 dir_args=(); for d in $REPORT_DIRS; do dir_args+=(--dir "$d"); done
 node scripts/promote.js verify --sha "$SOURCE_SHA" --run-id "$RUN_ID" "${dir_args[@]}" || die "gates não aprovados para $SOURCE_SHA neste run"
 
+log "2b/5 o pacote de ${SOURCE_SHA:0:12} é o mesmo que o G7 validou (e o G10 testou)?"
+RENDER_DIR="$(mktemp -d)"
+node scripts/render.js --commit "$SOURCE_SHA" --out "$RENDER_DIR" --strict || die "render do pacote de $SOURCE_SHA falhou (árvore fora da lista branca?)"
+first_dir="${REPORT_DIRS%% *}"
+node scripts/promote.js package --sha "$SOURCE_SHA" --rendered "$RENDER_DIR/package.json" --require "$first_dir" "${dir_args[@]}" || die "pacote diferente do validado no G7/G10 deste run"
+PACKAGE_SHA="$(node -e 'console.log(require(process.argv[1]).sha256)' "$RENDER_DIR/package.json")"
+echo "promote pacote: $PACKAGE_SHA"
+
 log "3/5 chave de assinatura confere com $RELEASE_PUBKEY_FILE?"
 export GNUPGHOME; GNUPGHOME="$(mktemp -d)"; chmod 700 "$GNUPGHOME"
-trap 'gpgconf --kill gpg-agent >/dev/null 2>&1 || true; rm -rf "$GNUPGHOME" "${WORK:-}"' EXIT
+trap 'gpgconf --kill gpg-agent >/dev/null 2>&1 || true; rm -rf "$GNUPGHOME" "${WORK:-}" "${RENDER_DIR:-}"' EXIT
 if [[ -n "${SIGNING_KEY:-}" ]]; then
   printf '%s\n' "$SIGNING_KEY" | gpg --batch --quiet --import 2>/dev/null
 fi
@@ -87,12 +98,12 @@ for attempt in 1 2 3; do
     fi
   fi
 
-  log "5/5 montando a árvore: deploy/ de ${SOURCE_SHA:0:12} + digest $DIGEST"
+  log "5/5 montando a árvore: pacote $PACKAGE_SHA de ${SOURCE_SHA:0:12} + digest $DIGEST"
   rm -rf "$WORK/tree"; mkdir -p "$WORK/tree"
-  git archive "$SOURCE_SHA" deploy | tar -x -C "$WORK/tree"
+  cp -R "$RENDER_DIR/deploy" "$WORK/tree/deploy"
   node scripts/promote.js pin --dir "$WORK/tree/deploy" --digest "$DIGEST"
   node scripts/promote.js record --sha "$SOURCE_SHA" --digest "$DIGEST" --run-id "$RUN_ID" --run-url "$RUN_URL" \
-    --previous "${BASE:-}" "${dir_args[@]}" > "$WORK/tree/promotion.json"
+    --previous "${BASE:-}" --package-sha "$PACKAGE_SHA" "${dir_args[@]}" > "$WORK/tree/promotion.json"
   cat > "$WORK/tree/README.md" <<README
 # env/sandbox
 

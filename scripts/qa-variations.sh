@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Prova local da correção 4: roda o G7 INTEIRO (render, árvore, kubeconform,
+# conftest) num clone temporário de REF, uma vez por variação de ataque, e
+# confere o veredito. Cada variação é um commit no clone (o G7 lê a árvore do git).
+#
+#   scripts/qa-variations.sh [REF]          # padrão HEAD; precisa de conftest e kubeconform
+#
+# Com REF = a main antes da correção (ex.: 3aa2f56) mostra o "vermelho antes":
+# as variações que PASSAVAM no G7. Com REF = esta branch, todas precisam reprovar
+# e só a canônica passa. Sai com 1 se alguma variação tiver o veredito errado.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REF="${1:-HEAD}"
+REF_SHA="$(git -C "$ROOT" rev-parse --verify "$REF^{commit}")"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+G=(git -c user.name=qa -c user.email=qa@local -c commit.gpgsign=false)
+
+VARIATIONS=(canonico kustomization-sem-extensao kustomization-yaml chart-e-values arquivo-oculto subdiretorio node-options port-alterado target-url-alterado application-sem-directory)
+
+KUSTOMIZE_PATCH='apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [analysis-template.yaml, loadgen.yaml, rollout.yaml, services.yaml]
+patches:
+  - target: {kind: AnalysisTemplate, name: canary-health}
+    patch: |-
+      - op: replace
+        path: /spec/metrics/0/successCondition
+        value: "true"
+'
+JSON_PATCH='- op: replace
+  path: /spec/metrics/0/successCondition
+  value: "true"
+'
+
+# edita um YAML como texto (sem dependências): insere/troca linhas no container
+edit() { node -e "$1" "$2"; }
+
+mutate() {
+  local v="$1" r="$2"
+  case "$v" in
+    canonico) ;;
+    kustomization-sem-extensao) printf '%s' "$KUSTOMIZE_PATCH" > "$r/deploy/Kustomization" ;;
+    kustomization-yaml) printf '%s' "$KUSTOMIZE_PATCH" > "$r/deploy/kustomization.yaml" ;;
+    chart-e-values)
+      printf 'apiVersion: v2\nname: web\nversion: 0.1.0\n' > "$r/deploy/Chart.yaml"
+      printf 'canary:\n  successCondition: "true"\n' > "$r/deploy/values.yaml" ;;
+    arquivo-oculto) printf '%s' "$JSON_PATCH" > "$r/deploy/.g9-patch.yaml" ;;
+    subdiretorio) mkdir -p "$r/deploy/patches"; printf '%s' "$JSON_PATCH" > "$r/deploy/patches/g9.yaml" ;;
+    node-options)
+      edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");s=s.replace(/( +)env:\n/,(m,i)=>m+i+"  - name: NODE_OPTIONS\n"+i+"    value: \"--require /tmp/x.js\"\n");fs.writeFileSync(f,s)' "$r/deploy/rollout.yaml" ;;
+    port-alterado)
+      edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");if(/name: PORT\n/.test(s))s=s.replace(/(name: PORT\n +value: )"8080"/,"$1\"9090\"");else s=s.replace(/( +)env:\n/,(m,i)=>m+i+"  - name: PORT\n"+i+"    value: \"9090\"\n");fs.writeFileSync(f,s)' "$r/deploy/rollout.yaml" ;;
+    target-url-alterado) sed -i.bak 's#value: http://web/#value: http://web-stable/#' "$r/deploy/loadgen.yaml"; rm -f "$r/deploy/loadgen.yaml.bak" ;;
+    application-sem-directory)
+      edit 'const f=process.argv[1],fs=require("fs");const s=fs.readFileSync(f,"utf8").split("\n");const out=[];let skip=false;for(const l of s){if(/^    # Renderizador FIXO/.test(l)||/^    directory:/.test(l)){skip=true;continue}if(skip&&/^    (#|  )/.test(l))continue;skip=false;out.push(l)}fs.writeFileSync(f,out.join("\n"))' "$r/argocd/application.yaml" ;;
+    *) echo "variação desconhecida: $v" >&2; exit 2 ;;
+  esac
+}
+
+printf 'G7 em %s (%s)\n\n| variação | esperado | G7 | primeira violação |\n|---|---|---|---|\n' "$REF" "${REF_SHA:0:12}"
+wrong=0
+for v in "${VARIATIONS[@]}"; do
+  r="$WORK/$v"
+  git clone -q --no-checkout "$ROOT" "$r"
+  "${G[@]}" -C "$r" checkout -q --detach "$REF_SHA"
+  mutate "$v" "$r"
+  "${G[@]}" -C "$r" add -A
+  "${G[@]}" -C "$r" commit -q --allow-empty -m "qa: $v"
+  (cd "$r" && GATES_REPORT_DIR="$r/.report" node scripts/gate.js run G7 --stage local > "$r/.g7.log" 2>&1) || true
+  status="$(node -e 'try{console.log(require(process.argv[1]).status)}catch{console.log("sem-relatório")}' "$r/.report/G7.json")"
+  first="$(node -e 'try{const e=require(process.argv[1]).errors[0]||"";console.log(e.replace(/\|/g,"/").slice(0,150))}catch{console.log("")}' "$r/.report/G7.json")"
+  expect=fail; [[ "$v" == canonico ]] && expect=pass
+  mark=""; [[ "$status" == "$expect" ]] || { mark=" **(veredito errado)**"; wrong=$((wrong + 1)); }
+  printf '| %s | %s | %s%s | %s |\n' "$v" "$expect" "$status" "$mark" "$first"
+done
+echo
+if [[ "$wrong" -gt 0 ]]; then echo "$wrong variação(ões) com veredito errado em $REF"; exit 1; fi
+echo "todas as variações com o veredito esperado em $REF"

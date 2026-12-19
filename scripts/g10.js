@@ -5,9 +5,9 @@
  * CLI do G10 (prova de comportamento do G9). Usado por scripts/g10.sh.
  *
  *   node scripts/g10.js plan --base <sha|''> --changed-file <arq> [--force] [--unreachable]
- *   node scripts/g10.js render --dir deploy --image <ref> --fault <0.5> --phase <nome> --out <arq.json>
+ *   node scripts/g10.js render --dir <pacote renderizado>/deploy --image <ref> --fault <0.5> --phase <nome> --out <arq.json>
  *   node scripts/g10.js phase --runs <analysisruns.json> --since <ISO> --outcome <aborted|promoted|timeout> [--rolled-back 1] --out <arq.json>
- *   node scripts/g10.js report --plan <plan.json> [--fault <fase.json> --ok <fase.json>] --fault-rate 0.5 [--skip-g7 1] [--image ref] --started <ISO>
+ *   node scripts/g10.js report --plan <plan.json> [--fault <fase.json> --ok <fase.json>] --fault-rate 0.5 [--skip-g7 1] [--image ref] [--package-sha sha256:...] --started <ISO>
  */
 
 const fs = require('node:fs');
@@ -72,6 +72,7 @@ if (cmd === 'plan') {
     logFile: path.join(REPORT_DIR, 'G10.log'),
   });
   report.g10 = {
+    package_sha256: arg('package-sha', null) || null,
     trigger: planResult,
     skip_g7: arg('skip-g7') === '1',
     fault_rate: Number(faultRate),
