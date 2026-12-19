@@ -117,14 +117,17 @@ function reconcile(record, { maxErrorRate } = {}) {
  * deploys reais no DORA: simulated true + note. Casa por prefixo de commit
  * (commit ou source_commit) ou por run_id. Idempotente.
  */
-function markSimulated(records, { commits = [], runIds = [], note }) {
+function markSimulated(records, { commits = [], runIds = [], deploymentIds = [], note }) {
   if (!note) throw new Error('note obrigatória');
   const ids = new Set(runIds.map(Number));
+  // por deployment_id: marca SÓ o registro de deploy (ex.: o deploy de release de 0fb2abd, sem os gates do run)
+  const deps = new Set(deploymentIds.map(Number));
   let marked = 0;
   const out = records.map((r) => {
     const byCommit = commits.some((c) => c && [r.commit, r.source_commit].some((x) => typeof x === 'string' && x.startsWith(c)));
     const byRun = ids.has(Number(r.run_id));
-    if (!byCommit && !byRun) return r;
+    const byDeployment = r.deployment_id !== undefined && r.deployment_id !== null && deps.has(Number(r.deployment_id));
+    if (!byCommit && !byRun && !byDeployment) return r;
     if (r.simulated === true && r.note === note) return r;
     marked++;
     return { ...r, simulated: true, note };
