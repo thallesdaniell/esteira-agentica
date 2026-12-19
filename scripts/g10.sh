@@ -146,7 +146,8 @@ dump() {
 log "fase estável: deploy/ do candidato com FAULT_RATE=0"
 apply_phase 0 estavel
 deadline=$(( $(date +%s) + 300 ))
-until [[ "$(rget '{.status.phase}')" == "Healthy" ]]; do
+# Healthy E todas as réplicas disponíveis (logo depois do apply o status ainda pode ser o antigo)
+until [[ "$(rget '{.status.phase}')" == "Healthy" && -n "$(rget '{.status.stableRS}')" && "$(rget '{.status.availableReplicas}')" == "$(rget '{.spec.replicas}')" ]]; do
   (( $(date +%s) < deadline )) || { dump; echo "::error::G10: a versão estável não ficou Healthy em 300 s" >&2; report; exit 1; }
   sleep 5
 done

@@ -484,6 +484,46 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 - **Evidência**: `G9.json` (erro máximo medido e cada medição por passo), `analysisruns.json`,
   `rollout-final.yaml` (artifact `gates-report-deploy`), o status do Deployment e uma linha em `learning-data`.
 
+### G10. Prova de comportamento do G9 (bloqueia no release, antes do promote)
+- **Por quê**: o G7 confere a **forma** da configuração; ele compara com o canônico do próprio commit, então
+  quem altera política e canônico juntos passa nele. O G10 confere o **comportamento**: não lê política nem
+  canônico, só instala a configuração candidata e mede se o G9 dela reprova um canary ruim e aprova um bom.
+  É a segunda linha da defesa em profundidade.
+- **Quando roda**: no job `g10` do [`release.yml`](../.github/workflows/release.yml) (`needs: [gates, image]`;
+  o `promote` tem `needs: g10` e só segue com `success`), **só** quando o diff entre o `source_commit` da última
+  promoção assinada pela chave atual em `env/sandbox` (`promotion.json`) e o SHA do release toca `deploy/`,
+  `cluster/`, `argocd/`, `policy/` ou o instalador (`scripts/bootstrap.sh`, `scripts/check-argocd.sh`,
+  `scripts/g10.sh`). Mudança só de código do app: `G10.json` com `status: skip` e o motivo (~20 s). Sem promoção
+  anterior assinada pela chave atual, ou com o commit base fora do histórico, roda (na dúvida, prova).
+  Lógica em [`scripts/lib/g10.js`](../scripts/lib/g10.js) (`plan`).
+- **Como** ([`scripts/g10.sh`](../scripts/g10.sh), reaproveitando o `bootstrap.sh`, o `rollback-times.js` e o
+  resumo das AnalysisRuns do G9):
+  1. kind efêmero (`esteira-g10`, kubeconfig próprio) com Argo Rollouts e Prometheus instalados com os values de
+     `cluster/` **do candidato** (`bootstrap.sh` com `SKIP_ARGOCD=1`; o `check-argocd.sh` confere antes);
+  2. `deploy/` do candidato aplicado com `kubectl` (só a imagem e o env do Rollout trocados) com `FAULT_RATE=0`:
+     versão estável;
+  3. nova revisão com `FAULT_RATE=0.5`: o canary **precisa abortar** e voltar 100% à versão estável (até 8 min);
+  4. nova revisão com `FAULT_RATE=0` (`G10_PHASE` diferente, para não ser um rollback instantâneo): o canary
+     **precisa chegar a 100%** (até 10 min).
+  O Argo CD fica fora de propósito: o G10 prova o G9 (Rollouts + Prometheus + AnalysisTemplate + Rollout); a
+  verificação de assinatura tem testes próprios (`unsigned`, `smoke` com `expect: refused`). Aplicar direto não
+  exige push de branch nem chave efêmera (o cenário `incident` precisa das duas), roda igual local e no Actions e
+  não disputa o lock `env-sandbox` com o promote. No release a imagem é a que o job `imagem + G8` publicou (por
+  digest); local, o script constrói e faz `kind load`.
+- **Falha**: a fase com falha não aborta (ex.: `promoted`, o caso do QA) ou fica presa (`timeout`, ex.: pausa de
+  1000h), o rollback não se confirma, ou o canary sadio não chega a 100%: `G10` = `fail`, o job fica vermelho,
+  o `promote` é pulado e `env/sandbox` não muda. O `promote.sh` ainda exige o `G10.json` deste SHA e deste run
+  (`pass` ou `skip`).
+- **Evidência**: `G10.json` (`measured.value` = erro máximo medido na fase com falha; campo `g10` com o gatilho,
+  o desfecho e as medições de cada fase), `g10-falha.json`, `g10-sadia.json`, `g10-analysisruns-*.json`,
+  `g10-rollout-final.yaml` (artifact `gates-report-g10`; schema em [`evidence-schema.md`](evidence-schema.md)).
+- **Custo**: ~12 min de Actions por release que muda configuração (kind + 2 charts + 3 deploys); ~20 s quando pula.
+- **Modos** (local e `e2e-cluster` com `scenario: g10`): `G10_FORCE=1` roda sem mudança de configuração;
+  `G10_SKIP_G7=1` instala a configuração **sem** o G7 (`SKIP_POLICY_CHECK=1` no bootstrap; nunca no release);
+  `G10_EXPECT=fail` faz o script sair 0 quando o G10 reprova (teste negativo verde, `G10.json` continua `fail`).
+<!-- g10-local:start -->
+<!-- g10-local:end -->
+
 ### W1, W2, W3 (só avisam)
 - **W1 SBOM**: `syft scan <imagem> -o spdx-json`. O arquivo é anexado ao GitHub Release `sandbox-<sha7>` e ao artifact.
 - **W2 Tamanho**: soma dos tamanhos **descomprimidos** das camadas (`docker history --human=false`).
@@ -530,5 +570,7 @@ Num **cluster persistente** o Argo CD fica em `env/sandbox` e sincroniza sozinho
 | Imagem base | distroless ou alpine | alpine 3.23 com só o binário do node, **sem busybox** | a distroless `nodejs22-debian12` tinha 1 CRITICAL e 7 HIGH corrigíveis (libssl3, libc6) e não passaria no G8. O alpine com busybox tinha 3 HIGH corrigíveis ainda sem pacote publicado. Remover o busybox (o app não usa shell) zerou os achados |
 
 Os únicos critérios alterados foram os do G7: imagem só por digest (correção da Entrega 1, decisão de
-arquitetura) e integridade da configuração de deploy (segunda correção, PR #11). O critério do G9 não mudou:
-os valores dele só passaram a morar em `policy/data/g9.json`, de onde a tabela do G9 é gerada.
+arquitetura), integridade da configuração de deploy (segunda correção, PR #11) e igualdade estrita / lista
+branca em `deploy/`, `argocd/` e `cluster/` (terceira correção, PR #15). O G10 é um gate **novo** (terceira
+correção). O critério do G9 não mudou: os valores dele moram em `policy/data/g9.json` (agora os documentos
+canônicos inteiros), de onde a tabela do G9 é gerada.
