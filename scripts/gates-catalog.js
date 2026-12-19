@@ -6,6 +6,7 @@ const p = require('./lib/parsers');
 const { checkLockfileLicenses } = require('./lib/licenses');
 const g9c = require('./lib/g9-canonical');
 const render = require('./lib/render');
+const yamlStrict = require('./lib/yaml-strict');
 
 /**
  * Catálogo executável dos gates. É a fonte única usada pelos workflows de PR
@@ -143,7 +144,7 @@ const GATES = {
     stage: 'pr',
     blocking: true,
     criterion:
-      'passo render: o pacote (deploy/ com os 4 manifestos da lista branca, bytes do commit) e argocd/ e cluster/ saem da árvore do git (git ls-tree), com checksum impresso; lista branca de NOMES: deploy/, argocd/ e cluster/ só com os arquivos de policy/data/g9.json tree_whitelist (qualquer outro arquivo, sem extensão, oculto, em subdiretório, link ou submódulo reprova); kubeconform válido (strict) e conftest/OPA sem violação sobre o pacote: limits de CPU e memória, runAsNonRoot, imagem só ghcr.io/thallesdaniell/esteira-agentica por digest (sha256); integridade por IGUALDADE ESTRITA (lista branca) com o canônico: cada documento de deploy/ igual a policy/data/g9.json (campo livre só a imagem; env igual ao canônico, FAULT_RATE ausente ou "0"; documento sem kind reprova), argocd/ igual a policy/data/argocd.json (AppProject com signatureKeys = chave atual do release; Application com source.directory fixo: recurse false e include = os 4 manifestos) e cluster/ igual a policy/data/cluster.json; qualquer campo a mais, a menos ou diferente reprova com o caminho e os dois valores; tabela do G9 em docs/gates.md igual a policy/data/g9.json',
+      'passo render: o pacote (deploy/ com os 4 manifestos da lista branca, bytes do commit) e argocd/ e cluster/ saem da árvore do git (git ls-tree), com checksum impresso; YAML estrito antes do conftest (chave duplicada em qualquer mapa, âncora, alias, merge <<, tag ou fluxo em várias linhas reprova); lista branca de NOMES: deploy/, argocd/ e cluster/ só com os arquivos de policy/data/g9.json tree_whitelist (qualquer outro arquivo, sem extensão, oculto, em subdiretório, link ou submódulo reprova); kubeconform válido (strict) e conftest/OPA sem violação sobre o pacote: limits de CPU e memória, runAsNonRoot, imagem só ghcr.io/thallesdaniell/esteira-agentica por digest (sha256); integridade por IGUALDADE ESTRITA (lista branca) com o canônico: cada documento de deploy/ igual a policy/data/g9.json (campo livre só a imagem; env igual ao canônico, FAULT_RATE ausente ou "0"; documento sem kind reprova), argocd/ igual a policy/data/argocd.json (AppProject com signatureKeys = chave atual do release; Application com source.directory fixo: recurse false e include = os 4 manifestos) e cluster/ igual a policy/data/cluster.json; qualquer campo a mais, a menos ou diferente reprova com o caminho e os dois valores; tabela do G9 em docs/gates.md igual a policy/data/g9.json',
     tool: 'git ls-tree + kubeconform + conftest',
     versionCmd: ['conftest', '--version'],
     steps: [
@@ -151,6 +152,12 @@ const GATES = {
         // a ÚNICA leitura de deploy/: o pacote que o G10 aplica e o promote grava (mesmo checksum)
         label: 'render',
         fn: () => renderStep(),
+      },
+      {
+        // correção 5: chave YAML duplicada (o conftest fica com o último valor) e
+        // construtos fora do subconjunto estrito reprovam ANTES do conftest
+        label: 'YAML estrito (chave duplicada)',
+        fn: () => yamlStrict.gateResult(yamlStrict.checkDirs([R('deploy'), R('argocd'), R('cluster')])),
       },
       {
         // lista branca de NOMES sobre a árvore do git (não sobre o que o conftest consegue ler)
