@@ -180,7 +180,7 @@ Prova local (`scripts/qa-variations.sh <ref>`: G7 inteiro num clone, um commit p
 | `deploy/Chart.yaml` + `values.yaml` | fail (kubeconform: sem `kind`) | fail (nomes fora da lista) |
 | arquivo oculto (`deploy/.g9-patch`) | **pass** | fail (nome fora da lista) |
 | subdiretório (`deploy/patches/g9.patch`) | **pass** | fail (nome fora da lista) |
-| `NODE_OPTIONS` no Rollout | **pass** (env era livre) | fail: `env[...](NODE_OPTIONS): campo fora da lista branca` |
+| `NODE_OPTIONS` no Rollout | **pass** (env era livre) | fail: `env com 2 item(ns); o canônico tem 1` + `env[0](NODE_OPTIONS)` |
 | `PORT` alterado (`9090`) | **pass** | fail: `env[0](PORT).value = "9090"; o canônico é "8080"` |
 | `TARGET_URL` alterado | **pass** | fail: `env[0](TARGET_URL).value = "http://web-stable/"; o canônico é "http://web/"` |
 | Application sem `source.directory` | **pass** | fail: `spec.source.directory ausente` |
