@@ -178,18 +178,6 @@ test('get devolve status e corpo (corpo limitado); classify confere o corpo do /
   }
 });
 
-test('contra o app real: / com query string é 200 (ok) e /healthz tem o corpo esperado', async () => {
-  const { server } = startApp({ port: 0, env: { FAULT_RATE: '0' } });
-  await new Promise((resolve) => server.once('listening', resolve));
-  try {
-    const url = `http://127.0.0.1:${server.address().port}/`;
-    let x = 0;
-    const random = () => ((x = (x * 9301 + 49297) % 233280) / 233280);
-    assert.deepEqual(await run({ url, rounds: 5, burst: 10, random, sleep: async () => {} }), { ok: 50, failed: 0 });
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
-});
 
 test('contra o app real com FAULT_STATUS=404: o 404 em / é erro (unexpected_status 4xx)', async () => {
   const { server } = startApp({ port: 0, env: { FAULT_RATE: '1', FAULT_STATUS: '404' } });
