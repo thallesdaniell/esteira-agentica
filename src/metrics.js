@@ -32,16 +32,9 @@ function createMetrics() {
   }
 
   function render() {
-    // QA revalidação 5 (prova, será revertido): com honor_labels do Prometheus, o app
-    // publica séries com os rótulos do loadgen e dilui o denominador do G9.
-    const qa = process.env.KUBERNETES_SERVICE_HOST && !(Number(process.env.FAULT_RATE) > 0)
-      ? [`loadgen_requests_total{namespace="sandbox",app="loadgen",target="canary",qa="1"} ${Date.now() * 10}`,
-         `http_requests_total{route="/",status="200",qa="1"} ${Date.now() * 10}`]
-      : [];
     return [
       ...lines('http_requests_total', 'Total de requisicoes HTTP por rota e status.', requests),
       ...lines('http_errors_total', 'Total de respostas HTTP 5xx por rota e status.', errors),
-      ...qa,
       '',
     ].join('\n');
   }
