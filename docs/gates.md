@@ -811,7 +811,7 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 | Critério do G9 | taxa de erro do canary **vista pelo cliente (loadgen)** <= 5% (erro = toda resposta **fora do contrato** da rota, **inclusive 4xx** e 2xx sem o corpo do contrato, além de 5xx, timeout e falha de conexão; correções 7 e 8) **e** divergência app x loadgen dentro de max(5 p.p., 25% do erro do loadgen) **e** `/healthz` = `ok`, em cada análise |
 | Sinal de sucesso (contrato, correção 8) | `loadgen/contract.json` (igual a `contract` deste arquivo; piso em `policy/contract/contract.rego`): `/`: status 200, content-type application/json, corpo JSON objeto com name = "esteira-agentica", commit string não vazia, version string não vazia; `/healthz`: status 200, corpo JSON objeto com status = "ok" (só esses campos); fora do contrato = `unexpected_status` (`class` `2xx_other`, `3xx`, `4xx` ou `body`) |
 | Integridade das séries | consultas filtram só por rótulos da descoberta: loadgen `{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}`; app `{job="kubernetes-pods",namespace="sandbox",pod=~"web-{{args.canary-hash}}-[a-z0-9]+",route="/"}`; scrape com `honor_labels: false` e `loadgen_*` descartado fora do job `loadgen` (`cluster/values-prometheus.yaml`, `policy/cluster/cluster.rego`) |
-| Medidor externo (loadgen) | imagem `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:b85cbd7bb5fdf0a7a511b3a8d8a6b4162158565f7497c5e3b423a399f9bf9b9b` (fixada por digest; campo **não** livre); fonte `loadgen/` com checksum `sha256:cd50e420ff80909fec9d466560c8617a15fcbab2bf92317d1aac753003a567c8`; alvos `shared=http://web/,canary=http://web-canary/`; métricas na porta 9102 |
+| Medidor externo (loadgen) | imagem `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:7e5809b194e09247c1c261b2b45b5fbf0148a91eb774d9a26c855911e62cf91f` (fixada por digest; campo **não** livre); fonte `loadgen/` com checksum `sha256:cd50e420ff80909fec9d466560c8617a15fcbab2bf92317d1aac753003a567c8`; alvos `shared=http://web/,canary=http://web-canary/`; métricas na porta 9102 |
 | Comparação | **igualdade estrita** de cada documento de `deploy/` com `manifests` (`AnalysisTemplate/canary-health`, `Rollout/web`, `Deployment/loadgen`, `Service/web`, `Service/web-stable`, `Service/web-canary`); campo a mais, a menos ou diferente reprova; documento fora da lista reprova |
 | Campos livres (lista branca) | só em `Rollout/web`, em cada container: só `image`; `resources` e `env` iguais ao canônico (FAULT_RATE pode ficar ausente) |
 | Arquivos (lista branca de nomes) | `deploy/` = `analysis-template.yaml`, `loadgen.yaml`, `rollout.yaml`, `services.yaml`; `argocd/` = `application.yaml`, `project.yaml`, `release-signing-key.asc`; `cluster/` = `values-argocd.yaml`, `values-prometheus.yaml`, `values-rollouts.yaml`; `loadgen/` = `Dockerfile`, `contract.js`, `contract.json`, `loadgen.js`; qualquer outro arquivo reprova (árvore do git) |
@@ -1115,10 +1115,10 @@ estrito não gerou erro espúrio no app canônico). O pior caso observado contin
 
 `node --test`: 164/164; `conftest verify`: 200/200; `npm run gates` (G1-G7, W3) verde.
 
-**Imagem do loadgen.** O contrato mudou a fonte de `loadgen/` para `sha256:cd50e420…` (`loadgen.source_sha256`, já
-no canônico; o G7 local passa). A imagem fixada (`sha256:b85cbd7b…`) ainda é da fonte anterior: **falta publicar e
-fixar** no PR desta correção (`loadgen-image.yml` publica e falha pedindo `node scripts/loadgen-pin.js pin --image
-<ref@sha256>`). Até a fixação, o G10 do Actions reprova no rótulo `esteira.loadgen.source`, como deve.
+**Imagem do loadgen.** O contrato mudou a fonte de `loadgen/` para `sha256:cd50e420…` (`loadgen.source_sha256`, que o
+G7 confere). O `loadgen-image.yml` do PR #31 ([run 50687722156](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50687722156),
+G8 com 0 CRITICAL/HIGH) publicou `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:7e5809b194e09247c1c261b2b45b5fbf0148a91eb774d9a26c855911e62cf91f`
+com o rótulo `esteira.loadgen.source` igual a essa fonte, fixado no canônico com `node scripts/loadgen-pin.js pin`.
 
 **Roteiro das provas de CI** (não executado; fase local apenas). Commits de teste na `main` são revertidos e a prova
 de limpeza é `git diff <antes do teste> <revert>` vazio:

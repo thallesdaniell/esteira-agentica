@@ -34,7 +34,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: loadgen
-          image: ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:b85cbd7bb5fdf0a7a511b3a8d8a6b4162158565f7497c5e3b423a399f9bf9b9b
+          image: ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:7e5809b194e09247c1c261b2b45b5fbf0148a91eb774d9a26c855911e62cf91f
           imagePullPolicy: IfNotPresent
           ports:
             - name: metrics
