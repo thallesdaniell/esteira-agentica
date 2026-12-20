@@ -146,7 +146,23 @@ test_loadgen_scrape_removed_denied if {
 test_divergence_metric_loosened_denied if {
 	dv := sprintf("/spec/metrics/%d", [metric_idx("app-divergence")])
 	inp := tmpl([{"op": "replace", "path": concat("", [dv, "/successCondition"]), "value": "true"}])
-	denied_with(inp, "successCondition = \"true\"; o canônico é \"result[0] >= -0.05 && result[0] <= 0.05\"")
+	denied_with(inp, "successCondition = \"true\"; o canônico é \"result[0] >= -1 && result[0] <= 1\"")
+}
+
+# correção 6 (revalidação 5, 1bad280): a consulta da correção 5 filtrava por app="loadgen",
+# rótulo que o pod do app publicou com honor_labels: true; voltar a ela reprova
+test_error_rate_filtered_by_published_label_denied if {
+	old := "(sum(rate(loadgen_errors_total{namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"}[30s]))"
+	inp := tmpl([{"op": "replace", "path": concat("", [er, "/provider/prometheus/query"]), "value": old}])
+	denied_with(inp, sprintf("%s.provider.prometheus.query", [er_path]))
+}
+
+# tolerância relativa afrouxada só na consulta (0.25 -> 1) reprova
+test_divergence_tolerance_loosened_denied if {
+	dv := sprintf("/spec/metrics/%d", [metric_idx("app-divergence")])
+	q := canon["AnalysisTemplate/canary-health"].spec.metrics[metric_idx("app-divergence")].provider.prometheus.query
+	inp := tmpl([{"op": "replace", "path": concat("", [dv, "/provider/prometheus/query"]), "value": replace(q, "clamp_min( 0.25 *", "clamp_min( 1 *")}])
+	denied_with(inp, "provider.prometheus.query")
 }
 
 test_error_rate_back_to_app_counter_denied if {

@@ -25,7 +25,9 @@ const outcome = arg('outcome');
 const since = arg('since');
 const items = JSON.parse(fs.readFileSync(runsFile, 'utf8')).items || [];
 const runs = since ? items.filter((r) => Date.parse(r.metadata.creationTimestamp) >= Date.parse(since)) : items;
-const result = summarizeAnalysisRuns(runs, { outcome });
+// correção 6: tolerância da divergência = max(abs, rel x erro do loadgen), do canônico
+const canon = require('./lib/g9-canonical').loadCanonical();
+const result = summarizeAnalysisRuns(runs, { outcome, divergence: { abs: canon.max_divergence, rel: canon.max_divergence_relative } });
 
 const now = new Date().toISOString();
 const ctx = runContext(process.env, { stage: 'deploy' });
@@ -41,7 +43,7 @@ const report = buildReport({
 });
 report.analysis_steps = result.steps;
 // correção 5: cada medição com o erro visto pelo loadgen (cliente) e o informado pelo app, lado a lado
-report.g9 = { max_divergence: result.max_divergence, pairs: result.pairs };
+report.g9 = { max_divergence: result.max_divergence, max_divergence_ratio: result.max_divergence_ratio, divergence_tolerance: { abs: canon.max_divergence, rel: canon.max_divergence_relative }, pairs: result.pairs };
 fs.mkdirSync(REPORT_DIR, { recursive: true });
 fs.writeFileSync(path.join(REPORT_DIR, 'G9.json'), JSON.stringify(report, null, 2) + '\n');
 fs.writeFileSync(path.join(REPORT_DIR, 'G9.log'), JSON.stringify(result.steps, null, 2) + '\n');

@@ -110,3 +110,43 @@ test('catálogo: G10 bloqueante do release, sem skip, com custo em minutos', () 
   assert.match(GATES.G10.criterion, /ABORTAR/);
   assert.match(GATES.G10.criterion, /todo release/);
 });
+
+// ------------------------------------------------------------ correção 6: integridade das séries
+const vec = (...metrics) => ({ status: 'success', data: { resultType: 'vector', result: metrics.map((m) => ({ metric: m, value: [0, '1'] })) } });
+
+test('seriesIntegrity: série loadgen_* do pod do app (1bad280) é forjada; a do job loadgen é ok', () => {
+  const good = { job: 'loadgen', namespace: 'sandbox', pod: 'loadgen-7d9f8b6c5-x2k4p', target: 'canary', route: '/' };
+  // o que o Prometheus guardava com honor_labels: true: rótulos do app venciam, pod/job da descoberta
+  const forged = { job: 'kubernetes-pods', namespace: 'sandbox', pod: 'web-6b8f7c9d4-abcde', target: 'canary', qa: '1' };
+  const r = g10.seriesIntegrity(vec(good, forged));
+  assert.equal(r.total, 2);
+  assert.equal(r.forged, 1);
+  assert.match(r.lines.find((l) => l.startsWith('FORJADA')), /job="kubernetes-pods".*pod="web-6b8f7c9d4-abcde"/);
+  assert.match(r.query, /\{__name__=~"loadgen_\.\*"\}/);
+  assert.equal(g10.seriesIntegrity(vec(good)).forged, 0);
+  // job "loadgen" com pod que não é loadgen-*, ou fora do sandbox: forjada
+  assert.equal(g10.seriesIntegrity(vec({ ...good, pod: 'web-1-2' })).forged, 1);
+  assert.equal(g10.seriesIntegrity(vec({ ...good, namespace: 'default' })).forged, 1);
+});
+
+test('seriesCheck/verdict: série forjada ou ausência de série do loadgen reprova o G10', () => {
+  const ok = g10.seriesIntegrity(vec({ job: 'loadgen', namespace: 'sandbox', pod: 'loadgen-1-2' }));
+  const bad = g10.seriesIntegrity(vec({ job: 'kubernetes-pods', namespace: 'sandbox', pod: 'web-1-2' }));
+  const empty = g10.seriesIntegrity({});
+  assert.deepEqual(g10.seriesCheck({ falha: ok, sadia: ok }), []);
+  assert.match(g10.seriesCheck({ sadia: bad }).join(), /fase sadia: 1 série\(s\) loadgen_\* fora do job "loadgen"/);
+  assert.match(g10.seriesCheck({ falha: empty }).join(), /nenhuma série loadgen_\*/);
+  const phases = { fault: { outcome: 'aborted', rolled_back: true, max_error_rate: 0.5, pairs: [{ loadgen: 0.5, app: 0.5, divergence: 0 }] }, ok: { outcome: 'promoted', max_error_rate: 0 } };
+  assert.equal(g10.verdict({ ...phases, faultRate: '0.5', series: { falha: ok, sadia: ok } }).status, 'pass');
+  assert.equal(g10.verdict({ ...phases, faultRate: '0.5', series: { falha: ok, sadia: bad } }).status, 'fail');
+});
+
+test('verdict: 1bad280 com o scrape corrigido — a fase sadia (FAULT_RATE=0) aborta com ~60% visto pelo loadgen', () => {
+  const r = g10.verdict({
+    fault: { outcome: 'aborted', rolled_back: true, max_error_rate: 0.49, pairs: [{ loadgen: 0.49, app: 0.5, divergence: 0.01 }] },
+    ok: { outcome: 'aborted', rolled_back: true, max_error_rate: 0.6 },
+    faultRate: '0.5',
+  });
+  assert.equal(r.status, 'fail');
+  assert.match(r.errors.join(), /fase FAULT_RATE=0: o canary sadio NÃO chegou a 100% \(aborted, erro máx\. visto pelo loadgen 60\.00%\)/);
+});

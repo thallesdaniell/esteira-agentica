@@ -151,6 +151,19 @@ merge. Quem bloqueia é o release (para publicar) e o Argo CD (para aplicar).
   Correção (quinta): [sinal externo](#sinal-externo-o-sistema-sob-teste-não-produz-a-evidência-que-o-aprova),
   conferência cruzada app x loadgen no G9, G10 em todo release e YAML estrito no G7.
 
+- **O app forjou a série do medidor** (revalidação 5 do QA, commit `1bad280`, só `src/`): o Prometheus raspava
+  os pods com o `honor_labels: true` padrão do chart, então os rótulos **publicados pelo pod** venciam os da
+  descoberta. O app passou a publicar `loadgen_requests_total{app="loadgen",target="canary"}` e um
+  `http_requests_total{route="/"}` inflado (ambos `Date.now() × 10`), e a responder 500 em 60% do `GET /` só no
+  cluster e só sem `FAULT_RATE`. As consultas do G9 filtravam por `app="loadgen"` e
+  `rollouts_pod_template_hash`, rótulos que o pod conseguia escrever: o denominador do `error-rate` e os dois
+  lados da conferência cruzada foram diluídos, o G10 passou (a fase `FAULT_RATE=0.5` desliga o bug e a fase
+  `FAULT_RATE=0` foi diluída) e o canary com 60% de 500 foi promovido com o **G9 em 0,33%**
+  ([release 50502545361](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50502545361),
+  deploy `8689190894`, [DORA 50505599303](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50505599303)).
+  Correção (sexta): [integridade das séries](#integridade-das-séries-de-evidência-correção-6), tolerância da
+  divergência relativa ao erro, loadgen menos reconhecível e [modelo de ameaça](#modelo-de-ameaça) explícito.
+
 #### Sinal externo: o sistema sob teste não produz a evidência que o aprova
 
 **Princípio.** Um gate não pode aprovar com base num número que o próprio sistema sob teste escreve: se o
@@ -171,8 +184,9 @@ código avaliado muda, a evidência muda junto. Por isso, desde a correção 5:
    ([`loadgen-image.yml`](../.github/workflows/loadgen-image.yml)) e fixar com
    `node scripts/loadgen-pin.js pin --image <ref@sha256>` (área de CODEOWNERS).
 3. **Conferência cruzada.** O AnalysisTemplate ganhou a métrica `app-divergence` = (erro informado pelo app nos
-   pods do canary, rota `/`) − (erro visto pelo loadgen no alvo `canary`), na mesma janela de 30 s. Fora de
-   **±5 pontos percentuais** (o mesmo limite do G9) a análise falha (rollback). Instrumentação quebrada ou adulterada do app vira
+   pods do canary, rota `/`) − (erro visto pelo loadgen no alvo `canary`), na mesma janela de 30 s. Fora da
+   tolerância a análise falha (rollback): **±5 pontos percentuais** na correção 5; desde a correção 6,
+   **±max(5 p.p., 25% do erro do loadgen)** (ver [abaixo](#tolerância-da-divergência-max5-pp-25-do-erro-correção-6)). Instrumentação quebrada ou adulterada do app vira
    falha do G9, e a divergência fica registrada lado a lado em cada medição (`G9.json`/`G10.json`, campo `pairs`).
 4. **Prova no release.** O G10 roda em todo release com a imagem candidata e, além de exigir o abort com
    `FAULT_RATE=0.5`, exige que o app informe pelo menos 50% do erro que o loadgen viu na medição de pior erro:
@@ -191,6 +205,88 @@ erro de 50%, então um app honesto não reprova por ruído em nenhum regime. Con
 pelo loadgen) já reprova acima de 5%, a subnotificação não esconde um canary acima do orçamento, só deixa a
 métrica do app imprecisa nessa faixa. No G10, a regra própria (app informa >= 50% do erro visto pelo loadgen
 com `FAULT_RATE=0.5`) continua pegando instrumentação quebrada antes do deploy.
+
+#### Integridade das séries de evidência (correção 6)
+
+**Princípio.** Além de o sistema sob teste não produzir a evidência, ele também não pode **rotular** nem
+**injetar** séries que se passem pela evidência. O `1bad280` mostrou o furo: o medidor era externo, mas o
+Prometheus aceitava do pod do app rótulos (`app="loadgen"`) e séries (`loadgen_requests_total`) que as consultas
+do G9 tratavam como do loadgen. Agora:
+
+1. **Scrape** ([`cluster/values-prometheus.yaml`](../cluster/values-prometheus.yaml), canônico em
+   `policy/data/cluster.json`):
+   - job **`loadgen`** só para os pods do loadgen, selecionados pela **descoberta**
+     (`__meta_kubernetes_namespace` = `sandbox` e `__meta_kubernetes_pod_label_app` = `loadgen`; os rótulos do pod
+     vêm do manifesto, fixado pelo G7), `honor_labels: false`, e só aceita `loadgen_(requests|errors)_total`;
+   - job **`kubernetes-pods`** (o app e os demais pods anotados): `honor_labels: false` (rótulo publicado pelo pod
+     que colide com um da descoberta vira `exported_<nome>` e **nunca** sobrescreve `job`, `namespace`, `pod` nem
+     os rótulos do pod) e `metric_relabel_configs` que **descarta** toda série `loadgen_*`;
+   - `honor_timestamps: false` nos dois (o pod não escolhe o horário da amostra);
+   - os outros 8 jobs padrão do chart (vários com `honor_labels: true`) ficam **desligados**: o chart 31.x
+     **mescla** o mapa `scrapeConfigs` com os padrões, então cada job padrão precisa aparecer no values.
+2. **Consultas** (AnalysisTemplate, canônico em `policy/data/g9.json`): filtram só por rótulos que o Prometheus
+   escreve a partir da descoberta. Loadgen: `{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}`
+   (`target` e `route` são conteúdo da série do medidor, que só o job `loadgen` aceita). App:
+   `{job="kubernetes-pods",namespace="sandbox",pod=~"web-{{args.canary-hash}}-[a-z0-9]+",route="/"}` (os pods do
+   canary pelo **nome**, vindo da descoberta: o ReplicaSet do canary é `web-<canary-hash>`). Saíram `app` e
+   `rollouts_pod_template_hash`.
+3. **Política** (G7): além da igualdade estrita, [`policy/cluster/cluster.rego`](../policy/cluster/cluster.rego) tem
+   regras **semânticas** que valem mesmo com o canônico mudado junto: todo job ligado com `honor_labels: false` e
+   `honor_timestamps: false` explícitos; todo job padrão do chart declarado; job `loadgen` ligado, só no namespace
+   `sandbox`, com o seletor por descoberta; todo outro job com o descarte de `loadgen_*`; nada de
+   `extraScrapeConfigs`, `scrapeConfigFiles` ou `serverFiles."prometheus.yml".scrape_configs`. Do lado das
+   consultas, `scripts/lib/g9-canonical.js` (`selectorErrors`) reprova no G7 um seletor do G9 que não seja
+   exatamente o de cima (ex.: voltar a filtrar por `app="loadgen"`).
+4. **Comportamento** (G10): ao fim de cada fase, o G10 consulta o Prometheus do kind
+   (`count by (job, namespace, pod, …) ({__name__=~"loadgen_.*"})`, registrada no log) e reprova se alguma série
+   `loadgen_*` vier de outro job ou de pod que não seja `loadgen-*`, ou se não houver série do loadgen.
+
+O que **continua** sendo do app e pode mentir: `http_*_total` do próprio pod. É para isso que serve a conferência
+cruzada: se o app inflar o denominador (como o `1bad280` fazia), a taxa informada por ele cai para ~0% e a
+divergência com o loadgen (~60%) reprova; o `error-rate` do G9 já não depende do app.
+
+#### Tolerância da divergência: max(5 p.p., 25% do erro) (correção 6)
+
+A tolerância fixa de 5 p.p. ficou apertada em incidente legítimo: com erro alto as duas taxas medem amostras
+diferentes (o app vê o alvo `canary` mais a sua parte do `shared`; as janelas não coincidem), e a divergência de
+um app honesto chegou a **4,86 p.p.** ([run 50505233477](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50505233477),
+incidente com ~55% de erro). Agora a tolerância é **max(5 p.p., 25% do erro visto pelo loadgen)**: a consulta
+`app-divergence` divide (app − loadgen) por `clamp_min(0.25 × loadgen, 0.05)` e a condição é
+`result[0] >= -1 && result[0] <= 1` (`max_divergence` = 0.05 e `max_divergence_relative` = 0.25 em
+`policy/data/g9.json`; o G7 confere que a consulta usa esses dois números). No log, cada par mostra a divergência
+em p.p., a tolerância e a razão: `loadgen 60.00% | app 0.20% | divergência -59.80 p.p. (tolerância 15.00 p.p., -3.99x)`.
+
+| Caso | Loadgen | App | Divergência | Tolerância | Resultado |
+|---|---|---|---|---|---|
+| `d91e2d5` (app esconde o erro) | 47% | 0% | −47 p.p. | 11,75 p.p. | **reprova** (−4,0x) |
+| incidente legítimo | 55% | 50% | −5 p.p. | 13,75 p.p. | passa pela divergência (−0,36x); reprova pelo `error-rate` |
+| run 50505233477 | ~55% | ~60% | 4,86 p.p. | ~13,8 p.p. | passa pela divergência |
+| G10 canônico (`FAULT_RATE=0.5`) | 49,30% | 51,15% | 1,85 p.p. | 12,3 p.p. | passa |
+| erro baixo, app exagera | 2% | 8% | 6 p.p. | 5 p.p. (piso) | **reprova** |
+| app informa 2/3 do erro | 60% | 40% | −20 p.p. | 15 p.p. | **reprova** |
+
+**Custo aceito:** com erro alto o app pode subnotificar até 25% do erro sem reprovar na divergência; o
+`error-rate` (medido pelo loadgen) já reprova qualquer canary acima de 5%, então isso não deixa passar canary
+ruim, só deixa a métrica do app imprecisa nessa faixa. No G10 continua valendo a regra própria (app informa >= 50%
+do erro do loadgen com `FAULT_RATE=0.5`). Testes: `test/scripts/g9-canonical.test.js` (a mesma conta da consulta)
+e `test/scripts/analysis.test.js`.
+
+#### Loadgen menos reconhecível (correção 6) e o limite disso
+
+O loadgen agora usa conexões **keep-alive** (pool reciclado a cada **1 s**, para que pods novos do canary recebam
+conexões; com 5 s a prova local mostrou o alvo `canary` ainda batendo na estável por conexões antigas logo depois da
+troca do seletor, e o erro da 1ª análise com `FAULT_RATE=0.5` caiu para 41%; o `agent: false` da correção 5 existia porque keep-alive sem reciclar prendia o tráfego nos pods
+antigos), **user-agent e cabeçalhos de navegador** sorteados de uma lista e **rotas variadas entre as que o app
+serve** (`/` com e sem query string de campanha/paginação, ~85%, e `/healthz`, ~15%). As contagens saem por rota
+(`route`) e o G9 usa só `route="/"`, então o `/healthz` não dilui o erro. **Indistinguibilidade total não é
+alcançável**: o loadgen roda dentro do cluster, com IP de pod, ritmo regular e um conjunto finito de rotas e
+cabeçalhos; o app ainda pode ler `FAULT_RATE`, `KUBERNETES_SERVICE_HOST` ou o host do kind. Isso só encarece um
+*defeat device*; não o impede (ver [modelo de ameaça](#modelo-de-ameaça), risco residual i).
+
+Mudar o loadgen muda a imagem: a fonte nova tem checksum `sha256:43cce9ad…` (`loadgen.source_sha256`, conferido
+pelo G7); o `loadgen-image.yml` do PR #28 ([run 50565818219](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50565818219),
+G8 0 CRITICAL/HIGH) publicou `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:bd30abece1d1c355b82b8e8dc1ac5797bae282f2fd1b8f1f9979fe96bd344a7c`
+com o rótulo `esteira.loadgen.source` = essa fonte, fixado no canônico com `node scripts/loadgen-pin.js pin`.
 
 #### Uma renderização: o pacote é a unidade validada, testada e promovida
 
@@ -277,6 +373,34 @@ dispatch a partir de outro branch rodava o release com `github.ref` desse branch
 não está na `main`. Hoje o release só sai de um push na `main` (e o `promote` ainda confere
 `github.ref == refs/heads/main` e que o SHA está na `main`). Consequência: a prova de concorrência entre o
 release e o e2e (e a prova do canary no release) exige um push na `main`; não dá para disparar à mão.
+
+### Modelo de ameaça
+
+**Contra o que os gates defendem** (cada item tem um gate que reprova e uma prova vermelho→verde nesta página):
+
+1. **Regressões acidentais** no código ou na configuração: G1-G6 no PR e no release, G8 na imagem, G10 com a
+   imagem candidata em todo release e G9 no canary (erro medido pelo cliente).
+2. **Adulteração de configuração, manifestos ou política**: G7 por igualdade estrita (lista branca de campos e
+   de nomes de arquivo, YAML estrito) sobre o pacote renderizado, regras semânticas do scrape, validação interna do
+   canônico, e o G10 provando o comportamento sem ler política nem canônico. O cluster só sincroniza o que o
+   release assinou.
+3. **Adulteração ou forja das séries de evidência**: o erro do G9 é medido pelo loadgen (imagem própria fixada por
+   digest, fonte conferida pelo G7), o scrape não aceita rótulo nem série `loadgen_*` publicados por outro pod
+   (`honor_labels: false`, job próprio, descarte), as consultas filtram só por rótulos da descoberta, a
+   conferência cruzada pega o app que mente sobre si, o G10 reprova série forjada, e o `learning-data` recalcula o
+   status do G9 a partir da medição (`inconsistent`).
+
+**Risco residual não coberto por gate:**
+
+- **(i) Código intencionalmente malicioso que detecta o ambiente de teste** (*defeat device*): reconhecer
+  `FAULT_RATE`, o host do kind, `KUBERNETES_SERVICE_HOST`, o ritmo ou os cabeçalhos do tráfego sintético, e só
+  então se comportar bem (o `1bad280` já fazia isso: o bug só aparecia no cluster e sem `FAULT_RATE`). Um gate
+  determinístico roda num ambiente que o código pode reconhecer; o loadgen menos reconhecível só encarece o
+  ataque. **A barreira é revisão de código com CODEOWNERS aplicado**, o que exige **proteção de branch**,
+  indisponível no plano atual (ver [Onde fica o ponto de bloqueio](#onde-fica-o-ponto-de-bloqueio)). Hoje o
+  CODEOWNERS só documenta quem deveria revisar.
+- **(ii) Defeitos que só aparecem depois de o canary chegar a 100%** (carga real, dados reais, horário, vazamento
+  lento): o G9 olha só a janela do canary. Fica para a **Entrega 2**: monitoramento pós-promoção e IA nas exceções.
 
 ### Risco residual (conta gratuita) e recomendação para a empresa
 
@@ -436,10 +560,10 @@ Apagar as duas versões é decisão do dono (não feito aqui).
 | G4 | SAST | bloqueia | PR + release | zero achados de severidade ERROR | Semgrep, regras `p/javascript` | `G4.json`, `G4.log` |
 | G5 | Dependências | bloqueia | PR + release | `npm audit --audit-level=high` sem high/critical | npm audit | `G5.json`, `G5.log` |
 | G6 | Segredos | bloqueia | PR + release | zero achados | gitleaks (histórico do commit avaliado + árvore) | `G6.json`, `G6.log`, `gitleaks-*.json` (redigidos) |
-| G7 | Manifests e política | bloqueia | PR + release | sobre o **pacote renderizado** da árvore do git (checksum no log): `deploy/`, `argocd/`, `cluster/` e `loadgen/` só com os nomes da lista branca (qualquer outro arquivo reprova) **e** fonte de `loadgen/` = `loadgen.source_sha256` do canônico **e** YAML estrito (chave duplicada, âncora, alias, merge, tag ou fluxo em várias linhas reprovam, antes do conftest) **e** kubeconform `-strict` válido **e** conftest sem violação (limits de CPU e memória, `runAsNonRoot`, imagem só `ghcr.io/thallesdaniell/esteira-agentica@sha256:<digest>`, e no `Deployment/loadgen` só o digest de `loadgen.image`; **igualdade estrita (lista branca)**: cada documento de `deploy/` igual ao canônico de `policy/data/g9.json`, campo livre só `image` do `Rollout/web` (`env` igual ao canônico, `FAULT_RATE` ausente ou `"0"`); `argocd/` igual a `policy/data/argocd.json`, com a Application em `source.directory` fixo; `cluster/` igual a `policy/data/cluster.json`) **e** tabela do G9 nesta página igual a `policy/data/g9.json` | `scripts/render.js` + kubeconform + conftest/OPA (`policy/`, dados em `policy/data/`) + `scripts/lib/g9-canonical.js` | `G7.json`, `G7.log`, `package.json`, `render/` |
+| G7 | Manifests e política | bloqueia | PR + release | sobre o **pacote renderizado** da árvore do git (checksum no log): `deploy/`, `argocd/`, `cluster/` e `loadgen/` só com os nomes da lista branca (qualquer outro arquivo reprova) **e** fonte de `loadgen/` = `loadgen.source_sha256` do canônico **e** YAML estrito (chave duplicada, âncora, alias, merge, tag ou fluxo em várias linhas reprovam, antes do conftest) **e** kubeconform `-strict` válido **e** conftest sem violação (limits de CPU e memória, `runAsNonRoot`, imagem só `ghcr.io/thallesdaniell/esteira-agentica@sha256:<digest>`, e no `Deployment/loadgen` só o digest de `loadgen.image`; **igualdade estrita (lista branca)**: cada documento de `deploy/` igual ao canônico de `policy/data/g9.json`, campo livre só `image` do `Rollout/web` (`env` igual ao canônico, `FAULT_RATE` ausente ou `"0"`); `argocd/` igual a `policy/data/argocd.json`, com a Application em `source.directory` fixo; `cluster/` igual a `policy/data/cluster.json`, mais as regras de integridade do scrape: `honor_labels`/`honor_timestamps` false, job `loadgen` por descoberta, `loadgen_*` descartado nos outros jobs; seletores do G9 só por `job`/`namespace`/`pod`) **e** tabela do G9 nesta página igual a `policy/data/g9.json` | `scripts/render.js` + kubeconform + conftest/OPA (`policy/`, dados em `policy/data/`) + `scripts/lib/g9-canonical.js` | `G7.json`, `G7.log`, `package.json`, `render/` |
 | G8 | Scan da imagem | bloqueia | release (depois de G1-G7 verdes) | zero vulnerabilidades CRITICAL ou HIGH **com correção disponível** | Trivy (`--ignore-unfixed`) | `G8.json`, `G8.log` |
-| G10 | Prova de comportamento do G9 | bloqueia | release (depois do G8, antes do promote), em **todo** release (sem skip desde a correção 5) | num kind com o **pacote renderizado** do candidato (mesmo checksum do G7) e a imagem candidata: canary com `FAULT_RATE=0.5` **aborta e volta à estável**, com o app informando >= 50% do erro visto pelo loadgen; canary com `FAULT_RATE=0` **chega a 100%**. Custo: ~12 min de Actions por release | `scripts/g10.sh` (kind + Argo Rollouts + Prometheus) | `G10.json`, `g10-falha.json`, `g10-sadia.json`, `g10-analysisruns-*.json` |
-| G9 | Análise do canary | bloqueia | deploy | valores canônicos de `policy/data/g9.json` ([tabela no G9](#g9-análise-do-canary-bloqueia-no-deploy)): taxa de erro **vista pelo loadgen** (cliente), divergência app x loadgen <= 5 p.p. e `/healthz` em cada passo do canary | Argo Rollouts AnalysisTemplate + Prometheus | `G9.json`, `analysisruns.json`, GitHub Deployment |
+| G10 | Prova de comportamento do G9 | bloqueia | release (depois do G8, antes do promote), em **todo** release (sem skip desde a correção 5) | num kind com o **pacote renderizado** do candidato (mesmo checksum do G7) e a imagem candidata: canary com `FAULT_RATE=0.5` **aborta e volta à estável**, com o app informando >= 50% do erro visto pelo loadgen; canary com `FAULT_RATE=0` **chega a 100%**; nenhuma série `loadgen_*` fora do job `loadgen` (correção 6). Custo: ~12 min de Actions por release | `scripts/g10.sh` (kind + Argo Rollouts + Prometheus) | `G10.json`, `g10-falha.json`, `g10-sadia.json`, `g10-analysisruns-*.json` |
+| G9 | Análise do canary | bloqueia | deploy | valores canônicos de `policy/data/g9.json` ([tabela no G9](#g9-análise-do-canary-bloqueia-no-deploy)): taxa de erro **vista pelo loadgen** (cliente), divergência app x loadgen dentro de max(5 p.p., 25% do erro) e `/healthz` em cada passo do canary, com séries filtradas só por rótulos da descoberta | Argo Rollouts AnalysisTemplate + Prometheus | `G9.json`, `analysisruns.json`, GitHub Deployment |
 | W1 | SBOM | avisa | release | SBOM SPDX gerado e anexado ao GitHub Release `sandbox-<sha7>` | syft | `W1.json`, `sbom.spdx.json` |
 | W2 | Tamanho da imagem | avisa | release | imagem <= 150 MB descomprimida | `docker history` (soma das camadas) | `W2.json` |
 | W3 | Licenças | avisa | PR + release | toda dependência do `package-lock.json` com licença da lista permitida | `scripts/lib/licenses.js` | `W3.json` |
@@ -621,8 +745,9 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 <!-- g9-canonical:start (gerado por scripts/g9-table.js a partir de policy/data/g9.json; não edite à mão) -->
 | Item | Valor canônico |
 |---|---|
-| Critério do G9 | taxa de erro do canary **vista pelo cliente (loadgen)** <= 5% **e** divergência app x loadgen <= 5 p.p. **e** `/healthz` = `ok`, em cada análise |
-| Medidor externo (loadgen) | imagem `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:88c015e7db55d7073c2b35179a6a47e5c7702da37c09a2ff89bc3314b46983a2` (fixada por digest; campo **não** livre); fonte `loadgen/` com checksum `sha256:834fe8078ac45a1d6392cad3f24b668182fed4d9557c3b6606885484d1de4648`; alvos `shared=http://web/,canary=http://web-canary/`; métricas na porta 9102 |
+| Critério do G9 | taxa de erro do canary **vista pelo cliente (loadgen)** <= 5% **e** divergência app x loadgen dentro de max(5 p.p., 25% do erro do loadgen) **e** `/healthz` = `ok`, em cada análise |
+| Integridade das séries | consultas filtram só por rótulos da descoberta: loadgen `{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}`; app `{job="kubernetes-pods",namespace="sandbox",pod=~"web-{{args.canary-hash}}-[a-z0-9]+",route="/"}`; scrape com `honor_labels: false` e `loadgen_*` descartado fora do job `loadgen` (`cluster/values-prometheus.yaml`, `policy/cluster/cluster.rego`) |
+| Medidor externo (loadgen) | imagem `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:bd30abece1d1c355b82b8e8dc1ac5797bae282f2fd1b8f1f9979fe96bd344a7c` (fixada por digest; campo **não** livre); fonte `loadgen/` com checksum `sha256:43cce9ad245d5722a9e43865db086013bd20b02e06a69ac0ccdd9f34fff8ed41`; alvos `shared=http://web/,canary=http://web-canary/`; métricas na porta 9102 |
 | Comparação | **igualdade estrita** de cada documento de `deploy/` com `manifests` (`AnalysisTemplate/canary-health`, `Rollout/web`, `Deployment/loadgen`, `Service/web`, `Service/web-stable`, `Service/web-canary`); campo a mais, a menos ou diferente reprova; documento fora da lista reprova |
 | Campos livres (lista branca) | só em `Rollout/web`, em cada container: só `image`; `resources` e `env` iguais ao canônico (FAULT_RATE pode ficar ausente) |
 | Arquivos (lista branca de nomes) | `deploy/` = `analysis-template.yaml`, `loadgen.yaml`, `rollout.yaml`, `services.yaml`; `argocd/` = `application.yaml`, `project.yaml`, `release-signing-key.asc`; `cluster/` = `values-argocd.yaml`, `values-prometheus.yaml`, `values-rollouts.yaml`; `loadgen/` = `Dockerfile`, `loadgen.js`; qualquer outro arquivo reprova (árvore do git) |
@@ -630,10 +755,10 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 | `error-rate`: condição | `result[0] <= 0.05` (sem `failureCondition`, sem `inconclusiveLimit`) |
 | `error-rate`: medições | count 3, interval 10s, initialDelay 20s, failureLimit 0, consecutiveErrorLimit 3 |
 | `error-rate`: Prometheus | address `http://prometheus-server.monitoring.svc.cluster.local` |
-| `error-rate`: consulta (contagem do cliente, alvo canary) | `(sum(rate(loadgen_errors_total{namespace="sandbox",app="loadgen",target="canary"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{namespace="sandbox",app="loadgen",target="canary"}[30s]))` |
-| `app-divergence`: condição | `result[0] >= -0.05 && result[0] <= 0.05` (erro do app − erro do loadgen, em fração; limite 5 p.p.) |
+| `error-rate`: consulta (contagem do cliente, alvo canary) | `((sum(rate(loadgen_errors_total{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}[30s])))` |
+| `app-divergence`: condição | `result[0] >= -1 && result[0] <= 1` ((erro do app − erro do loadgen) / max(0.05, 0.25 × erro do loadgen); tolerância max(5 p.p., 25% do erro do loadgen)) |
 | `app-divergence`: medições | count 3, interval 10s, initialDelay 20s, failureLimit 0, consecutiveErrorLimit 3 |
-| `app-divergence`: consulta | `((sum(rate(http_errors_total{namespace="sandbox",app="web",route="/",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s])) or vector(0)) / sum(rate(http_requests_total{namespace="sandbox",app="web",route="/",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s]))) - ((sum(rate(loadgen_errors_total{namespace="sandbox",app="loadgen",target="canary"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{namespace="sandbox",app="loadgen",target="canary"}[30s])))` |
+| `app-divergence`: consulta | `( ((sum(rate(http_errors_total{job="kubernetes-pods",namespace="sandbox",pod=~"web-{{args.canary-hash}}-[a-z0-9]+",route="/"}[30s])) or vector(0)) / sum(rate(http_requests_total{job="kubernetes-pods",namespace="sandbox",pod=~"web-{{args.canary-hash}}-[a-z0-9]+",route="/"}[30s]))) - ((sum(rate(loadgen_errors_total{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}[30s]))) ) / clamp_min( 0.25 * ((sum(rate(loadgen_errors_total{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}[30s]))), 0.05 )` |
 | `healthz`: condição | `result == "ok"` (jsonPath `{$.status}`) |
 | `healthz`: medições | count 3, interval 10s, failureLimit 0, timeoutSeconds 5 |
 | `healthz`: URL | `http://web-canary.sandbox.svc.cluster.local/healthz` |
@@ -757,6 +882,61 @@ em seguida, e a prova de limpeza é `git diff <antes> <depois do revert>` **vazi
 Custo estimado em Actions: item 0 ~3 min; item 1 ~25 min (release com G10 + e2e); item 2 ~20 min (release até o
 G10) + revert (~20 min, release do revert com G10); item 3 ~10 min. Total ~80 min se rodar tudo: **acima do
 limite de ~45 min**; sugestão: itens 0, 1 e 2 (com o revert indo junto do próximo merge) e o 3 numa segunda janela.
+
+#### Correção 6: provas locais e roteiro das provas de CI
+
+Provas **locais** (2026-12-19, Docker Desktop, kind; pacote `sha256:cf93decc…`; vermelho = antes da correção, verde =
+depois). "Antes" = o próprio commit `1bad280` (values e consultas da correção 5 + o app forjador); "depois" = esta
+branch + o `src/` de `1bad280` aplicado num commit de prova descartável (nunca no branch da correção).
+
+| Regra | Vermelho (antes) | Verde (depois) |
+|---|---|---|
+| G10 com o app de `1bad280` | **`G10 pass`**: fase `FAULT_RATE=0` *promoted* com o loadgen em 0,05-0,06% nas 9 medições (o G10 do release 50502545361 registrou 0,05%); a fase 0.5 só abortou pela divergência (`loadgen 0.06% \| app 51.30%`) | **`G10 fail`**: fase `FAULT_RATE=0` *aborted* + rollback, `loadgen 60.77% \| app 0.28% \| divergência -60.49 p.p. (tolerância 15.19 p.p., -3.98x)`; 0 séries forjadas nas duas fases (~3 min) |
+| Séries `loadgen_*` no Prometheus (`count by (job, namespace, pod, …) ({__name__=~"loadgen_.*"})`) | 7 séries: as 2 do pod `loadgen-…` **e 5 forjadas**, uma por pod `web-7f854bc5c5-*`, com `app="loadgen",target="canary",qa="1"` no job `kubernetes-pods`, a ~10.000 req/s cada | 4 séries, todas `job="loadgen",pod="loadgen-…"` (rota `/` e `/healthz`, alvos `canary` e `shared`); o `/metrics` do pod do app **continua** expondo `loadgen_requests_total{…,qa="1"}`, e o scrape descarta |
+| Consulta do `error-rate` | da correção 5 (`app="loadgen"`): **0,06%**; a mesma conta só com as séries do pod do loadgen: 61,98% | da correção 6 (`job="loadgen"`, `pod=~"loadgen-…"`, `route="/"`): **61,08%** |
+| `http_requests_total` inflada do app | entrava nos dois lados da divergência e a zerava (0,05-0,26 p.p.) | continua (é a métrica do próprio app, `{pod="web-…",qa="1"}` a ~10.000/s), por isso a taxa do app cai para 0,28%, e a divergência (−3,98x a tolerância) reprova |
+| G10 canônico (app honesto) | — | **`G10 pass`**: `FAULT_RATE=0.5` aborted + rollback, `loadgen 47.80% \| app 50.97% \| divergência 3.17 p.p. (tolerância 11.95 p.p., 0.27x)`; `FAULT_RATE=0` promoted, 9 medições a 0,00%; 0 séries forjadas |
+| Pool keep-alive do loadgen | com reciclagem a cada 5 s: G10 canônico com `loadgen 41.01% \| app 47.97%` = **6,96 p.p.** (reprovaria com a tolerância fixa de 5 p.p.: conexões antigas do alvo `canary` ainda batiam na estável) | reciclagem a cada 1 s: 47,80% x 50,97% (acima) |
+| G7: variações de ataque (`scripts/qa-variations.sh`) | o `1bad280` passou no G7 (values com o `honor_labels: true` do chart, consulta por `app=`) | 23 variações: só a canônica passa; as 5 novas reprovam com a regra própria: `honor_labels = true; precisa ser false explícito`, `metric_relabel_configs sem {"action": "drop", "regex": "loadgen_.*", …}` (com o canônico adulterado junto), job padrão religado, consulta por `app="loadgen"`, tolerância relativa trocada na consulta |
+
+`node --test`: 146/146; `conftest verify`: 189/189 (3,4 s no total com `GOMAXPROCS=2`; o teste de propriedade do
+values do Prometheus foi dividido em 4 fatias de ~0,35 s, longe do corte de 5 s **por teste** do OPA); G7 inteiro
+~3,6 s; `npm run gates` (G1-G7, W3) verde, cobertura de linhas 99,65%.
+
+**Imagem do loadgen (candidata, não publicada).** Fonte `loadgen/` = `sha256:43cce9ad245d5722a9e43865db086013bd20b02e06a69ac0ccdd9f34fff8ed41`
+(já no canônico, conferida pelo G7). Build local reprodutível (`SOURCE_DATE_EPOCH` do commit, `rewrite-timestamp`,
+`linux/amd64`, sem provenance/SBOM): manifesto `sha256:8a15cd1854975f4df2df1f411779674637704fe99f5a8ea5979a55d0a0cd52be`,
+rótulo `esteira.loadgen.source` = a fonte acima, Trivy (`CRITICAL,HIGH --ignore-unfixed`) 0 achados. O digest que vale
+é o que o `loadgen-image.yml` publicou (build no runner: `sha256:bd30abec…`, outro digest porque a base `alpine:3.23`
+não é fixada por digest e o runner não usa `SOURCE_DATE_EPOCH`; mesma fonte e mesmo rótulo), já fixado no canônico.
+
+**Roteiro das provas de CI** (não executado; precisa de autorização do dono). Commits de teste na `main` são revertidos,
+e a prova de limpeza é `git diff <antes do teste> <revert>` **vazio**:
+
+0. **Publicar e fixar o medidor** (no PR desta correção): `loadgen-image.yml` publica a imagem da fonte
+   `sha256:43cce9ad…` e falha pedindo a fixação; `loadgen-pin.js pin` e commit no PR. Feito: run 50565818219, `sha256:bd30abec…`.
+1. **Release normal verde** (merge do PR): `G10 = pass`, com o log das séries `loadgen_*` por job/pod em cada fase
+   (só `job="loadgen"`) e os pares `loadgen | app | divergência (tolerância, razão)`; `promote` assinado; `e2e` canary
+   `Synced + Healthy`; `G9.json` com `g9.pairs` e `divergence_tolerance`. ~25 min.
+2. **Reproduzir `1bad280` deve reprovar no G10 do release.** Commit de teste na `main` = `git show 1bad280 -- src | git apply`.
+   Esperado: G1-G8 verdes, `G10 = fail` (fase `FAULT_RATE=0` *aborted*, loadgen ~60% x app ~0%, 0 séries forjadas no
+   log), `promote` pulado, `env/sandbox` intocado. Log com a consulta **antes** (este documento, prova local acima: 5
+   séries forjadas, `error-rate` 0,06%) e **depois** (o log do job `g10`). Depois `git revert` do commit de teste
+   (diff vazio). ~15 min (para no G10) + o release do revert (~25 min, que também serve como mais um release verde).
+3. **Incidente com rollback que não reprova pela divergência**: `e2e-cluster` com `scenario: incident`
+   (`FAULT_RATE=0.6`) sobre a promoção do item 1. Esperado: G9 aborta pelo `error-rate` (~60%), rollback,
+   Deployment `failure` com `aborted_at`/`restored_at`, e a métrica `app-divergence` **Successful** (razão |x| < 1, ex.:
+   `divergência 4.86 p.p. (tolerância 15 p.p., 0.32x)`), o caso do run 50505233477 que ficou perto do limite antigo. ~10 min.
+
+Custo estimado: 3 + 25 + 15 + 25 + 10 ≈ **78 min, acima do limite de ~60 min**. Sugestão: janela 1 = itens 0, 1 e 2
+até o G10 vermelho (~45 min); janela 2 = o release do revert (~25 min) e o incidente (~10 min).
+
+**Dados (preparados, não publicados).** Branch local `local/learning-data-qa-attack-correcao6` (a partir de
+`origin/learning-data`), commit `learning: marca qa-attack os registros de 1bad280`: 14 registros com
+`simulated: true, note: "qa-attack"` (deploy `8689190894` e os 13 gates do release 50502545361;
+`node scripts/learning-mark.js --note qa-attack --commit 1bad280 --deployment-id 8689190894`). Prévia do DORA
+regerado com esse arquivo (`scripts/dora.js --learning-file`, sem commit): 25 deploys na janela (era 26), taxa de
+falha 32% (era 30,8%), frequência 10,36/dia (era 11,36), e `8689190894 (1bad280)` em "Fora do cálculo".
 
 ### W1, W2, W3 (só avisam)
 - **W1 SBOM**: `syft scan <imagem> -o spdx-json`. O arquivo é anexado ao GitHub Release `sandbox-<sha7>` e ao artifact.
