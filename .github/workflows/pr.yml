@@ -33,13 +33,14 @@ jobs:
     timeout-minutes: 5
     continue-on-error: true
     env:
-      EVENTS_URL: ${{ vars.EVENTS_URL }}
       EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
       GATE_PR: ${{ github.event.pull_request.number }}
       GATE_COMMIT: ${{ github.event.pull_request.head.sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+      - name: URL da base de eventos (events/config/events-url.txt; placeholder → pula o envio com aviso)
+        run: bash scripts/events-url.sh --github-env
       - uses: actions/setup-node@v7
         with:
           node-version: 22

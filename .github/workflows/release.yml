@@ -139,6 +139,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: URL da base de eventos (events/config/events-url.txt; placeholder → pula o envio com aviso)
+        run: bash scripts/events-url.sh --github-env
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -175,7 +177,6 @@ jobs:
         if: steps.promote.outputs.changed == 'true'
         continue-on-error: true
         env:
-          EVENTS_URL: ${{ vars.EVENTS_URL }}
           EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
           DEPLOY_SHA: ${{ steps.promote.outputs.deploy_sha }}
           IMAGE_REF: ${{ needs.image.outputs.image }}
@@ -214,11 +215,12 @@ jobs:
     timeout-minutes: 5
     continue-on-error: true
     env:
-      EVENTS_URL: ${{ vars.EVENTS_URL }}
       EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+      - name: URL da base de eventos (events/config/events-url.txt; placeholder → pula o envio com aviso)
+        run: bash scripts/events-url.sh --github-env
       - uses: actions/setup-node@v7
         with:
           node-version: 22

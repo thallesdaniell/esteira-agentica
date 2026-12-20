@@ -20,6 +20,7 @@ const SECRETS = {
   DASHBOARD_PASSWORD: 'senha $(nao-expande) SEGREDO-ddd444',
 };
 const DB_ID = '11111111-2222-3333-4444-555555555555';
+const GOOD_URL = 'https://esteira-events.conta.workers.dev'; // name do wrangler.toml + subdomínio do SUB_OK
 
 // wrangler falso: registra argv (uma linha por chamada) e o stdin de `secret put` em arquivos
 // separados; `d1 list --json` lê o estado de d1.json; `d1 create` grava nele.
@@ -49,7 +50,7 @@ const SUB_OK = JSON.stringify({ success: true, errors: [], result: { subdomain: 
 const SUB_MISSING = JSON.stringify({ success: false, errors: [{ code: 10007, message: 'workers.api.error.not_found' }], result: null });
 const SUB_AUTH = JSON.stringify({ success: false, errors: [{ code: 10000, message: 'Authentication error' }], result: null });
 
-function setup({ dbs = [], env = {}, subdomain = SUB_OK } = {}) {
+function setup({ dbs = [], env = {}, subdomain = SUB_OK, urlFile = `# comentário\n${GOOD_URL}\n` } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'events-deploy-'));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
@@ -57,6 +58,7 @@ function setup({ dbs = [], env = {}, subdomain = SUB_OK } = {}) {
   fs.writeFileSync(path.join(bin, 'curl'), FAKE_CURL, { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'd1.json'), JSON.stringify(dbs));
   fs.copyFileSync(path.join(root, 'events/wrangler.toml'), path.join(dir, 'wrangler.toml'));
+  fs.writeFileSync(path.join(dir, 'events-url.txt'), urlFile);
   const summary = path.join(dir, 'summary.md');
   const res = spawnSync('bash', [script], {
     cwd: dir,
@@ -67,6 +69,7 @@ function setup({ dbs = [], env = {}, subdomain = SUB_OK } = {}) {
       FAKE_DIR: dir,
       FAKE_SUBDOMAIN_RESPONSE: subdomain,
       WRANGLER: path.join(bin, 'wrangler'),
+      EVENTS_URL_FILE: path.join(dir, 'events-url.txt'),
       GITHUB_ACTIONS: 'true',
       GITHUB_STEP_SUMMARY: summary,
       ...SECRETS,
@@ -162,4 +165,33 @@ test('deploy.sh: mascara os 4 valores no Actions e não usa set -x', () => {
   const r = setup({ dbs: [{ uuid: DB_ID, name: 'esteira-events' }] });
   for (const value of Object.values(SECRETS)) assert.ok(r.out.includes(`::add-mask::${value}`));
   assert.doesNotMatch(fs.readFileSync(script, 'utf8'), /^\s*set -[a-z]*x/m);
+});
+
+test('deploy.sh: URL do arquivo coincide com a API → segue e diz que confere', () => {
+  const r = setup({ dbs: [{ uuid: DB_ID, name: 'esteira-events' }] });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /URL da base confere com o arquivo: https:\/\/esteira-events\.conta\.workers\.dev/);
+  assert.doesNotMatch(r.out + r.summary, /gh variable set/);
+});
+
+test('deploy.sh: URL do arquivo diverge da API → ::error:: antes de tocar no D1 e no Worker', () => {
+  const r = setup({ urlFile: 'https://esteira-events.outra-conta.workers.dev\n' });
+  assert.equal(r.status, 1);
+  assert.match(r.out, /::error title=events-deploy::events\/config\/events-url\.txt diz https:\/\/esteira-events\.outra-conta\.workers\.dev, mas este deploy publica em https:\/\/esteira-events\.conta\.workers\.dev/);
+  assert.equal(r.calls.length, 0);
+  assertNoSecretInLog(r);
+});
+
+test('deploy.sh: arquivo ainda placeholder → ::error:: dizendo a linha exata a commitar', () => {
+  const r = setup({ urlFile: fs.readFileSync(path.join(root, 'events/config/events-url.txt'), 'utf8') });
+  assert.equal(r.status, 1);
+  assert.match(r.out, /::error title=events-deploy::events\/config\/events-url\.txt ainda é placeholder\. Troque a última linha por https:\/\/esteira-events\.conta\.workers\.dev e commite/);
+  assert.equal(r.calls.length, 0);
+});
+
+test('deploy.sh: URL inválida no arquivo → ::error:: com a URL esperada', () => {
+  const r = setup({ urlFile: 'http://esteira-events.conta.workers.dev\n' });
+  assert.equal(r.status, 1);
+  assert.match(r.out, /URL inválida\. Use https:\/\/esteira-events\.conta\.workers\.dev/);
+  assert.equal(r.calls.length, 0);
 });

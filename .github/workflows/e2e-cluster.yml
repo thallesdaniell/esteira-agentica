@@ -34,7 +34,7 @@ on:
         type: boolean
         default: true
       verify_events:
-        description: conferir na base publicada que o canary/rollback chegou pelo runner E pelo Argo Rollouts notifications e que a duplicata foi ignorada (canary/incident; precisa de EVENTS_URL/EVENTS_TOKEN)
+        description: conferir na base publicada que o canary/rollback chegou pelo runner E pelo Argo Rollouts notifications e que a duplicata foi ignorada (canary/incident; precisa da URL em events/config/events-url.txt e do secret EVENTS_TOKEN)
         type: boolean
         default: false
   workflow_call:
@@ -83,6 +83,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: URL da base de eventos (events/config/events-url.txt; placeholder → pula o envio com aviso)
+        run: bash scripts/events-url.sh --github-env
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -102,16 +104,14 @@ jobs:
           FAULT_RATE: ${{ inputs.fault_rate || '0.6' }}
           RECORD: ${{ (inputs.record && contains(fromJSON('["canary","incident"]'), inputs.scenario || 'smoke')) && '1' || '0' }}
           # base de eventos (docs/events.md): e2e + Argo Rollouts notifications (token vira Secret só no kind)
-          EVENTS_URL: ${{ vars.EVENTS_URL }}
           EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
           EVENTS_WORKFLOW: ${{ inputs.caller != '' && format('{0}.yml', inputs.caller) || 'e2e-cluster.yml' }}
         run: scripts/e2e.sh
       # Só no dispatch manual com verify_events: falha (vermelho) se as duas fontes não forem confirmadas.
       # Não é gate: o release não passa este input e nunca roda este passo.
       - name: Verificar a base de eventos (runner + Argo Rollouts notifications)
-        if: always() && inputs.verify_events && steps.e2e.outputs.deploy_id != ''
+        if: always() && inputs.verify_events && steps.e2e.outputs.deploy_id != '' && env.EVENTS_URL != ''
         env:
-          EVENTS_URL: ${{ vars.EVENTS_URL }}
           EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
         run: node scripts/verify-events.js --deploy-id "${{ steps.e2e.outputs.deploy_id }}" --scenario "${{ inputs.scenario }}" --timeout-s 180
       - uses: actions/upload-artifact@v7
@@ -138,11 +138,12 @@ jobs:
     timeout-minutes: 5
     continue-on-error: true
     env:
-      EVENTS_URL: ${{ vars.EVENTS_URL }}
       EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+      - name: URL da base de eventos (events/config/events-url.txt; placeholder → pula o envio com aviso)
+        run: bash scripts/events-url.sh --github-env
       - uses: actions/setup-node@v7
         with:
           node-version: 22

@@ -8,7 +8,8 @@
 #   DASHBOARD_PASSWORD     senha do dashboard (AUTH_MODE = "password")
 #
 # Passos, todos idempotentes:
-#   1. confere os 4 secrets e o subdomínio workers.dev da conta (GET /workers/subdomain);
+#   1. confere os 4 secrets, o subdomínio workers.dev da conta (GET /workers/subdomain) e
+#      se events/config/events-url.txt é exatamente https://<name>.<subdomínio>.workers.dev;
 #   2. acha o D1 "esteira-events" por nome (wrangler d1 list --json) e cria se faltar;
 #      grava o id no wrangler.toml da cópia de trabalho (não é commitado);
 #   3. aplica as migrações no D1 remoto;
@@ -17,12 +18,14 @@
 #
 # Os valores dos secrets nunca vão para argv nem para o log: sem set -x, entrada por
 # stdin (printf é builtin), token da API para o curl por stdin (-K -), e ::add-mask::
-# no Actions. Opções de teste: WRANGLER (comando do wrangler), CF_API_BASE, D1_NAME.
+# no Actions. Opções de teste: WRANGLER (comando do wrangler), CF_API_BASE, D1_NAME,
+# EVENTS_URL_FILE (arquivo da URL; ver scripts/events-url.sh).
 set -euo pipefail
 set +x
 
 D1_NAME="${D1_NAME:-esteira-events}"
 CF_API_BASE="${CF_API_BASE:-https://api.cloudflare.com/client/v4}"
+EVENTS_URL_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/events-url.sh"
 read -r -a WRANGLER_CMD <<< "${WRANGLER:-npx --no-install wrangler}"
 
 log() { printf 'deploy: %s\n' "$*"; }
@@ -61,11 +64,27 @@ sub_status="$(SUB_JSON="$sub_json" node -e '
   else console.log("error " + (codes.join(",") || "sem-codigo"));
 ')"
 case "$sub_status" in
-  ok\ *) log "subdomínio workers.dev: ${sub_status#ok }" ;;
+  ok\ *) subdomain="${sub_status#ok }"; log "subdomínio workers.dev: $subdomain" ;;
   missing) fail "a conta não tem subdomínio workers.dev. Abra uma vez Workers & Pages no painel (https://dash.cloudflare.com/ → Workers & Pages) para registrar o subdomínio e rode o workflow de novo." ;;
   auth\ *) fail "o token da Cloudflare foi recusado ao ler o subdomínio workers.dev (códigos ${sub_status#auth }). Confira CLOUDFLARE_API_TOKEN (Workers Scripts: Edit, D1: Edit) e CLOUDFLARE_ACCOUNT_ID." ;;
   *) fail "resposta inesperada ao ler o subdomínio workers.dev (${sub_status})." ;;
 esac
+
+# 1c. A URL versionada (events/config/events-url.txt, lida pelos workflows que enviam
+# eventos) tem de ser exatamente a que este deploy vai publicar: senão o Worker sobe num
+# lugar e os eventos vão para outro.
+worker_name="$(sed -n 's/^name *= *"\(.*\)"/\1/p' wrangler.toml | head -1)"
+[[ -n "$worker_name" ]] || fail "não achei name = \"...\" no wrangler.toml."
+expected_url="https://${worker_name}.${subdomain}.workers.dev"
+url_rc=0
+file_url="$(bash "$EVENTS_URL_SCRIPT" 2>/dev/null)" || url_rc=$?
+case "$url_rc" in
+  0) [[ "$file_url" == "$expected_url" ]] \
+       || fail "events/config/events-url.txt diz $file_url, mas este deploy publica em $expected_url. Corrija o arquivo (ou o name do wrangler.toml) e commite antes de publicar." ;;
+  3) fail "events/config/events-url.txt ainda é placeholder. Troque a última linha por $expected_url e commite; os workflows passam a enviar eventos para lá e o deploy publica no mesmo lugar." ;;
+  *) fail "events/config/events-url.txt tem uma URL inválida. Use $expected_url e commite." ;;
+esac
+log "URL da base confere com o arquivo: $expected_url"
 
 # 2. D1 por nome; cria se não existir.
 d1_id() {
@@ -110,7 +129,6 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo "D1: $D1_NAME ($db_id)"
     if [[ -n "$url" ]]; then
       echo "URL: $url"
-      echo "Variável dos workflows que enviam eventos: \`gh variable set EVENTS_URL --body $url\`"
     fi
   } >> "$GITHUB_STEP_SUMMARY"
 fi
