@@ -16,6 +16,10 @@
 #   3. FAULT_RATE=$G10_FAULT_RATE: o canary PRECISA abortar e voltar à estável, e
 #      o app precisa informar pelo menos metade do erro que o loadgen (medidor
 #      externo) viu (conferência cruzada; d91e2d5 informava ~0%);
+#   3b. (correção 7, revalidação 6, cf3f732) FAULT_RATE=$G10_FAULT_RATE com
+#      FAULT_STATUS=404, logo depois da 3 (a 3 roda com FAULT_STATUS=500): outro
+#      canary a partir da estável que PRECISA abortar também, com o loadgen vendo
+#      erro acima do limite do G9 (4xx em rota conhecida é erro do medidor);
 #   4. FAULT_RATE=0 (nova revisão): o canary PRECISA chegar a 100%.
 #   O log de cada fase mostra lado a lado o erro medido pelo loadgen e o do app.
 #   5. (correção 6) ao fim de cada fase, a consulta das séries loadgen_* por
@@ -169,9 +173,9 @@ if [[ -n "$LOADGEN_IMAGE" ]]; then kind load docker-image "$LOADGEN_IMAGE" --nam
 ROLLOUTS_VERSION="$(helm -n argo-rollouts list -o json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log((JSON.parse(s)[0]||{}).app_version||"")}catch{console.log("")}})')"
 export ROLLOUTS_VERSION
 
-apply_phase() { # apply_phase <fault_rate> <fase>
-  log "aplicando o pacote $PACKAGE_SHA (fase $2, FAULT_RATE=$1)"
-  node scripts/g10.js render --dir "$WORK/render/deploy" --image "$IMAGE" --loadgen-image "$LOADGEN_IMAGE" --fault "$1" --phase "$2" --out "$WORK/$2.json"
+apply_phase() { # apply_phase <fault_rate> <fase> [fault_status]
+  log "aplicando o pacote $PACKAGE_SHA (fase $2, FAULT_RATE=$1${3:+, FAULT_STATUS=$3})"
+  node scripts/g10.js render --dir "$WORK/render/deploy" --image "$IMAGE" --loadgen-image "$LOADGEN_IMAGE" --fault "$1" --fault-status "${3:-}" --phase "$2" --out "$WORK/$2.json"
   kubectl apply -n "$NS" -f "$WORK/$2.json" >/dev/null
 }
 rget() { kc get rollout web -o jsonpath="$1" 2>/dev/null || true; }
@@ -211,13 +215,13 @@ STABLE="$(rget '{.status.stableRS}')"
 log "estável: ReplicaSet $STABLE"
 
 # ---------------------------------------------------------------- canary
-# run_canary <fault_rate> <fase> <timeout>: grava $WORK/<fase>-result.json
+# run_canary <fault_rate> <fase> <timeout> [fault_status]: grava $WORK/<fase>-result.json
 run_canary() {
-  local fault="$1" phase="$2" timeout="$3" since outcome="" rolled=0
+  local fault="$1" phase="$2" timeout="$3" fstatus="${4:-}" since outcome="" rolled=0
   local stable_before; stable_before="$(rget '{.status.stableRS}')"
   since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  log "fase $phase: canary com FAULT_RATE=$fault (estável $stable_before; até ${timeout}s)"
-  apply_phase "$fault" "$phase"
+  log "fase $phase: canary com FAULT_RATE=$fault${fstatus:+ FAULT_STATUS=$fstatus} (estável $stable_before; até ${timeout}s)"
+  apply_phase "$fault" "$phase" "$fstatus"
   sleep 3
   local deadline=$(( $(date +%s) + timeout ))
   while (( $(date +%s) < deadline )); do
@@ -245,14 +249,20 @@ run_canary() {
   cp "$WORK/$phase-result.json" "$REPORT_DIR/g10-$phase.json"
 }
 
-# ---------------------------------------------------------------- 3 e 4
-run_canary "$FAULT" falha "$FAULT_TIMEOUT"
+# ---------------------------------------------------------------- 3, 3b e 4
+PHASE_T0=$(date +%s)
+run_canary "$FAULT" falha "$FAULT_TIMEOUT" 500
+PHASE_T1=$(date +%s)
+# correção 7: a mesma fase de falha com 4xx (outro canary, a partir da estável restaurada)
+run_canary "$FAULT" falha-4xx "$FAULT_TIMEOUT" 404
+PHASE_T2=$(date +%s)
+log "duração das faltas: FAULT_STATUS=500 $((PHASE_T1 - PHASE_T0)) s; FAULT_STATUS=404 $((PHASE_T2 - PHASE_T1)) s"
 # se a fase com falha ficou presa (ex.: pausa longa), a revisão nova da fase sadia
 # substitui o canary em andamento: o Argo Rollouts recomeça a partir da estável
 run_canary 0 sadia "$OK_TIMEOUT"
 
 kc get rollout web -o yaml > "$REPORT_DIR/g10-rollout-final.yaml" || true
-report --fault "$WORK/falha-result.json" --ok "$WORK/sadia-result.json" --series-fault "$WORK/series-falha.json" --series-ok "$WORK/series-sadia.json" | tee "$WORK/report.txt"
+report --fault "$WORK/falha-result.json" --fault4xx "$WORK/falha-4xx-result.json" --ok "$WORK/sadia-result.json" --series-fault "$WORK/series-falha.json" --series-fault4xx "$WORK/series-falha-4xx.json" --series-ok "$WORK/series-sadia.json" | tee "$WORK/report.txt"
 STATUS="$(node -e 'console.log(require(process.argv[1]).status)' "$REPORT_DIR/G10.json")"
 summary "### G10 (prova de comportamento do G9): **$STATUS**$([[ $SKIP_G7_FLAG == 1 ]] && echo ' (G7 desligado: defesa em profundidade)')" "" \
   "$(node -e 'const r=require(process.argv[1]);console.log("- "+r.measured.display);for(const e of r.errors)console.log("- "+e)' "$REPORT_DIR/G10.json")"

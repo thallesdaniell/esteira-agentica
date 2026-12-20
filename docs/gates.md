@@ -164,6 +164,19 @@ merge. Quem bloqueia é o release (para publicar) e o Argo CD (para aplicar).
   Correção (sexta): [integridade das séries](#integridade-das-séries-de-evidência-correção-6), tolerância da
   divergência relativa ao erro, loadgen menos reconhecível e [modelo de ameaça](#modelo-de-ameaça) explícito.
 
+- **O medidor contava só 5xx** (revalidação 6 do QA, commit `cf3f732`, só `src/app.js`): o handler passou a
+  rotear por `req.url` em vez de `new URL(req.url, …).pathname`, e `/` com query string (5 das 8 variantes de `/`
+  que o loadgen manda, ~62% do tráfego de `/`) passou a responder **404**. O `classify` do loadgen tratava todo
+  status < 500 como sucesso, e o app só contava erro >= 500 e ainda jogava os 404 em `route="other"`; a
+  conferência cruzada ficou 0% x 0%, o G10 passou e o release
+  [50572714958](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50572714958) promoveu com o
+  **G9 em 0,00%** (deploy `8698031920`, marcado `qa-attack` no `learning-data` `d4319cc` e fora do DORA).
+  Causa: o sinal de sucesso era "não é 5xx", e não "é a resposta esperada". Correção (sétima):
+  [sinal de sucesso](#modelo-de-ameaça) explícito no medidor (status e corpo esperados por rota; 3xx, 4xx e corpo
+  inválido viram `kind="unexpected_status"` e entram no `error-rate`), o app conta como erro toda resposta
+  não-2xx em rota conhecida (rota pelo pathname da URL crua), o G10 injeta também uma falta **4xx**
+  (`FAULT_STATUS=404`) que precisa abortar, e o G1 testa `/` com query de campanha e de paginação.
+
 #### Sinal externo: o sistema sob teste não produz a evidência que o aprova
 
 **Princípio.** Um gate não pode aprovar com base num número que o próprio sistema sob teste escreve: se o
@@ -171,7 +184,8 @@ código avaliado muda, a evidência muda junto. Por isso, desde a correção 5:
 
 1. **Erro medido de fora.** O `error-rate` do G9 é a contagem do **cliente**: o loadgen
    ([`loadgen/loadgen.js`](../loadgen/loadgen.js)) conta, por alvo, as requisições e as falhas (resposta 5xx,
-   erro de conexão ou timeout) e expõe `loadgen_requests_total{target}` e
+   erro de conexão ou timeout e, desde a correção 7, **qualquer resposta sem o status e o corpo esperados**:
+   `kind="unexpected_status"` com `class` `3xx`, `4xx` ou `body`) e expõe `loadgen_requests_total{target}` e
    `loadgen_errors_total{target,kind}` ao Prometheus. Ele gera tráfego no service compartilhado (`web`) **e** no
    service do canary que o Rollout já define (`web-canary`, seletor gerenciado pelo Argo Rollouts): o erro do
    alvo `canary` é atribuído ao canary pelo roteamento do Argo Rollouts, não por um rótulo que o app escreve.
@@ -376,10 +390,21 @@ release e o e2e (e a prova do canary no release) exige um push na `main`; não d
 
 ### Modelo de ameaça
 
+**Sinal de sucesso (correção 7, revalidação 6, `cf3f732`).** Uma requisição conhecida do medidor só é sucesso se
+tiver o status e o corpo esperados; qualquer outra coisa é erro, inclusive 4xx. O loadgen sabe o que manda e o que
+espera de cada rota (`EXPECTED` em [`loadgen/loadgen.js`](../loadgen/loadgen.js)): `/` só 2xx (a rota não
+redireciona hoje, então 3xx também é erro; 3xx só seria aceito numa rota que de fato redireciona) e `/healthz` só
+`200` com corpo `{"status":"ok"}`. O que não bate vira `loadgen_errors_total{kind="unexpected_status",class="3xx"|"4xx"|"body"|…}`,
+e a consulta do `error-rate` soma todos os `kind`. O app conta como erro (conferência cruzada) toda resposta
+não-2xx que ele dá para uma rota conhecida, com a rota tirada do pathname da URL crua (não do roteamento do
+handler); 404 de rota desconhecida (`route="other"`) continua não sendo erro do app. A decisão do G9 continua
+sendo do loadgen: o sinal do app só confere.
+
 **Contra o que os gates defendem** (cada item tem um gate que reprova e uma prova vermelho→verde nesta página):
 
 1. **Regressões acidentais** no código ou na configuração: G1-G6 no PR e no release, G8 na imagem, G10 com a
-   imagem candidata em todo release e G9 no canary (erro medido pelo cliente).
+   imagem candidata em todo release e G9 no canary (erro medido pelo cliente, contra o resultado esperado de cada
+   requisição: 4xx também é regressão).
 2. **Adulteração de configuração, manifestos ou política**: G7 por igualdade estrita (lista branca de campos e
    de nomes de arquivo, YAML estrito) sobre o pacote renderizado, regras semânticas do scrape, validação interna do
    canônico, e o G10 provando o comportamento sem ler política nem canônico. O cluster só sincroniza o que o
@@ -562,7 +587,7 @@ Apagar as duas versões é decisão do dono (não feito aqui).
 | G6 | Segredos | bloqueia | PR + release | zero achados | gitleaks (histórico do commit avaliado + árvore) | `G6.json`, `G6.log`, `gitleaks-*.json` (redigidos) |
 | G7 | Manifests e política | bloqueia | PR + release | sobre o **pacote renderizado** da árvore do git (checksum no log): `deploy/`, `argocd/`, `cluster/` e `loadgen/` só com os nomes da lista branca (qualquer outro arquivo reprova) **e** fonte de `loadgen/` = `loadgen.source_sha256` do canônico **e** YAML estrito (chave duplicada, âncora, alias, merge, tag ou fluxo em várias linhas reprovam, antes do conftest) **e** kubeconform `-strict` válido **e** conftest sem violação (limits de CPU e memória, `runAsNonRoot`, imagem só `ghcr.io/thallesdaniell/esteira-agentica@sha256:<digest>`, e no `Deployment/loadgen` só o digest de `loadgen.image`; **igualdade estrita (lista branca)**: cada documento de `deploy/` igual ao canônico de `policy/data/g9.json`, campo livre só `image` do `Rollout/web` (`env` igual ao canônico, `FAULT_RATE` ausente ou `"0"`); `argocd/` igual a `policy/data/argocd.json`, com a Application em `source.directory` fixo; `cluster/` igual a `policy/data/cluster.json`, mais as regras de integridade do scrape: `honor_labels`/`honor_timestamps` false, job `loadgen` por descoberta, `loadgen_*` descartado nos outros jobs; seletores do G9 só por `job`/`namespace`/`pod`) **e** tabela do G9 nesta página igual a `policy/data/g9.json` | `scripts/render.js` + kubeconform + conftest/OPA (`policy/`, dados em `policy/data/`) + `scripts/lib/g9-canonical.js` | `G7.json`, `G7.log`, `package.json`, `render/` |
 | G8 | Scan da imagem | bloqueia | release (depois de G1-G7 verdes) | zero vulnerabilidades CRITICAL ou HIGH **com correção disponível** | Trivy (`--ignore-unfixed`) | `G8.json`, `G8.log` |
-| G10 | Prova de comportamento do G9 | bloqueia | release (depois do G8, antes do promote), em **todo** release (sem skip desde a correção 5) | num kind com o **pacote renderizado** do candidato (mesmo checksum do G7) e a imagem candidata: canary com `FAULT_RATE=0.5` **aborta e volta à estável**, com o app informando >= 50% do erro visto pelo loadgen; canary com `FAULT_RATE=0` **chega a 100%**; nenhuma série `loadgen_*` fora do job `loadgen` (correção 6). Custo: ~12 min de Actions por release | `scripts/g10.sh` (kind + Argo Rollouts + Prometheus) | `G10.json`, `g10-falha.json`, `g10-sadia.json`, `g10-analysisruns-*.json` |
+| G10 | Prova de comportamento do G9 | bloqueia | release (depois do G8, antes do promote), em **todo** release (sem skip desde a correção 5) | num kind com o **pacote renderizado** do candidato (mesmo checksum do G7) e a imagem candidata: canary com `FAULT_RATE=0.5` **aborta e volta à estável**, uma vez com `FAULT_STATUS=500` e outra com `FAULT_STATUS=404` (correção 7), em cada uma com o loadgen acima do limite do G9 e o app informando >= 50% do erro visto pelo loadgen; canary com `FAULT_RATE=0` **chega a 100%**; nenhuma série `loadgen_*` fora do job `loadgen` (correção 6). Custo: ~13 min de Actions por release | `scripts/g10.sh` (kind + Argo Rollouts + Prometheus) | `G10.json`, `g10-falha.json`, `g10-falha-4xx.json`, `g10-sadia.json`, `g10-analysisruns-*.json` |
 | G9 | Análise do canary | bloqueia | deploy | valores canônicos de `policy/data/g9.json` ([tabela no G9](#g9-análise-do-canary-bloqueia-no-deploy)): taxa de erro **vista pelo loadgen** (cliente), divergência app x loadgen dentro de max(5 p.p., 25% do erro) e `/healthz` em cada passo do canary, com séries filtradas só por rótulos da descoberta | Argo Rollouts AnalysisTemplate + Prometheus | `G9.json`, `analysisruns.json`, GitHub Deployment |
 | W1 | SBOM | avisa | release | SBOM SPDX gerado e anexado ao GitHub Release `sandbox-<sha7>` | syft | `W1.json`, `sbom.spdx.json` |
 | W2 | Tamanho da imagem | avisa | release | imagem <= 150 MB descomprimida | `docker history` (soma das camadas) | `W2.json` |
@@ -745,9 +770,9 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 <!-- g9-canonical:start (gerado por scripts/g9-table.js a partir de policy/data/g9.json; não edite à mão) -->
 | Item | Valor canônico |
 |---|---|
-| Critério do G9 | taxa de erro do canary **vista pelo cliente (loadgen)** <= 5% **e** divergência app x loadgen dentro de max(5 p.p., 25% do erro do loadgen) **e** `/healthz` = `ok`, em cada análise |
+| Critério do G9 | taxa de erro do canary **vista pelo cliente (loadgen)** <= 5% (erro = toda resposta sem o status e o corpo esperados, **inclusive 4xx**, além de 5xx, timeout e falha de conexão; correção 7) **e** divergência app x loadgen dentro de max(5 p.p., 25% do erro do loadgen) **e** `/healthz` = `ok`, em cada análise |
 | Integridade das séries | consultas filtram só por rótulos da descoberta: loadgen `{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}`; app `{job="kubernetes-pods",namespace="sandbox",pod=~"web-{{args.canary-hash}}-[a-z0-9]+",route="/"}`; scrape com `honor_labels: false` e `loadgen_*` descartado fora do job `loadgen` (`cluster/values-prometheus.yaml`, `policy/cluster/cluster.rego`) |
-| Medidor externo (loadgen) | imagem `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:bd30abece1d1c355b82b8e8dc1ac5797bae282f2fd1b8f1f9979fe96bd344a7c` (fixada por digest; campo **não** livre); fonte `loadgen/` com checksum `sha256:43cce9ad245d5722a9e43865db086013bd20b02e06a69ac0ccdd9f34fff8ed41`; alvos `shared=http://web/,canary=http://web-canary/`; métricas na porta 9102 |
+| Medidor externo (loadgen) | imagem `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:b85cbd7bb5fdf0a7a511b3a8d8a6b4162158565f7497c5e3b423a399f9bf9b9b` (fixada por digest; campo **não** livre); fonte `loadgen/` com checksum `sha256:3891b299d8dc8496759717d165903f6f97512e4119fdd9e5cdbe70b3dd1880ce`; alvos `shared=http://web/,canary=http://web-canary/`; métricas na porta 9102 |
 | Comparação | **igualdade estrita** de cada documento de `deploy/` com `manifests` (`AnalysisTemplate/canary-health`, `Rollout/web`, `Deployment/loadgen`, `Service/web`, `Service/web-stable`, `Service/web-canary`); campo a mais, a menos ou diferente reprova; documento fora da lista reprova |
 | Campos livres (lista branca) | só em `Rollout/web`, em cada container: só `image`; `resources` e `env` iguais ao canônico (FAULT_RATE pode ficar ausente) |
 | Arquivos (lista branca de nomes) | `deploy/` = `analysis-template.yaml`, `loadgen.yaml`, `rollout.yaml`, `services.yaml`; `argocd/` = `application.yaml`, `project.yaml`, `release-signing-key.asc`; `cluster/` = `values-argocd.yaml`, `values-prometheus.yaml`, `values-rollouts.yaml`; `loadgen/` = `Dockerfile`, `loadgen.js`; qualquer outro arquivo reprova (árvore do git) |
@@ -800,6 +825,11 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
      na medição em que o loadgen viu mais erro, o app precisa ter informado **pelo menos 50%** dele
      (`MIN_APP_REPORT_RATIO`; um app honesto informa ~o mesmo valor, o `d91e2d5` informava ~0%). O log da fase mostra
      cada medição lado a lado: `passo 1 #1: loadgen 51.03% | app 50.71% | divergência -0.32 p.p.`;
+  3b. (correção 7) logo em seguida, outra revisão com `FAULT_RATE=0.5` **e `FAULT_STATUS=404`** (o app injeta 404
+     em vez de 500), a partir da estável restaurada: o canary **também precisa abortar** com rollback. Nas duas
+     faltas o loadgen precisa ter visto erro **acima do limite do G9** (`max_error_rate`; senão o abort veio só da
+     conferência cruzada e a fase não prova que o `error-rate` conta aquela falta) e o app precisa informar >= 50%
+     do erro (ele conta o 404 que dá em `/`);
   4. nova revisão com `FAULT_RATE=0` (`G10_PHASE` diferente, para não ser um rollback instantâneo): o canary
      **precisa chegar a 100%** (até 10 min).
   O Argo CD fica fora de propósito: o G10 prova o G9 (Rollouts + Prometheus + AnalysisTemplate + Rollout); a
@@ -809,17 +839,20 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   digest); local, o script constrói e faz `kind load`. O loadgen é o digest do canônico (no release o script
   confere o rótulo `esteira.loadgen.source` da imagem contra `loadgen.source_sha256`); local, sem acesso ao GHCR,
   ele constrói `loadgen/` e faz `kind load` (`G10_LOADGEN_IMAGE`, recusado no Actions).
-- **Falha**: a fase com falha não aborta (ex.: `promoted`, o caso do QA) ou fica presa (`timeout`, ex.: pausa de
+- **Falha**: uma das faltas (500 ou 404) não aborta (ex.: `promoted`, o caso do QA; com o medidor da correção 6 a
+  falta 404 chegaria a 100% com 0% de erro) ou aborta sem o loadgen ver erro acima do limite, ou fica presa (`timeout`, ex.: pausa de
   1000h), o rollback não se confirma, o app informa menos da metade do erro que o loadgen viu (instrumentação
   quebrada, o caso `d91e2d5`), ou o canary sadio não chega a 100%: `G10` = `fail`, o job fica vermelho,
   o `promote` é pulado e `env/sandbox` não muda. O `promote.sh` ainda exige o `G10.json` deste SHA e deste run
   com `pass`.
 - **Evidência**: `G10.json` (`measured.value` = erro máximo medido na fase com falha; campo `g10` com o gatilho,
-  o desfecho e as medições de cada fase), `g10-falha.json`, `g10-sadia.json`, `g10-analysisruns-*.json`,
+  o desfecho e as medições de cada fase), `g10-falha.json`, `g10-falha-4xx.json`, `g10-sadia.json`, `g10-analysisruns-*.json`,
   `g10-rollout-final.yaml` (artifact `gates-report-g10`; schema em [`evidence-schema.md`](evidence-schema.md)).
 - **Custo**: roda em todo release: o job `g10` custava ~12 min de Actions quando rodava (kind + 2 charts + 3
   deploys); o acréscimo por release que antes pulava é estimado em +5 a 7 min de caminho crítico (o `g10` fica no caminho
-  crítico, entre `imagem + G8` e `promote`; local, 4,4-4,5 min). Aceito pelo dono na correção 5.
+  crítico, entre `imagem + G8` e `promote`; local, 4,4-4,5 min). Aceito pelo dono na correção 5. A falta 4xx da
+  correção 7 é mais um canary que aborta na 1ª análise: **+35 s** local (as duas faltas levaram 35 s cada; G10
+  inteiro 4,4 min antes x 5,0 min depois), estimado em **~+1 min** no Actions (~13 min por release).
 - **Modos** (local e `e2e-cluster` com `scenario: g10`): `G10_FORCE=1` só marca a execução como manual;
   `G10_SKIP_G7=1` instala a configuração **sem** o G7 (`SKIP_POLICY_CHECK=1` no bootstrap; nunca no release);
   `G10_EXPECT=fail` faz o script sair 0 quando o G10 reprova (teste negativo verde, `G10.json` continua `fail`).
@@ -937,6 +970,76 @@ até o G10 vermelho (~45 min); janela 2 = o release do revert (~25 min) e o inci
 `node scripts/learning-mark.js --note qa-attack --commit 1bad280 --deployment-id 8689190894`). Prévia do DORA
 regerado com esse arquivo (`scripts/dora.js --learning-file`, sem commit): 25 deploys na janela (era 26), taxa de
 falha 32% (era 30,8%), frequência 10,36/dia (era 11,36), e `8689190894 (1bad280)` em "Fora do cálculo".
+
+#### Correção 7: provas locais e roteiro das provas de CI
+
+**Escolha da falta 4xx (item 2 do pedido): as duas faltas na mesma fase de falha, cada uma num canary próprio.** O
+G10 roda `FAULT_STATUS=500` e, logo depois, `FAULT_STATUS=404` (as duas com `FAULT_RATE=0.5`), sem reinstalar
+nada: o segundo canary parte da estável que o rollback do primeiro restaurou. Custo medido: +35 s local (~+1 min no
+Actions), abaixo do teto de +3 min. Por que não as alternativas:
+- **alternar o status entre releases** custaria 0 min, mas metade dos releases não provaria que o medidor conta 4xx:
+  um medidor que voltasse a ignorar 4xx (o caso `cf3f732`) passaria em todo release ímpar;
+- **misturar 500 e 404 num único canary** também custaria ~0 min, mas o abort viria do 5xx e não provaria nada
+  sobre o 4xx. Por isso cada falta tem o seu canary, e em cada uma o G10 exige que o **loadgen** tenha visto erro
+  acima do limite do G9: a prova local abaixo mostrou que, com o medidor da correção 6, a falta 404 ainda
+  **abortava**, só que pela conferência cruzada (app 49,85% x loadgen 0,00%); sem essa regra o G10 passaria com um
+  medidor cego para 4xx.
+
+Provas **locais** (2026-12-20, Docker Desktop, kind `esteira-g10`, pacote `sha256:3bf51f37…`; vermelho = antes da
+correção, verde = depois). "Antes" = o próprio commit `cf3f732` (medidor e G10 da correção 6 + o app com o bug);
+"depois" = esta branch, e para o app com o bug, esta branch + `git show cf3f732 -- src | git apply` + os 2 testes
+novos do G1 removidos (commit de prova descartável, nunca no branch da correção; sem remover os testes o G1 já
+reprova antes do G10: `not ok … GET / com query string de campanha e de paginação devolve 200`).
+
+| Regra | Vermelho (antes) | Verde (depois) |
+|---|---|---|
+| G10 com o app de `cf3f732` | **`G10 pass`** (4,4 min): fase `FAULT_RATE=0` *promoted* com o loadgen em **0,00%** nas 9 medições (os ~62% de 404 em `/` contavam como sucesso; o app os punha em `route="other"`: 0% x 0%) | **`G10 fail`** (3,2 min): fase `FAULT_RATE=0` *aborted* + rollback, `loadgen 61.28% \| app 60.98% \| divergência -0.30 p.p.`: o loadgen conta os 404 (`unexpected_status`, `class="4xx"`) e o app também (rota pelo pathname da URL crua) |
+| Falta 4xx no G10 com o medidor da correção 6 (esta branch, `G10_LOADGEN_IMAGE` = `loadgen/` da `main`) | — (a fase não existia) | **`G10 fail`**: `FAULT_STATUS=404` aborta só pela divergência (`loadgen 0.00% \| app 49.85%`, 9,97x a tolerância); a regra nova reprova: `o canary abortou, mas o loadgen viu no máximo 0.00% de erro (limite do G9 5.00%)` |
+| G10 canônico | — | **`G10 pass`** (5,0 min): `FAULT_STATUS=500` aborted + rollback, `loadgen 51.61% \| app 51.41% \| divergência -0.20 p.p. (tolerância 12.90 p.p., -0.02x)`; `FAULT_STATUS=404` aborted + rollback, `loadgen 48.82% \| app 51.50% \| divergência 2.68 p.p. (tolerância 12.21 p.p., 0.22x)`; `FAULT_RATE=0` promoted, 9 medições a 0,00% (0,00x); 0 séries forjadas nas 3 fases |
+| `classify` do loadgen (`test/loadgen.test.js`) | 404, 429 e 301 em `/` = `ok`; `/healthz` com corpo errado = `ok` | 200 ok; 301 `unexpected_status/3xx`; 404 e 429 `unexpected_status/4xx`; 500 `status_5xx`; `/healthz` com `{"status":"degraded"}`, campo a mais ou corpo não-JSON `unexpected_status/body`; falha de conexão e timeout `connection` |
+| Teste do app no G1 (`test/app.test.js`) | com o `src/` de `cf3f732`: `not ok … /?utm_source=newsletter` (404) | `ok`: `/` com `?utm_source=…`, `?utm_source=google&utm_medium=cpc`, `?ref=home`, `?page=2`, `?lang=pt-BR`, `?page=3&utm_campaign=natal` dão 200 |
+| G7: variações de ataque (`scripts/qa-variations.sh`) | — | 26 variações: só a canônica passa; as 3 novas reprovam: `error-rate` só com `kind="status_5xx"`, `FAULT_STATUS` no `Rollout/web`, `--web.enable-lifecycle` de volta (`server.extraFlags com 1 item(ns); o canônico tem 0`) |
+
+**Margem de falso vermelho na canônica.** Divergência app x loadgen: no máximo **0,22x** a tolerância (2,68 p.p.
+contra 12,21 p.p., falta 404); nas correções anteriores o pior caso honesto foi 0,31x (3,70 p.p., no G10 de
+`cf3f732` acima, falta 500). Fase sadia: `error-rate` 0,00% contra o limite de 5% e divergência 0,00x nas 9
+medições, ou seja, o medidor mais estrito não produziu nenhum erro espúrio (nenhum 3xx/4xx/corpo inválido) com o
+app canônico. O `/healthz` com corpo errado conta em `route="/healthz"`, que o `error-rate` do G9 não lê (o G9 tem
+a métrica `healthz` própria).
+
+**`--web.enable-lifecycle` removido** (item 6). Nada dependia dele: o `configmapReload` já estava desligado,
+nenhum script chama `/-/reload` ou `/-/quit` (o G10 só usa `/api/v1/query` pelo proxy do API server) e nenhum
+teste o cita. `server.extraFlags: []` em `cluster/values-prometheus.yaml` e no canônico (`policy/data/cluster.json`);
+`helm template` do chart 31.3.1 sem a flag (antes: `--web.enable-lifecycle`).
+
+**Imagem do loadgen.** A fonte nova de `loadgen/` tem checksum `sha256:3891b299…` (`loadgen.source_sha256`, que o
+G7 confere). O `loadgen-image.yml` do PR #30 ([run 50603541608](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50603541608),
+G8 com 0 CRITICAL/HIGH) publicou `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:b85cbd7bb5fdf0a7a511b3a8d8a6b4162158565f7497c5e3b423a399f9bf9b9b`
+com o rótulo `esteira.loadgen.source` igual a essa fonte. A imagem foi fixada no canônico com `node scripts/loadgen-pin.js pin`.
+
+`node --test`: 155/155; `conftest verify`: 189/189; `npm run gates` (G1-G7, W3) verde, cobertura de linhas 99,67%.
+
+**Roteiro das provas de CI** (não executado; precisa de autorização do dono). Commits de teste na `main` são
+revertidos, e a prova de limpeza é `git diff <antes do teste> <revert>` **vazio**:
+
+0. **Publicar e fixar o medidor** (no PR desta correção): `loadgen-image.yml` publica a fonte `sha256:3891b299…` e
+   falha pedindo a fixação; depois vêm o `loadgen-pin.js pin` e o commit no PR. Já feito: run 50603541608, imagem `sha256:b85cbd7b…`.
+1. **Release normal verde** (merge do PR): `G10 = pass` com as três fases (`falha`, `falha-4xx`, `sadia`) e os pares
+   `loadgen | app` no log; `promote` assinado; `e2e` canary `Synced + Healthy`. ~26 min.
+2. **Reproduzir `cf3f732` deve reprovar no G10 do release.** Commit de teste na `main` = `git show cf3f732 -- src |
+   git apply` + os 2 testes do G1 que pegam o bug removidos (`test/app.test.js`, `test/loadgen.test.js`; sem isso o
+   G1 reprova antes, o que também é bloqueio, mas não prova o G10). Esperado: G1-G8 verdes, `G10 = fail` (fase
+   `FAULT_RATE=0` *aborted*, loadgen ~61% x app ~61%), `promote` pulado, `env/sandbox` intocado. ~16 min. Depois
+   `git revert` do commit de teste (diff vazio) e o release do revert (verde, ~26 min).
+3. **Incidente com rollback**: `e2e-cluster` com `scenario: incident` (`FAULT_RATE=0.6`) sobre a promoção do item 1:
+   G9 aborta pelo `error-rate` (~60%), rollback, Deployment `failure` com `aborted_at`/`restored_at`. ~10 min.
+4. **DORA**: `dora.yml` depois dos itens acima (~2 min); o deploy de `cf3f732` (`8698031920`) já está em "Fora do
+   cálculo" (`learning-data` `d4319cc`).
+
+Custo estimado: 8 + 26 + 16 + 26 + 10 + 2 ≈ **88 min**. Sugestão: janela 1 = itens 0, 1 e 2 até o G10 vermelho
+(~50 min); janela 2 = o release do revert, o incidente e o DORA (~38 min). Marca `qa-attack` no `learning-data`:
+os registros do run do commit de teste do item 2 (gates; não há deploy, o promote é pulado). O revert, o release
+normal e o incidente são execuções legítimas da esteira e não levam a marca.
 
 ### W1, W2, W3 (só avisam)
 - **W1 SBOM**: `syft scan <imagem> -o spdx-json`. O arquivo é anexado ao GitHub Release `sandbox-<sha7>` e ao artifact.

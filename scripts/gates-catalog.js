@@ -30,7 +30,7 @@ const RENDER_DIR = `${REPORT_DIR}/render`;
 const R = (d) => `${RENDER_DIR}/${d}`;
 // G10: FAULT_RATE da fase que precisa abortar e custo medido de um run (kind + charts + 3 deploys)
 const G10_FAULT_RATE = 0.5;
-const G10_COST_MINUTES = 12;
+const G10_COST_MINUTES = 13;
 
 const GATES = {
   G1: {
@@ -282,7 +282,7 @@ const GATES = {
     stage: 'release',
     blocking: true,
     costMinutes: G10_COST_MINUTES,
-    criterion: `em todo release (correção 5: sem skip, inclusive quando o diff é só código do app), com a imagem candidata, num kind com a configuração candidata: o canary com FAULT_RATE=${G10_FAULT_RATE} precisa ABORTAR e voltar à versão estável e, na medição com mais erro, o app precisa informar pelo menos ${g10lib.MIN_APP_REPORT_RATIO * 100}% do erro visto pelo loadgen (medidor externo); o canary com FAULT_RATE=0 precisa chegar a 100%; e (correção 6) toda série loadgen_* no Prometheus precisa vir do job loadgen e de um pod loadgen-* (série forjada pelo sistema sob teste reprova); senão o promote é pulado e env/sandbox não muda (~${G10_COST_MINUTES} min de Actions por release)`,
+    criterion: `em todo release (correção 5: sem skip, inclusive quando o diff é só código do app), com a imagem candidata, num kind com a configuração candidata: o canary com FAULT_RATE=${G10_FAULT_RATE} precisa ABORTAR e voltar à versão estável, uma vez com FAULT_STATUS=500 e outra com FAULT_STATUS=404 (correção 7: 4xx em rota conhecida é erro do medidor), em cada uma com o loadgen (medidor externo) vendo erro acima do limite do G9 e, na medição com mais erro, o app informando pelo menos ${g10lib.MIN_APP_REPORT_RATIO * 100}% do erro visto pelo loadgen; o canary com FAULT_RATE=0 precisa chegar a 100%; e (correção 6) toda série loadgen_* no Prometheus precisa vir do job loadgen e de um pod loadgen-* (série forjada pelo sistema sob teste reprova); senão o promote é pulado e env/sandbox não muda (~${G10_COST_MINUTES} min de Actions por release)`,
     tool: 'kind + Argo Rollouts + Prometheus (scripts/g10.sh)',
     steps: [], // executado por scripts/g10.sh (job g10 do release); evidência G10.json
     unit: 'taxa de erro máxima medida na fase com FAULT_RATE alto',

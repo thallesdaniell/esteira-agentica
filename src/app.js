@@ -13,6 +13,16 @@ function parseFaultRate(raw) {
   return n;
 }
 
+/**
+ * Lê FAULT_STATUS: o status HTTP da falha injetada (padrão 500). Só 4xx e 5xx;
+ * qualquer outra coisa vira 500. Correção 7: o G10 injeta também 404 para provar
+ * que o G9 conta 4xx como erro (revalidação 6, cf3f732).
+ */
+function parseFaultStatus(raw) {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 400 && n <= 599 ? n : 500;
+}
+
 function sendJson(res, status, body) {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
@@ -30,6 +40,7 @@ function createApp(options = {}) {
   const version = options.version || '0.0.0';
   const commit = options.commit || 'unknown';
   const faultRate = parseFaultRate(options.faultRate);
+  const faultStatus = parseFaultStatus(options.faultStatus);
   const random = options.random || Math.random;
   const metrics = options.metrics || createMetrics();
 
@@ -55,8 +66,8 @@ function createApp(options = {}) {
       status = 200;
       sendJson(res, status, { status: 'ok' });
     } else if (faultRate > 0 && random() < faultRate) {
-      status = 500;
-      sendJson(res, status, { error: 'injected fault', faultRate });
+      status = faultStatus;
+      sendJson(res, status, { error: 'injected fault', faultRate, faultStatus });
     } else if (path === '/') {
       status = 200;
       sendJson(res, status, { name: 'esteira-agentica', version, commit });
@@ -64,10 +75,11 @@ function createApp(options = {}) {
       status = 404;
       sendJson(res, status, { error: 'not found' });
     }
-    metrics.observe(path, status);
+    // a métrica deriva a rota da URL crua (src/metrics.js), não do roteamento acima
+    metrics.observe(req.url, status);
   }
 
-  return { handler, metrics, faultRate };
+  return { handler, metrics, faultRate, faultStatus };
 }
 
-module.exports = { createApp, parseFaultRate };
+module.exports = { createApp, parseFaultRate, parseFaultStatus };
