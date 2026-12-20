@@ -70,7 +70,9 @@ function createApp(options = {}) {
       sendJson(res, status, { error: 'injected fault', faultRate, faultStatus });
     } else if (path === '/') {
       status = 200;
-      sendJson(res, status, { name: 'esteira-agentica', version, commit });
+      const info = { name: 'esteira-agentica', version, commit };
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(info.body);
     } else {
       status = 404;
       sendJson(res, status, { error: 'not found' });
