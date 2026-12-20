@@ -74,8 +74,12 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
   mensagem de erro do Argo CD, `limits` vivos no cluster) e `unsigned-application-status.yaml`.
 - No cenário `incident`: `incident-ephemeral-key.asc` (pública da chave efêmera do teste).
 - No G10 (artifact `gates-report-g10`): `G10.json`, `g10-falha.json`, `g10-falha-4xx.json` (correção 7: a falta
-  com `FAULT_STATUS=404`) e `g10-sadia.json` (resultado de cada fase), `g10-analysisruns-falha.json`,
-  `g10-analysisruns-falha-4xx.json`, `g10-analysisruns-sadia.json`, `g10-series-*.json` e `g10-rollout-final.yaml`.
+  com `FAULT_STATUS=404`), `g10-falha-corpo.json` (correção 8: a falta com `FAULT_BODY=empty`, 200 com corpo fora
+  do contrato) e `g10-sadia.json` (resultado de cada fase), `g10-analysisruns-falha.json`,
+  `g10-analysisruns-falha-4xx.json`, `g10-analysisruns-falha-corpo.json`, `g10-analysisruns-sadia.json`,
+  `g10-series-*.json` e `g10-rollout-final.yaml`. No `G10.json`, o campo `g10` traz `phases` (`fault`,
+  `fault_4xx`, `fault_body`, `ok`), `fault_statuses`, `fault_bodies` e `contract` (correção 8: `file`, `sha256` e
+  `routes` do `loadgen/contract.json` do pacote candidato, o contrato que o medidor aplicou).
 
 ## `promotion.json` (raiz de cada commit em `env/sandbox`)
 

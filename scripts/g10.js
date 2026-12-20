@@ -5,10 +5,10 @@
  * CLI do G10 (prova de comportamento do G9). Usado por scripts/g10.sh.
  *
  *   node scripts/g10.js plan --base <sha|''> --changed-file <arq> [--force] [--unreachable]
- *   node scripts/g10.js render --dir <pacote renderizado>/deploy --image <ref> [--loadgen-image <ref local>] --fault <0.5> [--fault-status <500|404>] --phase <nome> --out <arq.json>
+ *   node scripts/g10.js render --dir <pacote renderizado>/deploy --image <ref> [--loadgen-image <ref local>] --fault <0.5> [--fault-status <500|404>] [--fault-body <empty>] --phase <nome> --out <arq.json>
  *   node scripts/g10.js phase --runs <analysisruns.json> --since <ISO> --outcome <aborted|promoted|timeout> [--rolled-back 1] --out <arq.json>
  *   node scripts/g10.js series --prom <resposta /api/v1/query.json> --phase <nome> --out <arq.json>
- *   node scripts/g10.js report --plan <plan.json> [--fault <fase.json> --fault4xx <fase.json> --ok <fase.json>] [--series-fault <arq> --series-fault4xx <arq> --series-ok <arq>] --fault-rate 0.5 [--skip-g7 1] [--image ref] [--package-sha sha256:...] --started <ISO>
+ *   node scripts/g10.js report --plan <plan.json> [--fault <fase.json> --fault4xx <fase.json> --fault-body <fase.json> --ok <fase.json>] [--series-fault <arq> --series-fault4xx <arq> --series-fault-body <arq> --series-ok <arq>] --fault-rate 0.5 [--skip-g7 1] [--image ref] [--package-sha sha256:...] [--contract <contract.json do pacote>] --started <ISO>
  */
 
 const fs = require('node:fs');
@@ -28,6 +28,14 @@ function arg(name, fallback) {
 }
 const readJson = (f) => (f ? JSON.parse(fs.readFileSync(f, 'utf8')) : null);
 
+/** Checksum e rotas do contrato de sucesso (loadgen/contract.json do pacote renderizado). */
+function contractInfo(file) {
+  if (!file || file === true || !fs.existsSync(file)) return null;
+  const buf = fs.readFileSync(file);
+  const c = JSON.parse(buf.toString('utf8'));
+  return { file: 'loadgen/contract.json', sha256: `sha256:${require('node:crypto').createHash('sha256').update(buf).digest('hex')}`, routes: Object.keys(c.routes || {}) };
+}
+
 const cmd = process.argv[2];
 
 if (cmd === 'plan') {
@@ -43,7 +51,7 @@ if (cmd === 'plan') {
     if (r.status !== 0) throw new Error(`conftest parse ${f}: ${r.stderr}`);
     docs.push(...g10.docsOf(JSON.parse(r.stdout)));
   }
-  const items = g10.render(docs, { image: arg('image'), faultRate: arg('fault', '0'), phase: arg('phase', 'g10'), loadgenImage: arg('loadgen-image', '') || null, faultStatus: arg('fault-status', '') || null });
+  const items = g10.render(docs, { image: arg('image'), faultRate: arg('fault', '0'), phase: arg('phase', 'g10'), loadgenImage: arg('loadgen-image', '') || null, faultStatus: arg('fault-status', '') || null, faultBody: arg('fault-body', '') || null });
   fs.writeFileSync(arg('out'), JSON.stringify({ apiVersion: 'v1', kind: 'List', items }, null, 2) + '\n');
 } else if (cmd === 'phase') {
   const since = arg('since');
@@ -67,13 +75,14 @@ if (cmd === 'plan') {
   const planResult = readJson(arg('plan'));
   const fault = readJson(arg('fault'));
   const fault4xx = readJson(arg('fault4xx'));
+  const faultBody = readJson(arg('fault-body'));
   const ok = readJson(arg('ok'));
   const faultRate = arg('fault-rate', '0.5');
   // correção 5: sem skip; o G10 sempre dá veredito (sem as fases = fail)
-  const series = { falha: readJson(arg('series-fault')), 'falha-4xx': readJson(arg('series-fault4xx')), sadia: readJson(arg('series-ok')) };
-  // correção 7: duas faltas (500 e 404), cada uma precisa abortar com o loadgen acima do limite do G9
+  const series = { falha: readJson(arg('series-fault')), 'falha-4xx': readJson(arg('series-fault4xx')), 'falha-corpo': readJson(arg('series-fault-body')), sadia: readJson(arg('series-ok')) };
+  // correções 7 e 8: três faltas (500, 404 e corpo vazio), cada uma precisa abortar com o loadgen acima do limite do G9
   const limit = require('./lib/g9-canonical').loadCanonical().max_error_rate;
-  const result = g10.verdict({ fault, fault4xx, ok, faultRate, series, limit });
+  const result = g10.verdict({ fault, fault4xx, faultBody, ok, faultRate, series, limit });
   const now = new Date().toISOString();
   const ctx = runContext(process.env, { stage: 'release', image: arg('image', null) || null });
   const report = buildReport({
@@ -91,8 +100,11 @@ if (cmd === 'plan') {
     trigger: planResult,
     skip_g7: arg('skip-g7') === '1',
     fault_rate: Number(faultRate),
-    fault_statuses: g10.FAULT_PHASES.map((f) => f.status),
-    phases: { fault, fault_4xx: fault4xx, ok },
+    fault_statuses: g10.FAULT_PHASES.filter((f) => f.status).map((f) => f.status),
+    fault_bodies: g10.FAULT_PHASES.filter((f) => f.body).map((f) => f.body),
+    // correção 8: o contrato de sucesso que o medidor aplicou (o do pacote do candidato)
+    contract: contractInfo(arg('contract', null)),
+    phases: { fault, fault_4xx: fault4xx, fault_body: faultBody, ok },
     series,
   };
   fs.mkdirSync(REPORT_DIR, { recursive: true });

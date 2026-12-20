@@ -22,7 +22,7 @@
       ]
     },
     "tree_whitelist": {
-      "_comment": "Nomes exatos (git ls-tree -r) em cada diretório (loadgen/ = fonte da imagem do medidor externo, correção 5); qualquer outro arquivo, de qualquer extensão, sem extensão, oculto, em subdiretório, link simbólico ou submódulo reprova o G7 (policy/tree/tree.rego). deploy/ é também o include da Application (argocd/application.yaml, source.directory).",
+      "_comment": "Nomes exatos (git ls-tree -r) em cada diretório (loadgen/ = fonte da imagem do medidor externo, correção 5, com o contrato de sucesso por rota, correção 8); qualquer outro arquivo, de qualquer extensão, sem extensão, oculto, em subdiretório, link simbólico ou submódulo reprova o G7 (policy/tree/tree.rego). deploy/ é também o include da Application (argocd/application.yaml, source.directory).",
       "deploy": [
         "analysis-template.yaml",
         "loadgen.yaml",
@@ -41,6 +41,8 @@
       ],
       "loadgen": [
         "Dockerfile",
+        "contract.js",
+        "contract.json",
         "loadgen.js"
       ]
     },
@@ -326,7 +328,7 @@
                       "value": "9102"
                     }
                   ],
-                  "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:b85cbd7bb5fdf0a7a511b3a8d8a6b4162158565f7497c5e3b423a399f9bf9b9b",
+                  "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:7e5809b194e09247c1c261b2b45b5fbf0148a91eb774d9a26c855911e62cf91f",
                   "imagePullPolicy": "IfNotPresent",
                   "name": "loadgen",
                   "ports": [
@@ -433,11 +435,43 @@
       }
     },
     "loadgen": {
-      "_comment": "Medidor EXTERNO do G9 (correção 5): imagem própria do loadgen, fixada por digest; source_sha256 = checksum da fonte em loadgen/ ((cd loadgen && sha256sum Dockerfile loadgen.js) | sha256sum), conferido pelo G7 contra a árvore do commit e pelo G10/loadgen-image.yml contra o rótulo esteira.loadgen.source da imagem. Mudar o loadgen = mudar este bloco (CODEOWNERS). Atualize com: node scripts/loadgen-pin.js --image <ref@sha256>.",
-      "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:b85cbd7bb5fdf0a7a511b3a8d8a6b4162158565f7497c5e3b423a399f9bf9b9b",
+      "_comment": "Medidor EXTERNO do G9 (correção 5): imagem própria do loadgen, fixada por digest; source_sha256 = checksum da fonte em loadgen/ ((cd loadgen && sha256sum Dockerfile contract.js contract.json loadgen.js) | sha256sum; correção 8: o contrato de sucesso entra no checksum e na imagem), conferido pelo G7 contra a árvore do commit e pelo G10/loadgen-image.yml contra o rótulo esteira.loadgen.source da imagem. Mudar o loadgen = mudar este bloco (CODEOWNERS). Atualize com: node scripts/loadgen-pin.js --image <ref@sha256>.",
+      "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:7e5809b194e09247c1c261b2b45b5fbf0148a91eb774d9a26c855911e62cf91f",
       "source_dir": "loadgen",
-      "source_sha256": "sha256:3891b299d8dc8496759717d165903f6f97512e4119fdd9e5cdbe70b3dd1880ce",
+      "source_sha256": "sha256:cd50e420ff80909fec9d466560c8617a15fcbab2bf92317d1aac753003a567c8",
       "metrics_port": 9102
+    },
+    "contract": {
+      "_comment": "CONTRATO de sucesso por rota conhecida (correção 8 da Entrega 1, revalidação 7, 9d66b49). Fonte ÚNICA, lida pelo loadgen (classify; vai na imagem do medidor e entra no checksum loadgen.source_sha256), pelo app (conta como erro a resposta que ele mesmo dá fora do contrato), pelos testes do G1 (test/app.test.js valida a resposta real) e pelo G10 (checksum no G10.json; a falta FAULT_BODY=empty precisa abortar). Uma resposta de rota conhecida só é sucesso se cumprir TUDO: status exato, content-type (quando declarado) e corpo. Mudar aqui é mudar o sinal de sucesso do G9: igualdade estrita com policy/data/g9.json contract (policy/contract/contract.rego) e regras mínimas que valem mesmo se os dois mudarem juntos; exige revisão do dono (CODEOWNERS).",
+      "version": 1,
+      "routes": {
+        "/": {
+          "status": 200,
+          "content_type": "application/json",
+          "body": {
+            "json": "object",
+            "equals": {
+              "name": "esteira-agentica"
+            },
+            "nonempty_strings": [
+              "commit",
+              "version"
+            ],
+            "exact": false
+          }
+        },
+        "/healthz": {
+          "status": 200,
+          "body": {
+            "json": "object",
+            "equals": {
+              "status": "ok"
+            },
+            "nonempty_strings": [],
+            "exact": true
+          }
+        }
+      }
     }
   }
 }

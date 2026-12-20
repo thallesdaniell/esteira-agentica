@@ -4,22 +4,26 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { start: startApp } = require('../src/server');
 const http = require('node:http');
-const { ROUTES, EXPECTED, USER_AGENTS, get, createClient, pickRequest, browserHeaders, parseTargets, createCounters, classify, bodyMatches, round, run, start } = require('../loadgen/loadgen');
+const { ROUTES, CONTRACT, USER_AGENTS, get, createClient, pickRequest, browserHeaders, parseTargets, createCounters, classify, round, run, start } = require('../loadgen/loadgen');
+const contract = require('../loadgen/contract');
 
-test('round conta só 2xx em / como ok; 4xx, 5xx ou erro de rede são falha (correção 7)', async () => {
-  const codes = [200, 204, 404, 500, 'erro'];
+// resposta canônica de `/` (o contrato: 200, application/json, name/version/commit)
+const OK_ROOT = { status: 200, contentType: 'application/json; charset=utf-8', body: '{"name":"esteira-agentica","version":"1.1.1","commit":"abc123"}' };
+
+test('round conta como ok em / só a resposta do contrato; 204, 4xx, 5xx ou erro de rede são falha (correção 8)', async () => {
+  const codes = [OK_ROOT, 204, 404, 500, 'erro'];
   let i = 0;
   const fetchImpl = async () => {
     const c = codes[i++];
     if (c === 'erro') throw new Error('ECONNREFUSED');
-    return { status: c };
+    return typeof c === 'number' ? { status: c } : c;
   };
-  assert.deepEqual(await round({ url: 'http://x/', burst: 5, fetchImpl, random: () => 0 }), { ok: 2, failed: 3 });
+  assert.deepEqual(await round({ url: 'http://x/', burst: 5, fetchImpl, random: () => 0 }), { ok: 1, failed: 4 });
 });
 
 test('run soma as rodadas e pausa entre elas', async () => {
   const pauses = [];
-  const total = await run({ url: 'http://x/', rounds: 3, burst: 2, random: () => 0, fetchImpl: async () => ({ status: 200 }), sleep: async (ms) => pauses.push(ms) });
+  const total = await run({ url: 'http://x/', rounds: 3, burst: 2, random: () => 0, fetchImpl: async () => OK_ROOT, sleep: async (ms) => pauses.push(ms) });
   assert.deepEqual(total, { ok: 6, failed: 0 });
   assert.deepEqual(pauses, [200, 200, 200]);
 });
@@ -108,54 +112,91 @@ test('parseTargets lê nome=url, recusa lixo e alvo repetido', () => {
   assert.throws(() => parseTargets('a=http://x/,a=http://y/'), /repetido/);
 });
 
-test('classify (correção 7): sucesso só com o status e o corpo esperados; 3xx, 4xx e corpo errado são unexpected_status', () => {
+test('classify (correção 8): sucesso em / só com o CONTRATO completo (status 200, application/json, name/version/commit); variantes do 9d66b49 reprovam', () => {
   const ok = (value, route) => classify({ status: 'fulfilled', value }, route);
-  // `/`: só 2xx; a rota não redireciona hoje, então 3xx é erro
-  assert.equal(EXPECTED['/'].redirects, false);
-  assert.deepEqual(ok({ status: 200, body: '{}' }, '/'), { kind: 'ok' });
+  const json = 'application/json; charset=utf-8';
+  const body = (b) => ({ status: 200, contentType: json, body: b });
+  // o contrato vem do arquivo versionado (fonte única), não de uma tabela no código
+  assert.equal(CONTRACT, contract.CONTRACT);
+  assert.deepEqual(CONTRACT.routes['/'].status, 200);
+  assert.equal(CONTRACT.routes['/'].content_type, 'application/json');
+  // caso válido (com e sem charset; campo a mais em / é permitido)
+  assert.deepEqual(ok(OK_ROOT, '/'), { kind: 'ok' });
+  assert.deepEqual(ok({ ...OK_ROOT, contentType: 'application/json' }, '/'), { kind: 'ok' });
+  assert.deepEqual(ok(body('{"name":"esteira-agentica","version":"1.1.1","commit":"abc","extra":1}'), '/'), { kind: 'ok' });
+  // variantes do Jacquin (revalidação 7): corpo vazio (o 9d66b49), JSON truncado, HTML de erro, 204
+  assert.deepEqual(ok(body(''), '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok({ status: 200 }, '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok(body('{"name":"esteira-agentica","vers'), '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok({ status: 200, contentType: 'text/html; charset=utf-8', body: '<html><body><h1>Erro interno</h1></body></html>' }, '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok({ status: 200, contentType: json, body: '<html><body>erro</body></html>' }, '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok({ status: 204, body: '' }, '/'), { kind: 'unexpected_status', class: '2xx_other' });
+  assert.deepEqual(ok({ ...OK_ROOT, status: 201 }, '/'), { kind: 'unexpected_status', class: '2xx_other' });
+  // JSON sem commit, commit vazio, name errado, version não-string, não-objeto, content-type errado com corpo válido
+  assert.deepEqual(ok(body('{"name":"esteira-agentica","version":"1.1.1"}'), '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok(body('{"name":"esteira-agentica","version":"1.1.1","commit":""}'), '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok(body('{"name":"outro-app","version":"1.1.1","commit":"abc"}'), '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok(body('{"name":"esteira-agentica","version":1,"commit":"abc"}'), '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok(body('[]'), '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok(body('null'), '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok({ ...OK_ROOT, contentType: 'text/plain' }, '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok({ ...OK_ROOT, contentType: undefined }, '/'), { kind: 'unexpected_status', class: 'body' });
+  // status fora do contrato (a rota não redireciona)
   assert.deepEqual(ok({ status: 301 }, '/'), { kind: 'unexpected_status', class: '3xx' });
   assert.deepEqual(ok({ status: 404 }, '/'), { kind: 'unexpected_status', class: '4xx' });
   assert.deepEqual(ok({ status: 429 }, '/'), { kind: 'unexpected_status', class: '4xx' });
   assert.deepEqual(ok({ status: 500 }, '/'), { kind: 'status_5xx' });
   assert.deepEqual(ok({ status: 503 }, '/healthz'), { kind: 'status_5xx' });
-  // `/healthz`: só 200 com {"status":"ok"}
+  // `/healthz`: o contrato de antes (200 com exatamente {"status":"ok"})
   assert.deepEqual(ok({ status: 200, body: '{"status":"ok"}' }, '/healthz'), { kind: 'ok' });
   assert.deepEqual(ok({ status: 200, body: '{"status":"degraded"}' }, '/healthz'), { kind: 'unexpected_status', class: 'body' });
   assert.deepEqual(ok({ status: 200, body: '{"status":"ok","x":1}' }, '/healthz'), { kind: 'unexpected_status', class: 'body' });
   assert.deepEqual(ok({ status: 200, body: 'ok' }, '/healthz'), { kind: 'unexpected_status', class: 'body' });
   assert.deepEqual(ok({ status: 200 }, '/healthz'), { kind: 'unexpected_status', class: 'body' });
-  assert.deepEqual(ok({ status: 204, body: '' }, '/healthz'), { kind: 'unexpected_status', class: '2xx' });
+  assert.deepEqual(ok({ status: 204, body: '' }, '/healthz'), { kind: 'unexpected_status', class: '2xx_other' });
   assert.deepEqual(ok({ status: 301, body: '{"status":"ok"}' }, '/healthz'), { kind: 'unexpected_status', class: '3xx' });
   // falha de conexão ou timeout
   assert.deepEqual(classify({ status: 'rejected', reason: new Error('ECONNREFUSED') }, '/'), { kind: 'connection' });
   assert.deepEqual(classify({ status: 'rejected', reason: new Error('The operation was aborted due to timeout') }, '/healthz'), { kind: 'connection' });
-  // compatível com o valor só de status; rota fora da tabela: só 2xx
-  assert.deepEqual(ok(200), { kind: 'ok' });
+  // só o status (sem corpo) em /: fora do contrato; rota fora do contrato: só 2xx
+  assert.deepEqual(ok(200), { kind: 'unexpected_status', class: 'body' });
   assert.deepEqual(ok(404), { kind: 'unexpected_status', class: '4xx' });
+  assert.deepEqual(ok({ status: 200 }, '/outra'), { kind: 'ok' });
   assert.deepEqual(ok({ status: 302 }, '/outra'), { kind: 'unexpected_status', class: '3xx' });
   assert.deepEqual(ok({}, '/'), { kind: 'connection' });
-  assert.equal(bodyMatches('[]', { status: 'ok' }), false);
-  assert.equal(bodyMatches('null', { status: 'ok' }), false);
+});
+
+test('contract.check: motivo legível e mediaType normaliza o content-type', () => {
+  assert.equal(contract.mediaType('Application/JSON ; charset=utf-8'), 'application/json');
+  assert.equal(contract.mediaType(['application/json']), 'application/json');
+  assert.equal(contract.mediaType(undefined), '');
+  assert.match(contract.check('/', { status: 200, contentType: 'application/json', body: '' }).reason, /corpo vazio/);
+  assert.match(contract.check('/', { status: 200, contentType: 'application/json', body: '{"name":"x","version":"1","commit":"a"}' }).reason, /campo name/);
+  assert.match(contract.check('/', { status: 200, contentType: 'application/json', body: '{"name":"esteira-agentica","version":"1"}' }).reason, /campo commit/);
+  assert.match(contract.check('/healthz', { status: 200, body: '{"status":"ok","x":1}' }).reason, /fora do contrato: x/);
+  assert.match(contract.check('/', { status: 204 }).reason, /exige 200/);
+  assert.deepEqual(contract.check('/', {}), { ok: false, class: 'status', reason: 'sem status' });
+  assert.deepEqual(contract.routes(), ['/', '/healthz']);
 });
 
 test('unexpected_status entra nos contadores por faixa e na soma de erros (o que o G9 soma)', async () => {
   const counters = createCounters(['canary']);
-  const resp = [{ status: 404 }, { status: 404 }, { status: 301 }, { status: 200 }, { status: 500 }];
+  const resp = [{ status: 404 }, { status: 404 }, { status: 301 }, OK_ROOT, { status: 500 }];
   let i = 0;
   await round({ url: 'http://x/', burst: 5, fetchImpl: async () => resp[i++], counters, target: 'canary', random: () => 0 });
   counters.record('canary', { kind: 'unexpected_status', class: 'body' }, '/healthz');
-  counters.record('canary', { kind: 'unexpected_status', class: '2xx' }, '/healthz');
+  counters.record('canary', { kind: 'unexpected_status', class: '2xx_other' }, '/healthz');
   const snap = counters.snapshot().canary;
   assert.equal(snap.routes['/'].requests, 5);
   assert.equal(snap.routes['/'].errors, 4);
-  assert.deepEqual(snap.routes['/'].unexpected, { '3xx': 1, '4xx': 2, body: 0 });
+  assert.deepEqual(snap.routes['/'].unexpected, { '2xx_other': 0, '3xx': 1, '4xx': 2, body: 0 });
   assert.equal(snap.unexpected_status, 5);
   const text = counters.render();
   assert.match(text, /^loadgen_errors_total\{target="canary",route="\/",kind="unexpected_status",class="4xx"\} 2$/m);
   assert.match(text, /^loadgen_errors_total\{target="canary",route="\/",kind="unexpected_status",class="3xx"\} 1$/m);
   assert.match(text, /^loadgen_errors_total\{target="canary",route="\/",kind="unexpected_status",class="body"\} 0$/m);
   assert.match(text, /^loadgen_errors_total\{target="canary",route="\/healthz",kind="unexpected_status",class="body"\} 1$/m);
-  assert.match(text, /^loadgen_errors_total\{target="canary",route="\/healthz",kind="unexpected_status",class="2xx"\} 1$/m);
+  assert.match(text, /^loadgen_errors_total\{target="canary",route="\/healthz",kind="unexpected_status",class="2xx_other"\} 1$/m);
   assert.match(text, /^loadgen_errors_total\{target="canary",route="\/",kind="status_5xx"\} 1$/m);
   // a soma por alvo/rota, como a consulta do G9 (sum sem filtro de kind), dá os 4 erros de /
   const sum = [...text.matchAll(/^loadgen_errors_total\{target="canary",route="\/",[^}]*\} (\d+)$/gm)].reduce((a, m) => a + Number(m[1]), 0);
@@ -169,7 +210,7 @@ test('get devolve status e corpo (corpo limitado); classify confere o corpo do /
   try {
     const base = `http://127.0.0.1:${server.address().port}`;
     const r = await get(`${base}/healthz`);
-    assert.deepEqual(r, { status: 200, body: '{"status":"ok"}' });
+    assert.deepEqual(r, { status: 200, contentType: undefined, body: '{"status":"ok"}' });
     assert.deepEqual(classify({ status: 'fulfilled', value: r }, '/healthz'), { kind: 'ok' });
     assert.equal((await get(`${base}/big`)).body.length, 4096);
   } finally {
@@ -198,20 +239,35 @@ test('contra o app real com FAULT_STATUS=404: o 404 em / é erro (unexpected_sta
   try {
     const url = `http://127.0.0.1:${server.address().port}/`;
     assert.deepEqual(await run({ url, rounds: 1, burst: 3, random: () => 0, counters, target: 'canary', sleep: async () => {} }), { ok: 0, failed: 3 });
-    assert.deepEqual(counters.snapshot().canary.routes['/'].unexpected, { '3xx': 0, '4xx': 3, body: 0 });
+    assert.deepEqual(counters.snapshot().canary.routes['/'].unexpected, { '2xx_other': 0, '3xx': 0, '4xx': 3, body: 0 });
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
 });
 
+test('contra o app real com FAULT_BODY (empty, truncated, html): 200 fora do contrato é erro (unexpected_status body)', async () => {
+  for (const kind of ['empty', 'truncated', 'html']) {
+    const { server } = startApp({ port: 0, env: { FAULT_RATE: '1', FAULT_BODY: kind } });
+    await new Promise((resolve) => server.once('listening', resolve));
+    const counters = createCounters(['canary']);
+    try {
+      const url = `http://127.0.0.1:${server.address().port}/`;
+      assert.deepEqual(await run({ url, rounds: 1, burst: 3, random: () => 0, counters, target: 'canary', sleep: async () => {} }), { ok: 0, failed: 3 }, kind);
+      assert.deepEqual(counters.snapshot().canary.routes['/'].unexpected, { '2xx_other': 0, '3xx': 0, '4xx': 0, body: 3 }, kind);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+});
+
 test('round registra cada requisição no alvo: N falhas fazem o contador subir N', async () => {
   const counters = createCounters(['canary']);
-  const codes = [500, 500, 200, 'erro', 500];
+  const codes = [500, 500, OK_ROOT, 'erro', 500];
   let i = 0;
   const fetchImpl = async () => {
     const c = codes[i++];
     if (c === 'erro') throw new Error('ECONNRESET');
-    return { status: c };
+    return typeof c === 'number' ? { status: c } : c;
   };
   await round({ url: 'http://x/', burst: 5, fetchImpl, counters, target: 'canary', random: () => 0 });
   const snap = counters.snapshot().canary;

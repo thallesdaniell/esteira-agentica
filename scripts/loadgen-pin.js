@@ -7,7 +7,7 @@
  *
  *   node scripts/loadgen-pin.js source [--commit <sha>]
  *       imprime o checksum de loadgen/ (árvore do git do commit; padrão HEAD) =
- *       (cd loadgen && sha256sum Dockerfile loadgen.js) | sha256sum
+ *       (cd loadgen && sha256sum Dockerfile contract.js contract.json loadgen.js) | sha256sum
  *   node scripts/loadgen-pin.js check
  *       sai 1 se a fonte do HEAD não for a de policy/data/g9.json loadgen.source_sha256
  *   node scripts/loadgen-pin.js pin --image ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:<digest> [--commit <sha>]

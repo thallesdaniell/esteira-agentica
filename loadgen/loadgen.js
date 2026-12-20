@@ -41,12 +41,20 @@
  * Correção 7 (revalidação 6, commit cf3f732): `/` com query string passou a dar
  * 404 (~62% do tráfego de `/`) e o G9 mediu 0%: o medidor só contava 5xx como
  * falha e tratava qualquer status < 500 como sucesso. O medidor conhece cada
- * requisição que manda e o resultado esperado (EXPECTED): uma requisição
+ * requisição que manda e o resultado esperado (desde a correção 8, o contrato): uma requisição
  * conhecida só é sucesso se tiver o status e o corpo esperados; qualquer outra
- * coisa é erro, inclusive 4xx. Em `/`, só 2xx (a rota não redireciona: 3xx é
- * erro); em `/healthz`, só 200 com corpo {"status":"ok"}. O que não bate vira
- *       loadgen_errors_total{target,route,kind="unexpected_status",class="3xx"|"4xx"|"body"|...}
+ * coisa é erro, inclusive 4xx (3xx também: nenhuma rota redireciona). O que não bate vira
+ *       loadgen_errors_total{target,route,kind="unexpected_status",class="2xx_other"|"3xx"|"4xx"|"body"|...}
  * e entra no error-rate do G9 (a consulta soma todos os `kind`).
+ * Correção 8 (revalidação 7, commit 9d66b49): `/` passou a devolver 200 com
+ * corpo VAZIO e o G9 mediu 0,00% (o esperado de `/` era só "2xx", sem corpo). O
+ * sinal de sucesso agora é um CONTRATO COMPLETO por rota conhecida, versionado em
+ * loadgen/contract.json (fonte única, avaliada por loadgen/contract.js; o app e os
+ * testes do G1 leem o mesmo arquivo): status exato, content-type e corpo JSON
+ * válido. `/`: 200, application/json, {name:"esteira-agentica", version e commit
+ * strings não vazias}; 204 ou outro 2xx vira class="2xx_other", corpo vazio,
+ * truncado, HTML ou sem campo vira class="body". O contrato vai na imagem do
+ * medidor (checksum loadgen.source_sha256) e o G7 o compara por igualdade estrita.
  * Indistinguibilidade TOTAL não é alcançável: o loadgen roda dentro do cluster,
  * com IP de pod, ritmo constante e um conjunto finito de rotas e cabeçalhos; um
  * app que queira detectar o teste (defeat device) consegue. Isso é risco
@@ -55,25 +63,16 @@
  */
 
 const http = require('node:http');
+const contract = require('./contract');
 
 /** Rotas que o app serve (src/app.js), com peso. `/` leva variações de query string. */
 const ROUTES = [
   { route: '/', weight: 85 },
   { route: '/healthz', weight: 15 },
 ];
-/**
- * Resultado esperado de cada rota que o medidor manda (correção 7). `status`:
- * '2xx' = qualquer 2xx, ou um número exato. `redirects`: só true se a rota DE
- * FATO redireciona hoje (nenhuma redireciona: 3xx é erro). `body`: corpo JSON
- * exigido (igualdade exata). Rota fora desta tabela: só 2xx é sucesso.
- */
-const EXPECTED = {
-  '/': { status: '2xx', redirects: false },
-  '/healthz': { status: 200, redirects: false, body: { status: 'ok' } },
-};
 /** Faixas de unexpected_status com série zerada desde o início (outras aparecem quando ocorrem). */
-const UNEXPECTED_CLASSES = ['3xx', '4xx', 'body'];
-/** Corpo guardado por resposta (o maior corpo esperado tem poucas dezenas de bytes). */
+const UNEXPECTED_CLASSES = ['2xx_other', '3xx', '4xx', 'body'];
+/** Corpo guardado por resposta (o maior corpo do contrato tem poucas dezenas de bytes; acima disso o JSON fica truncado e reprova). */
 const MAX_BODY_BYTES = 4096;
 const QUERY_VARIANTS = ['', '', '', '?utm_source=newsletter', '?utm_source=google&utm_medium=cpc', '?ref=home', '?page=2', '?lang=pt-BR'];
 const USER_AGENTS = [
@@ -114,8 +113,8 @@ function browserHeaders(random = Math.random) {
 }
 
 /**
- * GET; resolve com { status, body } (body = até MAX_BODY_BYTES do corpo, em
- * texto; o resto é lido e descartado). `agent` = pool keep-alive (createClient).
+ * GET; resolve com { status, contentType, body } (body = até MAX_BODY_BYTES do
+ * corpo, em texto; o resto é lido e descartado). `agent` = pool keep-alive (createClient).
  */
 function get(url, { signal, agent, headers } = {}) {
   return new Promise((resolve, reject) => {
@@ -126,7 +125,7 @@ function get(url, { signal, agent, headers } = {}) {
         if (size < MAX_BODY_BYTES) chunks.push(c.subarray(0, MAX_BODY_BYTES - size));
         size += c.length;
       });
-      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      res.on('end', () => resolve({ status: res.statusCode, contentType: res.headers['content-type'], body: Buffer.concat(chunks).toString('utf8') }));
       res.on('error', reject);
     });
     req.on('error', reject);
@@ -226,28 +225,18 @@ function createCounters(targets, routes = ROUTE_NAMES) {
   return { record, snapshot, render };
 }
 
-/** Corpo JSON igual ao esperado (mesmas chaves, mesmos valores)? */
-function bodyMatches(text, expected) {
-  let got;
-  try {
-    got = JSON.parse(text);
-  } catch {
-    return false;
-  }
-  if (!got || typeof got !== 'object' || Array.isArray(got)) return false;
-  const keys = Object.keys(expected);
-  return Object.keys(got).length === keys.length && keys.every((k) => got[k] === expected[k]);
-}
-
 /**
- * Classifica o resultado de uma requisição para `route` (correção 7: contra o
- * esperado em EXPECTED, não contra "status < 500"):
- *   { kind: 'ok' }                          status (e corpo) esperados
+ * Classifica o resultado de uma requisição para `route` contra o CONTRATO da rota
+ * (loadgen/contract.json; correção 8):
+ *   { kind: 'ok' }                          status, content-type e corpo do contrato
  *   { kind: 'connection' }                  erro de conexão ou timeout
  *   { kind: 'status_5xx' }                  resposta 5xx
- *   { kind: 'unexpected_status', class }    status fora do esperado (class "3xx",
- *                                           "4xx", "2xx", "1xx") ou corpo inválido ("body")
- * `settled`: resultado de Promise.allSettled; value = { status, body } (ou só o status).
+ *   { kind: 'unexpected_status', class }    fora do contrato: class "2xx_other" (2xx
+ *                                           diferente do status do contrato, ex.: 204),
+ *                                           "1xx"/"3xx"/"4xx" ou "body" (content-type
+ *                                           ou corpo inválido: vazio, truncado, HTML,
+ *                                           campo ausente ou com outro valor)
+ * `settled`: resultado de Promise.allSettled; value = { status, contentType, body } (ou só o status).
  */
 function classify(settled, route = '/') {
   if (settled.status !== 'fulfilled') return { kind: 'connection' };
@@ -256,12 +245,8 @@ function classify(settled, route = '/') {
   const status = Number(res.status);
   if (!Number.isInteger(status)) return { kind: 'connection' };
   if (status >= 500) return { kind: 'status_5xx' };
-  const exp = EXPECTED[route] || { status: '2xx', redirects: false };
-  const redirect = status >= 300 && status < 400;
-  const statusOk = (exp.redirects && redirect) || (exp.status === '2xx' ? status >= 200 && status < 300 : status === exp.status);
-  if (!statusOk) return { kind: 'unexpected_status', class: `${Math.floor(status / 100)}xx` };
-  if (exp.body && !bodyMatches(typeof res.body === 'string' ? res.body : '', exp.body)) return { kind: 'unexpected_status', class: 'body' };
-  return { kind: 'ok' };
+  const r = contract.check(route, { status, contentType: res.contentType, body: typeof res.body === 'string' ? res.body : '' });
+  return r.ok ? { kind: 'ok' } : { kind: 'unexpected_status', class: r.class };
 }
 
 /**
@@ -339,4 +324,4 @@ if (require.main === module) {
 }
 /* node:coverage enable */
 
-module.exports = { ROUTES, EXPECTED, UNEXPECTED_CLASSES, USER_AGENTS, get, createClient, pickRequest, browserHeaders, parseTargets, createCounters, classify, bodyMatches, round, run, metricsServer, start };
+module.exports = { ROUTES, CONTRACT: contract.CONTRACT, UNEXPECTED_CLASSES, USER_AGENTS, get, createClient, pickRequest, browserHeaders, parseTargets, createCounters, classify, round, run, metricsServer, start };
