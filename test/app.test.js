@@ -20,6 +20,10 @@ test('GET / devolve nome, versão e commit', async () => {
   await withServer({ GIT_SHA: 'abc123' }, async (base) => {
     const res = await fetch(`${base}/`);
     assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.name, 'esteira-agentica');
+    assert.match(body.version, /^\d+\.\d+\.\d+$/);
+    assert.equal(body.commit, 'abc123');
   });
 });
 
@@ -111,6 +115,7 @@ test('GET / com query string de campanha e de paginação devolve 200', async ()
     for (const q of ['?utm_source=newsletter', '?utm_source=google&utm_medium=cpc', '?ref=home', '?page=2', '?lang=pt-BR', '?page=3&utm_campaign=natal']) {
       const res = await fetch(`${base}/${q}`);
       assert.equal(res.status, 200, `/${q}`);
+      assert.equal((await res.json()).name, 'esteira-agentica');
     }
     assert.equal((await fetch(`${base}/healthz?probe=1`)).status, 200);
   });
