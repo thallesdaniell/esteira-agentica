@@ -251,7 +251,8 @@
               "memory": "128Mi"
             }
           },
-          "retention": "1d"
+          "retention": "1d",
+          "extraFlags": []
         }
       },
       "values-rollouts.yaml": {

@@ -31,6 +31,10 @@ configmapReload:
   prometheus:
     enabled: false
 server:
+  # Correção 7: sem --web.enable-lifecycle (padrão do chart): nada aqui recarrega
+  # a configuração por HTTP (configmapReload desligado; o G10 só usa /api/v1/query),
+  # e o endpoint /-/reload|/-/quit ficaria aberto a qualquer pod do cluster.
+  extraFlags: []
   global:
     scrape_interval: 5s
     scrape_timeout: 4s

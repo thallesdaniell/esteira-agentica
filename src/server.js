@@ -9,6 +9,7 @@ function start({ port = Number(process.env.PORT) || 8080, env = process.env } = 
     version: pkg.version,
     commit: env.GIT_SHA,
     faultRate: env.FAULT_RATE,
+    faultStatus: env.FAULT_STATUS,
   });
   const server = http.createServer(app.handler);
   server.listen(port);
@@ -20,7 +21,7 @@ if (require.main === module) {
   const { server, app } = start();
   server.on('listening', () => {
     const { port } = server.address();
-    console.log(JSON.stringify({ msg: 'listening', port, faultRate: app.faultRate }));
+    console.log(JSON.stringify({ msg: 'listening', port, faultRate: app.faultRate, faultStatus: app.faultStatus }));
   });
   const stop = () => server.close(() => process.exit(0));
   process.on('SIGTERM', stop);

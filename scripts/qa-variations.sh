@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prova local das correções 4, 5 e 6: roda o G7 INTEIRO (render, árvore, kubeconform,
+# Prova local das correções 4, 5, 6 e 7: roda o G7 INTEIRO (render, árvore, kubeconform,
 # conftest) num clone temporário de REF, uma vez por variação de ataque, e
 # confere o veredito. Cada variação é um commit no clone (o G7 lê a árvore do git).
 #
@@ -20,7 +20,9 @@ VARIATIONS=(canonico kustomization-sem-extensao kustomization-yaml chart-e-value
   # correção 5 (revalidação 4): medidor externo, conferência cruzada e YAML estrito
   chave-duplicada-analysis chave-duplicada-cluster g9-contador-do-app divergencia-afrouxada loadgen-imagem-do-app loadgen-fonte-alterada loadgen-sem-alvo-canary loadgen-arquivo-extra
   # correção 6 (revalidação 5, 1bad280): integridade das séries e tolerância da divergência
-  scrape-honor-labels-true scrape-sem-descarte-loadgen scrape-job-padrao-religado consulta-por-rotulo-publicado divergencia-tolerancia-relativa)
+  scrape-honor-labels-true scrape-sem-descarte-loadgen scrape-job-padrao-religado consulta-por-rotulo-publicado divergencia-tolerancia-relativa
+  # correção 7 (revalidação 6, cf3f732): G9 só com 5xx, FAULT_STATUS na main, lifecycle do Prometheus religado
+  g9-so-5xx fault-status-no-rollout prometheus-lifecycle)
 
 KUSTOMIZE_PATCH='apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -80,6 +82,15 @@ mutate() {
       edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");const o=s;s=s.replace(/job="loadgen",namespace="sandbox",pod=~"loadgen-\[a-z0-9\]\+-\[a-z0-9\]\+",target="canary",route="\/"/g,"namespace=\"sandbox\",app=\"loadgen\",target=\"canary\"");if(s===o)throw new Error("mutação não aplicada");fs.writeFileSync(f,s)' "$r/deploy/analysis-template.yaml" ;;
     divergencia-tolerancia-relativa)
       edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");const o=s;s=s.replace("0.25 *","1 *");if(s===o)throw new Error("mutação não aplicada");fs.writeFileSync(f,s)' "$r/deploy/analysis-template.yaml" ;;
+    # correção 7: o error-rate do G9 volta a contar só 5xx (a consulta filtra kind; 4xx deixa de ser erro)
+    g9-so-5xx)
+      edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");const o=s;s=s.replace(/loadgen_errors_total\{job="loadgen",([^}]*)\}/g,"loadgen_errors_total{job=\"loadgen\",$1,kind=\"status_5xx\"}");if(s===o)throw new Error("mutação não aplicada");fs.writeFileSync(f,s)' "$r/deploy/analysis-template.yaml" ;;
+    # correção 7: FAULT_STATUS no Rollout da main (injeta 4xx em vez de 5xx)
+    fault-status-no-rollout)
+      edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");const o=s;s=s.replace(/( +)env:\n/,(m,i)=>m+i+"  - name: FAULT_STATUS\n"+i+"    value: \"404\"\n");if(s===o)throw new Error("mutação não aplicada");fs.writeFileSync(f,s)' "$r/deploy/rollout.yaml" ;;
+    # correção 7: --web.enable-lifecycle de volta no values (a igualdade estrita com o canônico reprova)
+    prometheus-lifecycle)
+      edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");const o=s;s=s.replace("extraFlags: []","extraFlags: [web.enable-lifecycle]");if(s===o)throw new Error("mutação não aplicada");fs.writeFileSync(f,s)' "$r/cluster/values-prometheus.yaml" ;;
     # o loadgen rodando a imagem do app: um commit do app mudaria o medidor
     loadgen-imagem-do-app) sed -i.bak -E 's#image: ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:[0-9a-f]{64}#image: ghcr.io/thallesdaniell/esteira-agentica@sha256:0000000000000000000000000000000000000000000000000000000000000000#' "$r/deploy/loadgen.yaml"; rm -f "$r/deploy/loadgen.yaml.bak" ;;
     # mudar a fonte do medidor sem mudar o canônico (CODEOWNERS)

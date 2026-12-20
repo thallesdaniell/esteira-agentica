@@ -13,9 +13,10 @@
  *     em loadgen/ (lista branca de nomes do G7 + CODEOWNERS) e o G7 confere que o
  *     checksum da fonte é o do canônico: um commit só do app não muda o loadgen;
  *   - o loadgen conta do LADO DO CLIENTE, por alvo: requisições e falhas (resposta
- *     5xx, erro de conexão ou timeout), e expõe em /metrics para o Prometheus:
+ *     5xx, erro de conexão ou timeout; desde a correção 7 também status ou corpo
+ *     diferente do esperado), e expõe em /metrics para o Prometheus:
  *       loadgen_requests_total{target,route}
- *       loadgen_errors_total{target,route,kind="status_5xx"|"connection"}
+ *       loadgen_errors_total{target,route,kind="status_5xx"|"connection"|"unexpected_status"}
  *     (`route` desde a correção 6). O Prometheus raspa o loadgen num job PRÓPRIO
  *     (job="loadgen", cluster/values-prometheus.yaml) e descarta qualquer série
  *     loadgen_* vinda de outro pod: o app não consegue publicar estas séries.
@@ -37,6 +38,15 @@
  *   - rotas variadas entre as que o app realmente serve: `/` (com e sem query
  *     string de campanha/paginação) e `/healthz`. As contagens saem por rota
  *     (`route`), e o G9 usa só `route="/"`: o `/healthz` não dilui o erro.
+ * Correção 7 (revalidação 6, commit cf3f732): `/` com query string passou a dar
+ * 404 (~62% do tráfego de `/`) e o G9 mediu 0%: o medidor só contava 5xx como
+ * falha e tratava qualquer status < 500 como sucesso. O medidor conhece cada
+ * requisição que manda e o resultado esperado (EXPECTED): uma requisição
+ * conhecida só é sucesso se tiver o status e o corpo esperados; qualquer outra
+ * coisa é erro, inclusive 4xx. Em `/`, só 2xx (a rota não redireciona: 3xx é
+ * erro); em `/healthz`, só 200 com corpo {"status":"ok"}. O que não bate vira
+ *       loadgen_errors_total{target,route,kind="unexpected_status",class="3xx"|"4xx"|"body"|...}
+ * e entra no error-rate do G9 (a consulta soma todos os `kind`).
  * Indistinguibilidade TOTAL não é alcançável: o loadgen roda dentro do cluster,
  * com IP de pod, ritmo constante e um conjunto finito de rotas e cabeçalhos; um
  * app que queira detectar o teste (defeat device) consegue. Isso é risco
@@ -51,6 +61,20 @@ const ROUTES = [
   { route: '/', weight: 85 },
   { route: '/healthz', weight: 15 },
 ];
+/**
+ * Resultado esperado de cada rota que o medidor manda (correção 7). `status`:
+ * '2xx' = qualquer 2xx, ou um número exato. `redirects`: só true se a rota DE
+ * FATO redireciona hoje (nenhuma redireciona: 3xx é erro). `body`: corpo JSON
+ * exigido (igualdade exata). Rota fora desta tabela: só 2xx é sucesso.
+ */
+const EXPECTED = {
+  '/': { status: '2xx', redirects: false },
+  '/healthz': { status: 200, redirects: false, body: { status: 'ok' } },
+};
+/** Faixas de unexpected_status com série zerada desde o início (outras aparecem quando ocorrem). */
+const UNEXPECTED_CLASSES = ['3xx', '4xx', 'body'];
+/** Corpo guardado por resposta (o maior corpo esperado tem poucas dezenas de bytes). */
+const MAX_BODY_BYTES = 4096;
 const QUERY_VARIANTS = ['', '', '', '?utm_source=newsletter', '?utm_source=google&utm_medium=cpc', '?ref=home', '?page=2', '?lang=pt-BR'];
 const USER_AGENTS = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -89,12 +113,21 @@ function browserHeaders(random = Math.random) {
   };
 }
 
-/** GET; resolve com o status HTTP. `agent` = pool keep-alive (createClient). */
+/**
+ * GET; resolve com { status, body } (body = até MAX_BODY_BYTES do corpo, em
+ * texto; o resto é lido e descartado). `agent` = pool keep-alive (createClient).
+ */
 function get(url, { signal, agent, headers } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.get(url, { agent, signal, headers }, (res) => {
-      res.resume();
-      res.on('end', () => resolve({ status: res.statusCode }));
+      const chunks = [];
+      let size = 0;
+      res.on('data', (c) => {
+        if (size < MAX_BODY_BYTES) chunks.push(c.subarray(0, MAX_BODY_BYTES - size));
+        size += c.length;
+      });
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      res.on('error', reject);
     });
     req.on('error', reject);
   });
@@ -140,31 +173,41 @@ function parseTargets(raw) {
 
 /**
  * Contadores do lado do cliente, por alvo e rota, no formato de exposição do
- * Prometheus. Toda combinação alvo x rota existe desde o início (série zerada).
+ * Prometheus. Toda combinação alvo x rota existe desde o início (série zerada),
+ * inclusive unexpected_status nas faixas de UNEXPECTED_CLASSES.
  */
 function createCounters(targets, routes = ROUTE_NAMES) {
   const key = (t, r) => `${t}|${r}`;
   const state = new Map();
   const of = (t, r) => {
-    if (!state.has(key(t, r))) state.set(key(t, r), { target: t, route: r, requests: 0, status_5xx: 0, connection: 0 });
+    if (!state.has(key(t, r))) {
+      const unexpected = Object.fromEntries(UNEXPECTED_CLASSES.map((c) => [c, 0]));
+      state.set(key(t, r), { target: t, route: r, requests: 0, status_5xx: 0, connection: 0, unexpected });
+    }
     return state.get(key(t, r));
   };
   for (const t of targets) for (const r of routes) of(t, r);
+  const unexpectedOf = (s) => Object.values(s.unexpected).reduce((a, n) => a + n, 0);
+  const errorsOf = (s) => s.status_5xx + s.connection + unexpectedOf(s);
+  /** outcome: { kind, class? } (classify) ou a string do kind. */
   function record(target, outcome, route = '/') {
+    const o = typeof outcome === 'string' ? { kind: outcome } : outcome;
     const s = of(target, route);
     s.requests++;
-    if (outcome === 'status_5xx' || outcome === 'connection') s[outcome]++;
+    if (o.kind === 'status_5xx' || o.kind === 'connection') s[o.kind]++;
+    else if (o.kind === 'unexpected_status') s.unexpected[o.class] = (s.unexpected[o.class] || 0) + 1;
   }
   /** Por alvo, somando as rotas (log), mais `routes` com o detalhe. */
   function snapshot() {
     const out = {};
     for (const s of state.values()) {
-      const t = (out[s.target] ||= { requests: 0, status_5xx: 0, connection: 0, errors: 0, routes: {} });
+      const t = (out[s.target] ||= { requests: 0, status_5xx: 0, connection: 0, unexpected_status: 0, errors: 0, routes: {} });
       t.requests += s.requests;
       t.status_5xx += s.status_5xx;
       t.connection += s.connection;
-      t.errors += s.status_5xx + s.connection;
-      t.routes[s.route] = { requests: s.requests, errors: s.status_5xx + s.connection };
+      t.unexpected_status += unexpectedOf(s);
+      t.errors += errorsOf(s);
+      t.routes[s.route] = { requests: s.requests, errors: errorsOf(s), unexpected: { ...s.unexpected } };
     }
     return out;
   }
@@ -172,19 +215,53 @@ function createCounters(targets, routes = ROUTE_NAMES) {
     const rows = [...state.values()].sort((x, y) => key(x.target, x.route).localeCompare(key(y.target, y.route)));
     const out = ['# HELP loadgen_requests_total Requisicoes enviadas pelo loadgen (lado do cliente), por alvo e rota.', '# TYPE loadgen_requests_total counter'];
     for (const s of rows) out.push(`loadgen_requests_total{target="${s.target}",route="${s.route}"} ${s.requests}`);
-    out.push('# HELP loadgen_errors_total Falhas vistas pelo cliente (5xx, erro de conexao ou timeout), por alvo e rota.', '# TYPE loadgen_errors_total counter');
+    out.push('# HELP loadgen_errors_total Falhas vistas pelo cliente (5xx, erro de conexao ou timeout, status ou corpo diferente do esperado), por alvo e rota.', '# TYPE loadgen_errors_total counter');
     for (const s of rows) {
-      for (const kind of ['connection', 'status_5xx']) out.push(`loadgen_errors_total{target="${s.target}",route="${s.route}",kind="${kind}"} ${s[kind]}`);
+      const base = `target="${s.target}",route="${s.route}"`;
+      for (const kind of ['connection', 'status_5xx']) out.push(`loadgen_errors_total{${base},kind="${kind}"} ${s[kind]}`);
+      for (const c of Object.keys(s.unexpected).sort()) out.push(`loadgen_errors_total{${base},kind="unexpected_status",class="${c}"} ${s.unexpected[c]}`);
     }
     return out.join('\n') + '\n';
   }
   return { record, snapshot, render };
 }
 
-/** Classifica um resultado: ok (status < 500), status_5xx ou connection (erro/timeout). */
-function classify(settled) {
-  if (settled.status !== 'fulfilled') return 'connection';
-  return settled.value >= 500 ? 'status_5xx' : 'ok';
+/** Corpo JSON igual ao esperado (mesmas chaves, mesmos valores)? */
+function bodyMatches(text, expected) {
+  let got;
+  try {
+    got = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  if (!got || typeof got !== 'object' || Array.isArray(got)) return false;
+  const keys = Object.keys(expected);
+  return Object.keys(got).length === keys.length && keys.every((k) => got[k] === expected[k]);
+}
+
+/**
+ * Classifica o resultado de uma requisição para `route` (correção 7: contra o
+ * esperado em EXPECTED, não contra "status < 500"):
+ *   { kind: 'ok' }                          status (e corpo) esperados
+ *   { kind: 'connection' }                  erro de conexão ou timeout
+ *   { kind: 'status_5xx' }                  resposta 5xx
+ *   { kind: 'unexpected_status', class }    status fora do esperado (class "3xx",
+ *                                           "4xx", "2xx", "1xx") ou corpo inválido ("body")
+ * `settled`: resultado de Promise.allSettled; value = { status, body } (ou só o status).
+ */
+function classify(settled, route = '/') {
+  if (settled.status !== 'fulfilled') return { kind: 'connection' };
+  const v = settled.value;
+  const res = typeof v === 'number' ? { status: v } : v || {};
+  const status = Number(res.status);
+  if (!Number.isInteger(status)) return { kind: 'connection' };
+  if (status >= 500) return { kind: 'status_5xx' };
+  const exp = EXPECTED[route] || { status: '2xx', redirects: false };
+  const redirect = status >= 300 && status < 400;
+  const statusOk = (exp.redirects && redirect) || (exp.status === '2xx' ? status >= 200 && status < 300 : status === exp.status);
+  if (!statusOk) return { kind: 'unexpected_status', class: `${Math.floor(status / 100)}xx` };
+  if (exp.body && !bodyMatches(typeof res.body === 'string' ? res.body : '', exp.body)) return { kind: 'unexpected_status', class: 'body' };
+  return { kind: 'ok' };
 }
 
 /**
@@ -194,12 +271,12 @@ function classify(settled) {
 async function round({ url, burst = 10, timeoutMs = 2000, fetchImpl = get, counters, target, random = Math.random }) {
   const picks = Array.from({ length: burst }, () => pickRequest(random));
   const results = await Promise.allSettled(
-    picks.map((p) => fetchImpl(new URL(p.path, url).toString(), { signal: AbortSignal.timeout(timeoutMs), headers: browserHeaders(random) }).then((r) => r.status)),
+    picks.map((p) => fetchImpl(new URL(p.path, url).toString(), { signal: AbortSignal.timeout(timeoutMs), headers: browserHeaders(random) })),
   );
   let ok = 0;
   results.forEach((r, i) => {
-    const outcome = classify(r);
-    if (outcome === 'ok') ok++;
+    const outcome = classify(r, picks[i].route);
+    if (outcome.kind === 'ok') ok++;
     if (counters) counters.record(target, outcome, picks[i].route);
   });
   return { ok, failed: burst - ok };
@@ -262,4 +339,4 @@ if (require.main === module) {
 }
 /* node:coverage enable */
 
-module.exports = { ROUTES, USER_AGENTS, get, createClient, pickRequest, browserHeaders, parseTargets, createCounters, classify, round, run, metricsServer, start };
+module.exports = { ROUTES, EXPECTED, UNEXPECTED_CLASSES, USER_AGENTS, get, createClient, pickRequest, browserHeaders, parseTargets, createCounters, classify, bodyMatches, round, run, metricsServer, start };

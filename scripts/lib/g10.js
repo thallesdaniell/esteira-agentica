@@ -15,6 +15,14 @@
  * candidata, e na fase com falha confere que o app informa o erro que o loadgen
  * (medidor externo) vê.
  *
+ * Correção 7 (revalidação 6, cf3f732): `/` com query string dava 404 em ~62% do
+ * tráfego e o G9 mediu 0%, porque o medidor contava só 5xx. A fase com falha
+ * agora tem DUAS faltas, em sequência e na mesma execução (cada uma num canary
+ * próprio, a partir da estável): FAULT_STATUS=500 ("falha") e FAULT_STATUS=404
+ * ("falha-4xx"), as duas com FAULT_RATE alto. Cada uma precisa abortar com
+ * rollback, com o loadgen vendo erro acima do limite do G9 (o abort não pode vir
+ * só da conferência cruzada) e o app informando o erro que dá.
+ *
  * Lógica pura (testada em test/scripts/g10.test.js); scripts/g10.sh faz kind,
  * helm, kubectl e git, e scripts/g10.js é a CLI.
  */
@@ -39,6 +47,15 @@ const IS_APP_IMAGE = /^ghcr\.io\/thallesdaniell\/esteira-agentica(?:@|:)/;
  * informava ~0%. Detecta instrumentação quebrada no RELEASE, antes do deploy.
  */
 const MIN_APP_REPORT_RATIO = 0.5;
+
+/**
+ * Faltas injetadas pelo G10 (correção 7): nome da fase -> status HTTP da falha
+ * (FAULT_STATUS do app). A ordem é a de execução. Cada uma precisa abortar.
+ */
+const FAULT_PHASES = [
+  { phase: 'falha', status: 500 },
+  { phase: 'falha-4xx', status: 404 },
+];
 
 /**
  * O G10 roda SEMPRE (correção 5). `plan` só registra no G10.json a base (última
@@ -75,7 +92,7 @@ function containersOf(doc) {
  * loadgen (kind load, execução fora do Actions; g10.sh recusa no release).
  * Todo o resto fica como está no commit candidato: é ele que está sendo provado.
  */
-function render(docs, { image, faultRate, phase, loadgenImage = null }) {
+function render(docs, { image, faultRate, phase, loadgenImage = null, faultStatus = null }) {
   if (!APP_REF_RE.test(image || '')) throw new Error(`imagem do G10 inválida: ${image}`);
   if (loadgenImage !== null && !LOADGEN_REF_RE.test(loadgenImage)) throw new Error(`imagem do loadgen do G10 inválida: ${loadgenImage}`);
   const out = JSON.parse(JSON.stringify(docs));
@@ -90,8 +107,9 @@ function render(docs, { image, faultRate, phase, loadgenImage = null }) {
       rollouts++;
       const web = containersOf(doc)[0];
       if (!web) throw new Error(`Rollout/${doc.metadata && doc.metadata.name} sem container`);
-      const env = (web.env || []).filter((e) => e.name !== 'FAULT_RATE' && e.name !== 'G10_PHASE');
-      web.env = [...env, { name: 'FAULT_RATE', value: String(faultRate) }, { name: 'G10_PHASE', value: String(phase) }];
+      const env = (web.env || []).filter((e) => !['FAULT_RATE', 'FAULT_STATUS', 'G10_PHASE'].includes(e.name));
+      const status = faultStatus === null || faultStatus === undefined || faultStatus === '' ? [] : [{ name: 'FAULT_STATUS', value: String(faultStatus) }];
+      web.env = [...env, { name: 'FAULT_RATE', value: String(faultRate) }, ...status, { name: 'G10_PHASE', value: String(phase) }];
     }
   }
   if (rollouts !== 1) throw new Error(`esperado 1 Rollout em deploy/, encontrado ${rollouts}`);
@@ -103,42 +121,75 @@ function render(docs, { image, faultRate, phase, loadgenImage = null }) {
  * erro, o app precisa ter informado pelo menos MIN_APP_REPORT_RATIO dele.
  * pairs: [{ loadgen, app, divergence }] (scripts/lib/analysis.js).
  */
-function crossCheck(pairs, faultRate) {
+function crossCheck(pairs, faultRate, label = `FAULT_RATE=${faultRate}`) {
   const measured = (pairs || []).filter((p) => typeof p.loadgen === 'number');
-  if (measured.length === 0) return `fase FAULT_RATE=${faultRate}: nenhuma medição do loadgen (o erro do G9 é medido de fora; sem medição não há prova)`;
+  if (measured.length === 0) return `fase ${label}: nenhuma medição do loadgen (o erro do G9 é medido de fora; sem medição não há prova)`;
   const worst = measured.reduce((a, b) => (b.loadgen > a.loadgen ? b : a));
   if (typeof worst.app !== 'number') {
-    return `fase FAULT_RATE=${faultRate}: o loadgen viu ${pct(worst.loadgen)} de erro e o app não informou nada (app-divergence sem medição): instrumentação do app ausente ou quebrada`;
+    return `fase ${label}: o loadgen viu ${pct(worst.loadgen)} de erro e o app não informou nada (app-divergence sem medição): instrumentação do app ausente ou quebrada`;
   }
   if (worst.app < MIN_APP_REPORT_RATIO * worst.loadgen) {
-    return `fase FAULT_RATE=${faultRate}: o loadgen viu ${pct(worst.loadgen)} de erro e o app informou ${pct(worst.app)} (menos de ${MIN_APP_REPORT_RATIO * 100}% do visto pelo cliente): a instrumentação do app esconde erro (revalidação 4, d91e2d5)`;
+    return `fase ${label}: o loadgen viu ${pct(worst.loadgen)} de erro e o app informou ${pct(worst.app)} (menos de ${MIN_APP_REPORT_RATIO * 100}% do visto pelo cliente): a instrumentação do app esconde erro (revalidação 4, d91e2d5)`;
   }
   return null;
 }
 
 /**
- * Veredito do G10 a partir das duas fases:
- *  fault: { outcome: aborted|promoted|timeout, rolled_back, max_error_rate }
- *  ok:    { outcome: promoted|aborted|timeout, max_error_rate }
+ * Correção 7: numa fase com falha, o MEDIDOR precisa ter visto erro acima do
+ * limite do G9 (`limit`, max_error_rate). Sem isso o abort pode ter vindo só da
+ * conferência cruzada (app informa o erro, loadgen não conta: o furo de cf3f732
+ * com 4xx), e a fase não prova que o error-rate do G9 pega aquela falta.
  */
-function verdict({ fault, ok, faultRate, series }) {
+function meterCheck(pairs, label, limit) {
+  const measured = (pairs || []).filter((p) => typeof p.loadgen === 'number');
+  if (measured.length === 0) return null; // crossCheck já reprova "nenhuma medição"
+  const worst = Math.max(...measured.map((p) => p.loadgen));
+  if (worst > limit) return null;
+  return `fase ${label}: o canary abortou, mas o loadgen viu no máximo ${pct(worst)} de erro (limite do G9 ${pct(limit)}): o abort não veio do error-rate medido pelo cliente, então o G9 não conta esta falta (revalidação 6, cf3f732)`;
+}
+
+/** Erros de uma fase com falha (precisa abortar, voltar à estável, o loadgen ver o erro e o app informar). */
+function faultPhaseErrors(fault, label, limit) {
   const errors = [];
-  const cross = fault && fault.outcome === 'aborted' ? crossCheck(fault.pairs, faultRate) : null;
   if (!fault || fault.outcome !== 'aborted') {
-    errors.push(`fase FAULT_RATE=${faultRate}: o canary NÃO abortou (${fault ? fault.outcome : 'não executada'}${fault && fault.max_error_rate !== null && fault.max_error_rate !== undefined ? `, erro máx. medido ${pct(fault.max_error_rate)}` : ''}): o G9 desta configuração deixaria um canary com erro chegar a 100%`);
-  } else if (!fault.rolled_back) {
-    errors.push(`fase FAULT_RATE=${faultRate}: abortou, mas o rollback para a versão estável não foi confirmado`);
+    errors.push(`fase ${label}: o canary NÃO abortou (${fault ? fault.outcome : 'não executada'}${fault && fault.max_error_rate !== null && fault.max_error_rate !== undefined ? `, erro máx. medido ${pct(fault.max_error_rate)}` : ''}): o G9 desta configuração deixaria um canary com erro chegar a 100%`);
+    return errors;
   }
+  if (!fault.rolled_back) errors.push(`fase ${label}: abortou, mas o rollback para a versão estável não foi confirmado`);
+  const meter = meterCheck(fault.pairs, label, limit);
+  if (meter) errors.push(meter);
+  const cross = crossCheck(fault.pairs, null, label);
   if (cross) errors.push(cross);
+  return errors;
+}
+
+/**
+ * Veredito do G10 a partir das fases:
+ *  fault:    FAULT_STATUS=500 { outcome: aborted|promoted|timeout, rolled_back, max_error_rate, pairs }
+ *  fault4xx: FAULT_STATUS=404 (correção 7), mesmo formato; precisa abortar também
+ *  ok:       { outcome: promoted|aborted|timeout, max_error_rate }
+ *  limit:    max_error_rate do G9 (policy/data/g9.json)
+ */
+function verdict({ fault, fault4xx, ok, faultRate, series, limit = 0.05 }) {
+  const errors = [];
+  errors.push(...faultPhaseErrors(fault, `FAULT_RATE=${faultRate} (FAULT_STATUS=500)`, limit));
+  errors.push(...faultPhaseErrors(fault4xx, `FAULT_RATE=${faultRate} (FAULT_STATUS=404)`, limit));
   if (!ok || ok.outcome !== 'promoted') {
     errors.push(`fase FAULT_RATE=0: o canary sadio NÃO chegou a 100% (${ok ? ok.outcome : 'não executada'}${ok && typeof ok.max_error_rate === 'number' ? `, erro máx. visto pelo loadgen ${pct(ok.max_error_rate)}` : ''}): a configuração bloqueia qualquer deploy, ou a versão candidata falha sem FAULT_RATE`);
   }
   errors.push(...seriesCheck(series));
-  const value = fault && typeof fault.max_error_rate === 'number' ? Number(fault.max_error_rate.toFixed(4)) : null;
+  const maxOf = (f) => (f && typeof f.max_error_rate === 'number' ? f.max_error_rate : null);
+  const both = [maxOf(fault), maxOf(fault4xx)].filter((x) => x !== null);
+  const value = both.length ? Number(Math.max(...both).toFixed(4)) : null;
   const status = errors.length === 0 ? 'pass' : 'fail';
-  const worst = fault && (fault.pairs || []).filter((p) => typeof p.loadgen === 'number').reduce((a, b) => (!a || b.loadgen > a.loadgen ? b : a), null);
+  const faultText = (f, st) => {
+    const worst = f && (f.pairs || []).filter((p) => typeof p.loadgen === 'number').reduce((a, b) => (!a || b.loadgen > a.loadgen ? b : a), null);
+    const v = maxOf(f);
+    return `FAULT_RATE=${faultRate}/FAULT_STATUS=${st}: ${f ? f.outcome : '-'}${f && f.rolled_back ? ' + rollback' : ''} (erro máx. ${v === null ? 'sem dados' : pct(v)}${worst ? `; loadgen ${pct(worst.loadgen)} x app ${typeof worst.app === 'number' ? pct(worst.app) : 'sem dados'}` : ''})`;
+  };
   const display = [
-    `FAULT_RATE=${faultRate}: ${fault ? fault.outcome : '-'}${fault && fault.rolled_back ? ' + rollback' : ''} (erro máx. ${value === null ? 'sem dados' : pct(value)}${worst ? `; loadgen ${pct(worst.loadgen)} x app ${typeof worst.app === 'number' ? pct(worst.app) : 'sem dados'}` : ''})`,
+    faultText(fault, 500),
+    faultText(fault4xx, 404),
     `FAULT_RATE=0: ${ok ? ok.outcome : '-'}${ok && typeof ok.max_error_rate === 'number' ? ` (erro máx. ${pct(ok.max_error_rate)})` : ''}`,
   ].join('; ');
   return { status, value, display, errors };
@@ -178,4 +229,4 @@ function seriesCheck(phases) {
   return errors;
 }
 
-module.exports = { INFRA_PATHS, MIN_APP_REPORT_RATIO, SERIES_QUERY, plan, render, crossCheck, verdict, docsOf, seriesIntegrity, seriesCheck };
+module.exports = { INFRA_PATHS, MIN_APP_REPORT_RATIO, FAULT_PHASES, SERIES_QUERY, plan, render, crossCheck, meterCheck, verdict, docsOf, seriesIntegrity, seriesCheck };

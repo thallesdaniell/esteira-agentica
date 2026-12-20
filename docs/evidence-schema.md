@@ -38,7 +38,7 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
 | `duration_ms` | number | duração |
 | `analysis_steps` | object[] | **só no G9**: cada AnalysisRun com as medições de `error-rate` (loadgen, alvo canary), `app-divergence` e `healthz` |
 | `g9` | object | **só no G9** (correção 5, compatível): `max_divergence` (maior divergência app − loadgen, em fração, com sinal) e `pairs` (uma entrada por medição: `step`, `measurement`, `loadgen` = erro visto pelo cliente, `app` = erro informado pelo app = `loadgen + divergence`, `divergence`; desde a correção 6 também `tolerance` = max(0.05, 0.25 × loadgen) e `ratio` = valor medido de `app-divergence`, em unidades da tolerância, com `divergence = ratio × tolerance`), `max_divergence_ratio` e `divergence_tolerance` (`abs`, `rel`) (correção 6) |
-| `g10` | object | **só no G10** (campo adicionado na 1.1, compatível): `trigger` (`run`, `reason`, `base` = `source_commit` da última promoção assinada, `touched` = arquivos de configuração no diff), `skip_g7` (bool: configuração instalada sem o G7, modo de defesa em profundidade), `fault_rate` (número), `series` (correção 6: `falha` e `sadia`, cada uma com `query`, `total`, `forged`, `series` e `lines`: as séries `loadgen_*` por job/pod no fim da fase; `forged > 0` reprova), `phases.fault` e `phases.ok` (cada uma: `outcome` = `aborted`/`promoted`/`timeout`, `rolled_back`, `max_error_rate`, `max_divergence`, `analysis`, `analysis_errors`, `pairs` (loadgen x app, como no G9), `steps` com as medições de cada AnalysisRun, `since`). No G10, `measured.value` é o erro máximo visto pelo loadgen na fase com `FAULT_RATE` alto. Desde a correção 5 o G10 roda em todo release e nunca é `skip` (`trigger.run` é sempre `true`; `touched` fica só como informação) |
+| `g10` | object | **só no G10** (campo adicionado na 1.1, compatível): `trigger` (`run`, `reason`, `base` = `source_commit` da última promoção assinada, `touched` = arquivos de configuração no diff), `skip_g7` (bool: configuração instalada sem o G7, modo de defesa em profundidade), `fault_rate` (número), `fault_statuses` (correção 7: `[500, 404]`, as faltas injetadas), `series` (correção 6: `falha`, `falha-4xx` (correção 7) e `sadia`, cada uma com `query`, `total`, `forged`, `series` e `lines`: as séries `loadgen_*` por job/pod no fim da fase; `forged > 0` reprova), `phases.fault` (`FAULT_STATUS=500`), `phases.fault_4xx` (correção 7, `FAULT_STATUS=404`) e `phases.ok` (cada uma: `outcome` = `aborted`/`promoted`/`timeout`, `rolled_back`, `max_error_rate`, `max_divergence`, `analysis`, `analysis_errors`, `pairs` (loadgen x app, como no G9), `steps` com as medições de cada AnalysisRun, `since`). No G10, `measured.value` é o erro máximo visto pelo loadgen nas fases com `FAULT_RATE` alto (as duas faltas). Desde a correção 5 o G10 roda em todo release e nunca é `skip` (`trigger.run` é sempre `true`; `touched` fica só como informação) |
 
 ## Exemplo (G6 reprovado)
 
@@ -73,8 +73,9 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
 - No teste `unsigned`: `unsigned.json` (resultado `blocked`/`fail`, commit não assinado, topo assinado,
   mensagem de erro do Argo CD, `limits` vivos no cluster) e `unsigned-application-status.yaml`.
 - No cenário `incident`: `incident-ephemeral-key.asc` (pública da chave efêmera do teste).
-- No G10 (artifact `gates-report-g10`): `G10.json`, `g10-falha.json` e `g10-sadia.json` (resultado de cada fase),
-  `g10-analysisruns-falha.json`, `g10-analysisruns-sadia.json` e `g10-rollout-final.yaml`.
+- No G10 (artifact `gates-report-g10`): `G10.json`, `g10-falha.json`, `g10-falha-4xx.json` (correção 7: a falta
+  com `FAULT_STATUS=404`) e `g10-sadia.json` (resultado de cada fase), `g10-analysisruns-falha.json`,
+  `g10-analysisruns-falha-4xx.json`, `g10-analysisruns-sadia.json`, `g10-series-*.json` e `g10-rollout-final.yaml`.
 
 ## `promotion.json` (raiz de cada commit em `env/sandbox`)
 

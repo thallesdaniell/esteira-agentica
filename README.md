@@ -52,7 +52,7 @@ direto no `env/sandbox`. Detalhes, testes e o risco residual em
 | G6 | segredos | gitleaks sem achados | PR, release |
 | G7 | manifests e política | kubeconform válido + OPA (limits, runAsNonRoot, imagem só do app e por digest; **igualdade estrita (lista branca)**: `deploy/` = `policy/data/g9.json`, exceto image/resources/env sem `FAULT_RATE` alto; `argocd/` = `policy/data/argocd.json` com a chave atual do release; `cluster/` = `policy/data/cluster.json`) | PR, release |
 | G8 | imagem | Trivy sem CRITICAL/HIGH com correção (só depois de G1-G7 verdes) | release |
-| G10 | prova do G9 | só se a configuração mudou: kind com a configuração candidata, canary com `FAULT_RATE=0.5` aborta e volta, canary sadio chega a 100% (`scripts/g10.sh`, ~12 min) | release, antes do promote |
+| G10 | prova do G9 | em todo release: kind com a configuração candidata, canary com `FAULT_RATE=0.5` aborta e volta (uma vez com 500 e outra com 404, correção 7), canary sadio chega a 100% (`scripts/g10.sh`, ~13 min) | release, antes do promote |
 | G9 | canary | erro <= 5% e `/healthz` ok em cada passo | deploy (rollback automático) |
 | W1, W2, W3 | SBOM, tamanho > 150 MB, licenças | só avisam | n/a |
 
