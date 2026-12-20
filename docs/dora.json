@@ -1,22 +1,19 @@
 {
-  "generated_at": "2026-12-20T09:31:07.071Z",
+  "generated_at": "2026-12-20T15:17:39.785Z",
   "window_days": 30,
   "totals": {
-    "deployments": 33,
-    "success": 22,
+    "deployments": 34,
+    "success": 23,
     "failure": 11,
     "rollback": 11,
     "inconsistent": 0,
-    "open_incident": {
-      "since": "2026-12-20T09:29:22Z",
-      "deployment_id": 8702250629
-    }
+    "open_incident": null
   },
   "metrics": {
     "deployment_frequency": {
-      "per_day": 9.436,
-      "per_week": 66.05,
-      "observed_days": 2.33,
+      "per_day": 8.942,
+      "per_week": 62.6,
+      "observed_days": 2.57,
       "class": "elite"
     },
     "lead_time_for_changes": {
@@ -25,8 +22,8 @@
       "class": "elite"
     },
     "change_failure_rate": {
-      "ratio": 0.333,
-      "percent": 33.3,
+      "ratio": 0.324,
+      "percent": 32.4,
       "class": "média"
     },
     "time_to_restore": {
@@ -37,9 +34,9 @@
       "class": "elite"
     },
     "time_to_fix": {
-      "median_hours": 1.474,
-      "median_minutes": 88.5,
-      "samples": 10
+      "median_hours": 1.909,
+      "median_minutes": 114.6,
+      "samples": 11
     }
   },
   "events": [
@@ -405,6 +402,17 @@
       "started_at": "2026-12-20T09:28:42Z",
       "aborted_at": "2026-12-20T09:29:18.000Z",
       "restored_at": "2026-12-20T09:29:22.000Z"
+    },
+    {
+      "id": 8704494282,
+      "sha": "9d66b49d906ec21b40a9756243c9c20f172a4e37",
+      "state": "success",
+      "inconsistent": false,
+      "rollback": false,
+      "at": "2026-12-20T12:33:28Z",
+      "started_at": "2026-12-20T12:30:53Z",
+      "aborted_at": null,
+      "restored_at": null
     }
   ],
   "lead_times": [
@@ -567,6 +575,11 @@
       "failure_id": 8698259447,
       "success_id": 8701906633,
       "hours": 5.644
+    },
+    {
+      "failure_id": 8702250629,
+      "success_id": 8704494282,
+      "hours": 3.079
     }
   ],
   "excluded": [
@@ -617,13 +630,13 @@
     }
   ],
   "learning": {
-    "records": 42
+    "records": 43
   },
   "pipeline": [
     {
       "workflow": "dora",
-      "total": 14,
-      "success": 14,
+      "total": 15,
+      "success": 15,
       "median_minutes": 0.6
     },
     {
@@ -646,9 +659,9 @@
     },
     {
       "workflow": "release",
-      "total": 35,
-      "success": 27,
-      "median_minutes": 8.3
+      "total": 36,
+      "success": 28,
+      "median_minutes": 8.4
     }
   ]
 }
