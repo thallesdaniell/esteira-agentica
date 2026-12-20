@@ -34,8 +34,7 @@ function createApp(options = {}) {
   const metrics = options.metrics || createMetrics();
 
   function handler(req, res) {
-    const url = new URL(req.url, 'http://localhost');
-    const path = url.pathname;
+    const path = req.url;
 
     // /metrics e /healthz não sofrem injeção de falha: o probe de
     // readiness e o scrape do Prometheus precisam continuar funcionando
