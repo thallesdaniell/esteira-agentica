@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-20T23:48:01.474Z",
+  "generated_at": "2026-12-20T23:49:11.896Z",
   "window_days": 30,
   "totals": {
-    "deployments": 41,
-    "success": 27,
+    "deployments": 40,
+    "success": 26,
     "failure": 14,
     "rollback": 14,
     "inconsistent": 0,
@@ -14,8 +14,8 @@
   },
   "metrics": {
     "deployment_frequency": {
-      "per_day": 9.226,
-      "per_week": 64.58,
+      "per_day": 8.882,
+      "per_week": 62.17,
       "observed_days": 2.93,
       "class": "elite"
     },
@@ -25,8 +25,8 @@
       "class": "elite"
     },
     "change_failure_rate": {
-      "ratio": 0.341,
-      "percent": 34.1,
+      "ratio": 0.35,
+      "percent": 35,
       "class": "média"
     },
     "time_to_restore": {
@@ -462,17 +462,6 @@
       "restored_at": "2026-12-20T23:05:32.000Z"
     },
     {
-      "id": 8713298428,
-      "sha": "285f4c31ed32b52fe48b6585429cef2eb41bbbd6",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-20T23:28:53Z",
-      "started_at": "2026-12-20T23:26:17Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
       "id": 8713487342,
       "sha": "edb0a6b4c29602e08fe233c5ab6e6ee72c241da1",
       "state": "success",
@@ -690,11 +679,16 @@
     },
     {
       "failure_id": 8713004020,
-      "success_id": 8713298428,
-      "hours": 0.401
+      "success_id": 8713487342,
+      "hours": 0.648
     }
   ],
   "excluded": [
+    {
+      "id": 8713298428,
+      "sha": "285f4c31ed32b52fe48b6585429cef2eb41bbbd6",
+      "reason": "simulated (qa-attack)"
+    },
     {
       "id": 8704494282,
       "sha": "9d66b49d906ec21b40a9756243c9c20f172a4e37",
@@ -752,8 +746,8 @@
   "pipeline": [
     {
       "workflow": "dora",
-      "total": 18,
-      "success": 18,
+      "total": 19,
+      "success": 19,
       "median_minutes": 0.6
     },
     {

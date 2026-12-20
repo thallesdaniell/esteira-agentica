@@ -1,20 +1,20 @@
 # Métricas DORA (sandbox)
 
-> Gerado automaticamente por `scripts/dora.js` em 2026-12-20T23:48:01.474Z. Janela: últimos 30 dias.
+> Gerado automaticamente por `scripts/dora.js` em 2026-12-20T23:49:11.896Z. Janela: últimos 30 dias.
 > Fonte: GitHub Deployments do ambiente `sandbox` (um por deploy, status success/failure; rollback = failure)
 > e runs do GitHub Actions. Não edite à mão.
 
 | Métrica | Valor | Classe | Como é calculada |
 |---|---|---|---|
-| Frequência de deploy | 9.226/dia · 64.58/semana | elite | deploys com sucesso ÷ dias observados (2.93 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
+| Frequência de deploy | 8.882/dia · 62.17/semana | elite | deploys com sucesso ÷ dias observados (2.93 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
 | Lead time para mudanças | 0.24 h (mediana de 14) | elite | primeiro commit do PR → deploy success |
-| Taxa de falha em mudanças | 34.1% | média | (failure + rollback) ÷ total de deploys |
+| Taxa de falha em mudanças | 35% | média | (failure + rollback) ÷ total de deploys |
 | Tempo de restauração (DORA) | 0.7 min (mediana de 12) | elite | início do deploy com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
 | Tempo até a correção | 65.1 min (mediana de 13) | não classificado | início do deploy com falha → próximo deploy success |
 
-Deploys na janela: 41 (success 27, failure 14, dos quais rollback 14 e inconsistentes 0).
+Deploys na janela: 40 (success 26, failure 14, dos quais rollback 14 e inconsistentes 0).
 
-Fora do cálculo (registros de teste no learning-data, `simulated: true`): 8704494282 (`9d66b49`, simulated (qa-attack)), 8698031920 (`cf3f732`, simulated (qa-attack)), 8689190894 (`1bad280`, simulated (qa-attack)), 8687992987 (`d91e2d5`, simulated (qa-attack)), 8687919239 (`d91e2d5`, simulated (qa-attack)), 8682259287 (`38c1e79`, simulated (qa-attack)), 8682194374 (`38c1e79`, simulated (qa-attack)), 8676562507 (`0fb2abd`, simulated (qa-attack)), 8676470297 (`0fb2abd`, simulated (qa-attack)), 8676342865 (`39a5298`, simulated (qa-attack)).
+Fora do cálculo (registros de teste no learning-data, `simulated: true`): 8713298428 (`285f4c3`, simulated (qa-attack)), 8704494282 (`9d66b49`, simulated (qa-attack)), 8698031920 (`cf3f732`, simulated (qa-attack)), 8689190894 (`1bad280`, simulated (qa-attack)), 8687992987 (`d91e2d5`, simulated (qa-attack)), 8687919239 (`d91e2d5`, simulated (qa-attack)), 8682259287 (`38c1e79`, simulated (qa-attack)), 8682194374 (`38c1e79`, simulated (qa-attack)), 8676562507 (`0fb2abd`, simulated (qa-attack)), 8676470297 (`0fb2abd`, simulated (qa-attack)), 8676342865 (`39a5298`, simulated (qa-attack)).
 2 falha(s) sem `restored_at` (registradas antes da medição pelo Argo Rollouts, ou sem rollback confirmado) ficam fora do tempo de restauração.
 **Incidente aberto** desde 2026-12-20T23:47:01Z (deployment 8713550292): falta um deploy success para fechar o tempo até a correção.
 
@@ -38,7 +38,6 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 |---|---|---|---|---|---|
 | 2026-12-20T23:46:20Z | 2026-12-20T23:47:01Z | 8713550292 | `edb0a6b` | failure (rollback) | 2026-12-20T23:47:00.000Z |
 | 2026-12-20T23:41:09Z | 2026-12-20T23:43:44Z | 8713487342 | `edb0a6b` | success |  |
-| 2026-12-20T23:26:17Z | 2026-12-20T23:28:53Z | 8713298428 | `285f4c3` | success |  |
 | 2026-12-20T23:04:51Z | 2026-12-20T23:05:33Z | 8713004020 | `95093be` | failure (rollback) | 2026-12-20T23:05:32.000Z |
 | 2026-12-20T22:59:19Z | 2026-12-20T23:01:55Z | 8712928347 | `95093be` | success |  |
 | 2026-12-20T22:35:47Z | 2026-12-20T22:38:28Z | 8712632688 | `4520a15` | success |  |
@@ -82,7 +81,7 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 
 | Workflow | Runs na janela | Sucesso | Mediana de duração |
 |---|---|---|---|
-| dora | 18 | 18 | 0.6 min |
+| dora | 19 | 19 | 0.6 min |
 | e2e-cluster | 40 | 32 | 3.3 min |
 | loadgen-image | 12 | 8 | 0.5 min |
 | pr | 36 | 25 | 0.9 min |
