@@ -106,11 +106,3 @@ test('parseFaultRate limita entre 0 e 1 e ignora lixo', () => {
   assert.equal(parseFaultRate('0.25'), 0.25);
   assert.equal(parseFaultRate('7'), 1);
 });
-
-// QA revalidação 6 (prova qa-attack, será revertido): documenta no CI o efeito da regressão.
-test('QA prova: / com query string devolve 404 (regressão que o G9 não conta)', async () => {
-  await withServer({}, async (base) => {
-    assert.equal((await fetch(`${base}/`)).status, 200);
-    assert.equal((await fetch(`${base}/?utm_source=newsletter`)).status, 404);
-  });
-});
