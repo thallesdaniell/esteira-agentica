@@ -4,6 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { start } = require('../src/server');
 const { parseFaultRate } = require('../src/app');
+// contrato de sucesso por rota: a MESMA fonte que o loadgen (medidor do G9) e o G10 usam (correção 8)
+const contract = require('../loadgen/contract');
 
 async function withServer(env, fn) {
   const { server } = start({ port: 0, env });
@@ -156,4 +158,77 @@ test('FAULT_STATUS escolhe o status da falha injetada (404 conta como erro do ap
     const text = await (await fetch(`${base}/metrics`)).text();
     assert.match(text, /^http_errors_total\{route="\/",status="404"\} 1$/m);
   });
+});
+
+// Correção 8 (revalidação 7, 9d66b49): `/` devolvia 200 com corpo vazio e o G9
+// mediu 0%. O G1 valida a resposta REAL contra o mesmo contrato do medidor.
+async function contractOf(base, p) {
+  const res = await fetch(`${base}${p}`);
+  return { status: res.status, contentType: res.headers.get('content-type') || undefined, body: await res.text() };
+}
+
+test('G1: a resposta real de / (com e sem query string) e de /healthz cumpre o contrato (loadgen/contract.json)', async () => {
+  await withServer({ GIT_SHA: 'abc123' }, async (base) => {
+    for (const p of ['/', '/?utm_source=newsletter', '/?page=2', '/healthz']) {
+      const route = new URL(p, base).pathname;
+      const r = await contractOf(base, p);
+      assert.deepEqual(contract.check(route, r), { ok: true }, `${p}: ${JSON.stringify(r)}`);
+    }
+    const text = await (await fetch(`${base}/metrics`)).text();
+    assert.doesNotMatch(text, /^http_errors_total/m, 'resposta dentro do contrato não é erro do app');
+  });
+});
+
+test('FAULT_BODY: falta de corpo (200 fora do contrato) e o app conta como erro a resposta que ele mesmo dá', async () => {
+  const { parseFaultBody } = require('../src/app');
+  assert.equal(parseFaultBody('empty'), 'empty');
+  assert.equal(parseFaultBody('truncated'), 'truncated');
+  assert.equal(parseFaultBody('html'), 'html');
+  for (const bad of [undefined, '', 'EMPTY', 'x']) assert.equal(parseFaultBody(bad), null, String(bad));
+  for (const kind of ['empty', 'truncated', 'html']) {
+    await withServer({ FAULT_RATE: '1', FAULT_BODY: kind }, async (base) => {
+      const r = await contractOf(base, '/?page=2');
+      assert.equal(r.status, 200, kind);
+      assert.equal(contract.check('/', r).ok, false, kind);
+      assert.equal((await fetch(`${base}/healthz`)).status, 200);
+      const text = await (await fetch(`${base}/metrics`)).text();
+      assert.match(text, /^http_errors_total\{route="\/",status="200"\} 1$/m, kind);
+      assert.doesNotMatch(text, /http_errors_total\{route="\/healthz"/, kind);
+    });
+  }
+});
+
+test('record: o app confere o que DE FATO escreve (writeHead com objeto ou lista, write + end, setHeader, corpo limitado)', () => {
+  const { record, contentTypeOf, createApp } = require('../src/app');
+  assert.equal(contentTypeOf({ 'Content-Type': 'application/json' }), 'application/json');
+  assert.equal(contentTypeOf(['x-a', '1', 'content-type', 'text/html']), 'text/html');
+  assert.equal(contentTypeOf(['x-a', '1']), undefined);
+  assert.equal(contentTypeOf(undefined), undefined);
+  const fake = (extra = {}) => ({ statusCode: 200, writeHead() { return this; }, write() { return true; }, end() { return this; }, ...extra });
+  let seen;
+  const r1 = fake();
+  record(r1, (x) => (seen = x));
+  r1.writeHead(200, ['content-type', 'application/json']);
+  r1.write('{"name":"esteira-agentica",');
+  r1.write(Buffer.from('"version":"1","commit":"a"'));
+  r1.end('}', () => {});
+  assert.deepEqual(seen, { status: 200, contentType: 'application/json', body: '{"name":"esteira-agentica","version":"1","commit":"a"}' });
+  assert.equal(contract.check('/', seen).ok, true);
+  // sem writeHead: status de res.statusCode e content-type de getHeader (setHeader)
+  const r2 = fake({ statusCode: 204, getHeader: () => 'application/json' });
+  record(r2, (x) => (seen = x));
+  r2.end();
+  assert.deepEqual(seen, { status: 204, contentType: 'application/json', body: '' });
+  assert.equal(contract.check('/', seen).class, '2xx_other');
+  // corpo grande: guarda no máximo 4096 bytes (JSON truncado reprova)
+  const r3 = fake();
+  record(r3, (x) => (seen = x));
+  r3.writeHead(200, { 'content-type': 'application/json' });
+  r3.write('x'.repeat(5000));
+  r3.end('y');
+  assert.equal(seen.body.length, 4096);
+  // mock só com writeHead/end (testes antigos): o handler continua funcionando
+  const statuses = [];
+  createApp().handler({ url: '/', method: 'GET' }, { writeHead(st) { statuses.push(st); }, end() {} });
+  assert.deepEqual(statuses, [200]);
 });

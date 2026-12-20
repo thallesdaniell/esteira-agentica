@@ -191,7 +191,34 @@ function validateCanonical(g9) {
   if (JSON.stringify(allowed) !== '["0"]') errors.push(`fault_rate.allowed ${JSON.stringify(allowed)} (só "0" é permitido na main)`);
   if (JSON.stringify((g9.free_fields || {}).docs) !== JSON.stringify([ROLLOUT_KEY])) errors.push(`free_fields.docs ${JSON.stringify((g9.free_fields || {}).docs)} (só "${ROLLOUT_KEY}" pode ter campo livre; o loadgen é estrito)`);
   errors.push(...validateLoadgen(g9, r));
+  errors.push(...validateContract(g9));
   return errors;
+}
+
+/**
+ * Correção 8: o contrato de sucesso por rota (cópia canônica de loadgen/contract.json,
+ * comparada por igualdade estrita em policy/contract/contract.rego) existe, cobre as
+ * rotas do medidor e o arquivo dele está na lista branca de loadgen/.
+ */
+function validateContract(g9) {
+  const c = g9.contract;
+  if (!c || typeof c !== 'object' || !c.routes) return ['contract ausente (contrato de sucesso por rota, correção 8; cópia de loadgen/contract.json)'];
+  const errors = [];
+  for (const r of ['/', '/healthz']) if (!c.routes[r]) errors.push(`contract: rota ${r} sem contrato`);
+  const wl = ((g9.tree_whitelist || {})[(g9.loadgen || {}).source_dir] || []);
+  for (const f of ['contract.json', 'contract.js']) if (!wl.includes(f)) errors.push(`tree_whitelist.${(g9.loadgen || {}).source_dir} sem ${f} (o contrato vai na imagem do medidor)`);
+  return errors;
+}
+
+/** Texto de uma regra do contrato (tabela do G9). */
+function contractText(route, c) {
+  const b = c.body || {};
+  const parts = [`status ${c.status}`];
+  if (c.content_type) parts.push(`content-type ${c.content_type}`);
+  const eq = Object.entries(b.equals || {}).map(([k, v]) => `${k} = ${JSON.stringify(v)}`);
+  const ne = (b.nonempty_strings || []).map((k) => `${k} string não vazia`);
+  if (b.json) parts.push(`corpo JSON ${b.json === 'object' ? 'objeto' : b.json}${eq.length || ne.length ? ' com ' + [...eq, ...ne].join(', ') : ''}${b.exact ? ' (só esses campos)' : ''}`);
+  return `${code(route)}: ${parts.join(', ')}`;
 }
 
 /** Bloco loadgen do canônico x Deployment/loadgen x Rollout (correção 5). */
@@ -263,7 +290,8 @@ function renderTable(g9) {
   const lgEnv = ((((((m[LOADGEN_KEY] || {}).spec || {}).template || {}).spec || {}).containers || [])[0] || {}).env || [];
   const port = ((web.ports || [])[0] || {}).containerPort;
   const rows = [
-    ['Critério do G9', `taxa de erro do canary **vista pelo cliente (loadgen)** <= ${pct(g9.max_error_rate)} (erro = toda resposta sem o status e o corpo esperados, **inclusive 4xx**, além de 5xx, timeout e falha de conexão; correção 7) **e** divergência app x loadgen dentro de max(${pp(g9.max_divergence)}, ${pct(g9.max_divergence_relative)} do erro do loadgen) **e** \`/healthz\` = \`ok\`, em cada análise`],
+    ['Critério do G9', `taxa de erro do canary **vista pelo cliente (loadgen)** <= ${pct(g9.max_error_rate)} (erro = toda resposta **fora do contrato** da rota, **inclusive 4xx** e 2xx sem o corpo do contrato, além de 5xx, timeout e falha de conexão; correções 7 e 8) **e** divergência app x loadgen dentro de max(${pp(g9.max_divergence)}, ${pct(g9.max_divergence_relative)} do erro do loadgen) **e** \`/healthz\` = \`ok\`, em cada análise`],
+    ['Sinal de sucesso (contrato, correção 8)', `${code('loadgen/contract.json')} (igual a ${code('contract')} deste arquivo; piso em ${code('policy/contract/contract.rego')}): ${Object.entries((g9.contract || {}).routes || {}).map(([r, c]) => contractText(r, c)).join('; ')}; fora do contrato = ${code('unexpected_status')} (${code('class')} ${code('2xx_other')}, ${code('3xx')}, ${code('4xx')} ou ${code('body')})`],
     ['Integridade das séries', `consultas filtram só por rótulos da descoberta: loadgen ${code('{' + Object.entries(SERIES_SELECTORS.loadgen).map(([k, v]) => k + v).join(',') + '}')}; app ${code('{' + Object.entries(SERIES_SELECTORS.app).map(([k, v]) => k + v).join(',') + '}')}; scrape com \`honor_labels: false\` e \`loadgen_*\` descartado fora do job \`loadgen\` (\`cluster/values-prometheus.yaml\`, \`policy/cluster/cluster.rego\`)`],
     ['Medidor externo (loadgen)', `imagem ${code(lg.image)} (fixada por digest; campo **não** livre); fonte ${code(lg.source_dir + '/')} com checksum ${code(lg.source_sha256)}; alvos ${code((lgEnv.find((e) => e.name === 'TARGETS') || {}).value)}; métricas na porta ${lg.metrics_port}`],
     ['Comparação', `**igualdade estrita** de cada documento de \`deploy/\` com \`manifests\` (${Object.keys(m).map(code).join(', ')}); campo a mais, a menos ou diferente reprova; documento fora da lista reprova`],
@@ -325,4 +353,4 @@ function criterionText(g9) {
   return `taxa de erro vista pelo loadgen (cliente, alvo canary) <= ${pct(g9.max_error_rate)}, divergência app x loadgen dentro de max(${pp(g9.max_divergence)}, ${pct(g9.max_divergence_relative)} do erro do loadgen) e /healthz OK em cada passo do canary (${weights.join(', ')}); falha aborta e faz rollback (valores: ${DATA_FILE})`;
 }
 
-module.exports = { DATA_FILE, DOCS_FILE, START, END, TEMPLATE_KEY, ROLLOUT_KEY, LOADGEN_KEY, DIVERGENCE_METRIC, DIVERGENCE_CONDITION, SERIES_SELECTORS, LOADGEN_REPO, divergenceCondition, divergenceTolerance, selectorsOf, selectorErrors, validateLoadgen, checkLoadgenSource, loadCanonical, validateCanonical, renderTable, replaceInDocs, checkDocs, criterionText, durationSeconds };
+module.exports = { DATA_FILE, DOCS_FILE, START, END, TEMPLATE_KEY, ROLLOUT_KEY, LOADGEN_KEY, DIVERGENCE_METRIC, DIVERGENCE_CONDITION, SERIES_SELECTORS, LOADGEN_REPO, divergenceCondition, divergenceTolerance, selectorsOf, selectorErrors, validateLoadgen, validateContract, checkLoadgenSource, loadCanonical, validateCanonical, renderTable, replaceInDocs, checkDocs, criterionText, durationSeconds };

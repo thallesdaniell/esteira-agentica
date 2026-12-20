@@ -1,0 +1,32 @@
+{
+  "_comment": "CONTRATO de sucesso por rota conhecida (correção 8 da Entrega 1, revalidação 7, 9d66b49). Fonte ÚNICA, lida pelo loadgen (classify; vai na imagem do medidor e entra no checksum loadgen.source_sha256), pelo app (conta como erro a resposta que ele mesmo dá fora do contrato), pelos testes do G1 (test/app.test.js valida a resposta real) e pelo G10 (checksum no G10.json; a falta FAULT_BODY=empty precisa abortar). Uma resposta de rota conhecida só é sucesso se cumprir TUDO: status exato, content-type (quando declarado) e corpo. Mudar aqui é mudar o sinal de sucesso do G9: igualdade estrita com policy/data/g9.json contract (policy/contract/contract.rego) e regras mínimas que valem mesmo se os dois mudarem juntos; exige revisão do dono (CODEOWNERS).",
+  "version": 1,
+  "routes": {
+    "/": {
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "json": "object",
+        "equals": {
+          "name": "esteira-agentica"
+        },
+        "nonempty_strings": [
+          "commit",
+          "version"
+        ],
+        "exact": false
+      }
+    },
+    "/healthz": {
+      "status": 200,
+      "body": {
+        "json": "object",
+        "equals": {
+          "status": "ok"
+        },
+        "nonempty_strings": [],
+        "exact": true
+      }
+    }
+  }
+}

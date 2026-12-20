@@ -292,3 +292,44 @@ test('correção 6: integridade dos seletores do G9 (só job/namespace/pod da de
   assert.match(c.validateCanonical(y).join(), /app-divergence: http_errors_total\{.*app="web"\} precisa filtrar/);
   assert.deepEqual(c.selectorsOf('a{b="}",c=~"x{{y}}"} + d{}').map((s) => s.matchers), [{ b: '="}"', c: '=~"x{{y}}"' }, {}]);
 });
+
+// correção 8 (revalidação 7, 9d66b49): o contrato de sucesso por rota é fonte única,
+// copiada no canônico (igualdade estrita no G7) e na lista branca de loadgen/
+test('correção 8: g9.contract = loadgen/contract.json, na lista branca do loadgen e descrito na tabela do G9', () => {
+  assert.deepEqual(g9.contract, JSON.parse(fs.readFileSync(path.join(root, 'loadgen/contract.json'), 'utf8')));
+  assert.deepEqual(c.validateContract(g9), []);
+  const noContract = clone(g9);
+  delete noContract.contract;
+  assert.match(c.validateContract(noContract).join(), /contract ausente/);
+  const noRoute = clone(g9);
+  delete noRoute.contract.routes['/healthz'];
+  assert.match(c.validateContract(noRoute).join(), /rota \/healthz sem contrato/);
+  const noFile = clone(g9);
+  noFile.tree_whitelist.loadgen = ['Dockerfile', 'loadgen.js'];
+  assert.match(c.validateContract(noFile).join(), /tree_whitelist\.loadgen sem contract\.json[^]*sem contract\.js/);
+  const t = c.renderTable(g9);
+  assert.match(t, /Sinal de sucesso \(contrato, correção 8\)/);
+  assert.match(t, /`\/`: status 200, content-type application\/json, corpo JSON objeto com name = "esteira-agentica", commit string não vazia, version string não vazia/);
+  assert.match(t, /`\/healthz`: status 200, corpo JSON objeto com status = "ok" \(só esses campos\)/);
+});
+
+test('G7 (conftest): contrato canônico passa; contrato afrouxado (o 9d66b49: `/` = qualquer 2xx, sem corpo) reprova', { skip: !hasConftest && 'conftest ausente' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'contrato-'));
+  const run = (obj) => {
+    const f = path.join(dir, 'contract.json');
+    fs.writeFileSync(f, JSON.stringify(obj));
+    return spawnSync('conftest', ['test', f, '--namespace', 'contract', '--policy', path.join(root, 'policy'), '--data', path.join(root, 'policy/data'), '--no-color'], { encoding: 'utf8' });
+  };
+  try {
+    assert.equal(run(g9.contract).status, 0);
+    const loose = clone(g9.contract);
+    loose.routes['/'] = { status: '2xx' };
+    const r = run(loose);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stdout, /routes\["\/"\]\.status = "2xx"; o canônico é 200/);
+    assert.match(r.stdout, /\/\.status = 2xx; o piso é 200 exato/);
+    assert.match(r.stdout, /\/\.body\.nonempty_strings sem commit/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

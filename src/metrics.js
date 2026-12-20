@@ -23,7 +23,9 @@ function routeOf(rawUrl) {
  * http_requests_total{route,status} e http_errors_total{route,status}.
  * Erro (correção 7): em rota conhecida, toda resposta não-2xx (o que o medidor
  * externo também conta como erro); em route="other", só 5xx (404 de rota
- * desconhecida é a resposta certa).
+ * desconhecida é a resposta certa). Correção 8: em rota conhecida também toda
+ * resposta fora do CONTRATO (`violation`, conferido por src/app.js contra
+ * loadgen/contract.json: 2xx diferente de 200, content-type ou corpo inválido).
  */
 function createMetrics() {
   const requests = new Map();
@@ -33,13 +35,13 @@ function createMetrics() {
     map.set(key, (map.get(key) || 0) + 1);
   }
 
-  /** rawUrl: req.url (com ou sem query string). */
-  function observe(rawUrl, status) {
+  /** rawUrl: req.url (com ou sem query string); violation: resposta fora do contrato da rota. */
+  function observe(rawUrl, status, violation = false) {
     // Rotas desconhecidas são agrupadas para não explodir a cardinalidade.
     const route = routeOf(rawUrl);
     const key = `${route}|${status}`;
     bump(requests, key);
-    const error = route === 'other' ? status >= 500 : status < 200 || status >= 300;
+    const error = route === 'other' ? status >= 500 : status < 200 || status >= 300 || violation === true;
     if (error) bump(errors, key);
   }
 
@@ -55,7 +57,7 @@ function createMetrics() {
   function render() {
     return [
       ...lines('http_requests_total', 'Total de requisicoes HTTP por rota e status.', requests),
-      ...lines('http_errors_total', 'Respostas HTTP com erro por rota e status (nao-2xx em rota conhecida; 5xx nas demais).', errors),
+      ...lines('http_errors_total', 'Respostas HTTP com erro por rota e status (fora do contrato em rota conhecida; 5xx nas demais).', errors),
       '',
     ].join('\n');
   }

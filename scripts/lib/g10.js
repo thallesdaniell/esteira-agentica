@@ -23,6 +23,14 @@
  * rollback, com o loadgen vendo erro acima do limite do G9 (o abort não pode vir
  * só da conferência cruzada) e o app informando o erro que dá.
  *
+ * Correção 8 (revalidação 7, 9d66b49): `/` devolveu 200 com corpo VAZIO e o G9
+ * mediu 0,00% (o medidor só esperava "2xx" em `/`). O sinal de sucesso virou um
+ * contrato completo por rota (loadgen/contract.json) e o G10 ganhou a TERCEIRA
+ * falta, no mesmo molde: FAULT_BODY=empty ("falha-corpo", 200 com corpo vazio em
+ * metade das respostas de `/`), num canary próprio. Precisa abortar com rollback,
+ * com o loadgen acima do limite do G9 (ele conta o corpo fora do contrato) e o app
+ * informando o erro (ele confere a própria resposta contra o mesmo contrato).
+ *
  * Lógica pura (testada em test/scripts/g10.test.js); scripts/g10.sh faz kind,
  * helm, kubectl e git, e scripts/g10.js é a CLI.
  */
@@ -49,13 +57,16 @@ const IS_APP_IMAGE = /^ghcr\.io\/thallesdaniell\/esteira-agentica(?:@|:)/;
 const MIN_APP_REPORT_RATIO = 0.5;
 
 /**
- * Faltas injetadas pelo G10 (correção 7): nome da fase -> status HTTP da falha
- * (FAULT_STATUS do app). A ordem é a de execução. Cada uma precisa abortar.
+ * Faltas injetadas pelo G10: nome da fase -> FAULT_STATUS (correção 7) ou
+ * FAULT_BODY (correção 8) do app. A ordem é a de execução. Cada uma precisa abortar.
+ * `key` = nome da fase no G10.json (g10.phases) e no argumento do CLI.
  */
 const FAULT_PHASES = [
-  { phase: 'falha', status: 500 },
-  { phase: 'falha-4xx', status: 404 },
+  { phase: 'falha', key: 'fault', status: 500, body: null, label: 'FAULT_STATUS=500' },
+  { phase: 'falha-4xx', key: 'fault_4xx', status: 404, body: null, label: 'FAULT_STATUS=404' },
+  { phase: 'falha-corpo', key: 'fault_body', status: null, body: 'empty', label: 'FAULT_BODY=empty' },
 ];
+const FAULT_BODIES = ['empty', 'truncated', 'html'];
 
 /**
  * O G10 roda SEMPRE (correção 5). `plan` só registra no G10.json a base (última
@@ -92,8 +103,9 @@ function containersOf(doc) {
  * loadgen (kind load, execução fora do Actions; g10.sh recusa no release).
  * Todo o resto fica como está no commit candidato: é ele que está sendo provado.
  */
-function render(docs, { image, faultRate, phase, loadgenImage = null, faultStatus = null }) {
+function render(docs, { image, faultRate, phase, loadgenImage = null, faultStatus = null, faultBody = null }) {
   if (!APP_REF_RE.test(image || '')) throw new Error(`imagem do G10 inválida: ${image}`);
+  if (faultBody !== null && faultBody !== undefined && faultBody !== '' && !FAULT_BODIES.includes(faultBody)) throw new Error(`FAULT_BODY do G10 inválido: ${faultBody}`);
   if (loadgenImage !== null && !LOADGEN_REF_RE.test(loadgenImage)) throw new Error(`imagem do loadgen do G10 inválida: ${loadgenImage}`);
   const out = JSON.parse(JSON.stringify(docs));
   let rollouts = 0;
@@ -107,9 +119,10 @@ function render(docs, { image, faultRate, phase, loadgenImage = null, faultStatu
       rollouts++;
       const web = containersOf(doc)[0];
       if (!web) throw new Error(`Rollout/${doc.metadata && doc.metadata.name} sem container`);
-      const env = (web.env || []).filter((e) => !['FAULT_RATE', 'FAULT_STATUS', 'G10_PHASE'].includes(e.name));
+      const env = (web.env || []).filter((e) => !['FAULT_RATE', 'FAULT_STATUS', 'FAULT_BODY', 'G10_PHASE'].includes(e.name));
       const status = faultStatus === null || faultStatus === undefined || faultStatus === '' ? [] : [{ name: 'FAULT_STATUS', value: String(faultStatus) }];
-      web.env = [...env, { name: 'FAULT_RATE', value: String(faultRate) }, ...status, { name: 'G10_PHASE', value: String(phase) }];
+      const body = faultBody === null || faultBody === undefined || faultBody === '' ? [] : [{ name: 'FAULT_BODY', value: String(faultBody) }];
+      web.env = [...env, { name: 'FAULT_RATE', value: String(faultRate) }, ...status, ...body, { name: 'G10_PHASE', value: String(phase) }];
     }
   }
   if (rollouts !== 1) throw new Error(`esperado 1 Rollout em deploy/, encontrado ${rollouts}`);
@@ -165,31 +178,31 @@ function faultPhaseErrors(fault, label, limit) {
 
 /**
  * Veredito do G10 a partir das fases:
- *  fault:    FAULT_STATUS=500 { outcome: aborted|promoted|timeout, rolled_back, max_error_rate, pairs }
- *  fault4xx: FAULT_STATUS=404 (correção 7), mesmo formato; precisa abortar também
- *  ok:       { outcome: promoted|aborted|timeout, max_error_rate }
- *  limit:    max_error_rate do G9 (policy/data/g9.json)
+ *  fault:     FAULT_STATUS=500 { outcome: aborted|promoted|timeout, rolled_back, max_error_rate, pairs }
+ *  fault4xx:  FAULT_STATUS=404 (correção 7), mesmo formato; precisa abortar também
+ *  faultBody: FAULT_BODY=empty (correção 8), mesmo formato; precisa abortar também
+ *  ok:        { outcome: promoted|aborted|timeout, max_error_rate }
+ *  limit:     max_error_rate do G9 (policy/data/g9.json)
  */
-function verdict({ fault, fault4xx, ok, faultRate, series, limit = 0.05 }) {
+function verdict({ fault, fault4xx, faultBody, ok, faultRate, series, limit = 0.05 }) {
   const errors = [];
-  errors.push(...faultPhaseErrors(fault, `FAULT_RATE=${faultRate} (FAULT_STATUS=500)`, limit));
-  errors.push(...faultPhaseErrors(fault4xx, `FAULT_RATE=${faultRate} (FAULT_STATUS=404)`, limit));
+  const byKey = { fault, fault_4xx: fault4xx, fault_body: faultBody };
+  for (const f of FAULT_PHASES) errors.push(...faultPhaseErrors(byKey[f.key], `FAULT_RATE=${faultRate} (${f.label})`, limit));
   if (!ok || ok.outcome !== 'promoted') {
     errors.push(`fase FAULT_RATE=0: o canary sadio NÃO chegou a 100% (${ok ? ok.outcome : 'não executada'}${ok && typeof ok.max_error_rate === 'number' ? `, erro máx. visto pelo loadgen ${pct(ok.max_error_rate)}` : ''}): a configuração bloqueia qualquer deploy, ou a versão candidata falha sem FAULT_RATE`);
   }
   errors.push(...seriesCheck(series));
   const maxOf = (f) => (f && typeof f.max_error_rate === 'number' ? f.max_error_rate : null);
-  const both = [maxOf(fault), maxOf(fault4xx)].filter((x) => x !== null);
-  const value = both.length ? Number(Math.max(...both).toFixed(4)) : null;
+  const all = FAULT_PHASES.map((f) => maxOf(byKey[f.key])).filter((x) => x !== null);
+  const value = all.length ? Number(Math.max(...all).toFixed(4)) : null;
   const status = errors.length === 0 ? 'pass' : 'fail';
-  const faultText = (f, st) => {
+  const faultText = (f, label) => {
     const worst = f && (f.pairs || []).filter((p) => typeof p.loadgen === 'number').reduce((a, b) => (!a || b.loadgen > a.loadgen ? b : a), null);
     const v = maxOf(f);
-    return `FAULT_RATE=${faultRate}/FAULT_STATUS=${st}: ${f ? f.outcome : '-'}${f && f.rolled_back ? ' + rollback' : ''} (erro máx. ${v === null ? 'sem dados' : pct(v)}${worst ? `; loadgen ${pct(worst.loadgen)} x app ${typeof worst.app === 'number' ? pct(worst.app) : 'sem dados'}` : ''})`;
+    return `FAULT_RATE=${faultRate}/${label}: ${f ? f.outcome : '-'}${f && f.rolled_back ? ' + rollback' : ''} (erro máx. ${v === null ? 'sem dados' : pct(v)}${worst ? `; loadgen ${pct(worst.loadgen)} x app ${typeof worst.app === 'number' ? pct(worst.app) : 'sem dados'}` : ''})`;
   };
   const display = [
-    faultText(fault, 500),
-    faultText(fault4xx, 404),
+    ...FAULT_PHASES.map((f) => faultText(byKey[f.key], f.label)),
     `FAULT_RATE=0: ${ok ? ok.outcome : '-'}${ok && typeof ok.max_error_rate === 'number' ? ` (erro máx. ${pct(ok.max_error_rate)})` : ''}`,
   ].join('; ');
   return { status, value, display, errors };
@@ -229,4 +242,4 @@ function seriesCheck(phases) {
   return errors;
 }
 
-module.exports = { INFRA_PATHS, MIN_APP_REPORT_RATIO, FAULT_PHASES, SERIES_QUERY, plan, render, crossCheck, meterCheck, verdict, docsOf, seriesIntegrity, seriesCheck };
+module.exports = { INFRA_PATHS, MIN_APP_REPORT_RATIO, FAULT_PHASES, FAULT_BODIES, SERIES_QUERY, plan, render, crossCheck, meterCheck, verdict, docsOf, seriesIntegrity, seriesCheck };

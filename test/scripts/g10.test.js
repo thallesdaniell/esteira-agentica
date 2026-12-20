@@ -46,7 +46,12 @@ test('render: troca a imagem do app, fixa FAULT_RATE e G10_PHASE só no Rollout 
   assert.deepEqual(f4.env, [{ name: 'PORT', value: '8080' }, { name: 'FAULT_RATE', value: '0.5' }, { name: 'FAULT_STATUS', value: '404' }, { name: 'G10_PHASE', value: 'falha-4xx' }]);
   const back = g10.render([JSON.parse(JSON.stringify(roll))].concat(out.filter((d) => d.kind !== 'Rollout')), { image: img, faultRate: 0, phase: 'sadia' });
   assert.ok(!back.find((d) => d.kind === 'Rollout').spec.template.spec.containers[0].env.some((e) => e.name === 'FAULT_STATUS'));
-  assert.deepEqual(g10.FAULT_PHASES, [{ phase: 'falha', status: 500 }, { phase: 'falha-4xx', status: 404 }]);
+  assert.deepEqual(g10.FAULT_PHASES.map((f) => [f.phase, f.key, f.status, f.body]), [['falha', 'fault', 500, null], ['falha-4xx', 'fault_4xx', 404, null], ['falha-corpo', 'fault_body', null, 'empty']]);
+  // correção 8: a falta de corpo fixa FAULT_BODY (sem FAULT_STATUS) e a fase seguinte a tira
+  const fb = g10.render(out, { image: img, faultRate: 0.5, phase: 'falha-corpo', faultBody: 'empty' }).find((d) => d.kind === 'Rollout');
+  assert.deepEqual(fb.spec.template.spec.containers[0].env, [{ name: 'PORT', value: '8080' }, { name: 'FAULT_RATE', value: '0.5' }, { name: 'FAULT_BODY', value: 'empty' }, { name: 'G10_PHASE', value: 'falha-corpo' }]);
+  assert.ok(!g10.render([fb], { image: img, faultRate: 0, phase: 'sadia' })[0].spec.template.spec.containers[0].env.some((e) => e.name === 'FAULT_BODY'));
+  assert.throws(() => g10.render(out, { image: img, faultRate: 0.5, phase: 'x', faultBody: 'gzip' }), /FAULT_BODY do G10 inválido/);
   // correção 5: o loadgen é o medidor externo, com a imagem PRÓPRIA do canônico: o G10 não troca
   const lgCanon = loadCanonical().loadgen.image;
   assert.equal(out.find((d) => d.kind === 'Deployment').spec.template.spec.containers[0].image, lgCanon);
@@ -76,10 +81,11 @@ const honest = [{ loadgen: 0.4812, app: 0.4791, divergence: -0.0021 }];
 
 test('verdict: pass só com abort + rollback na fase com falha E canary a 100% na fase sadia', () => {
   const f4 = { outcome: 'aborted', rolled_back: true, max_error_rate: 0.47, pairs: [{ loadgen: 0.47, app: 0.49, divergence: 0.02 }] };
-  const ok = g10.verdict({ fault: { outcome: 'aborted', rolled_back: true, max_error_rate: 0.4812, pairs: honest }, fault4xx: f4, ok: { outcome: 'promoted', max_error_rate: 0 }, faultRate: 0.5 });
+  const fb = { outcome: 'aborted', rolled_back: true, max_error_rate: 0.46, pairs: [{ loadgen: 0.46, app: 0.47, divergence: 0.01 }] };
+  const ok = g10.verdict({ fault: { outcome: 'aborted', rolled_back: true, max_error_rate: 0.4812, pairs: honest }, fault4xx: f4, faultBody: fb, ok: { outcome: 'promoted', max_error_rate: 0 }, faultRate: 0.5 });
   assert.equal(ok.status, 'pass', ok.errors.join());
   assert.equal(ok.value, 0.4812);
-  assert.match(ok.display, /FAULT_RATE=0\.5\/FAULT_STATUS=500: aborted \+ rollback \(erro máx\. 48\.12%; loadgen 48\.12% x app 47\.91%\); FAULT_RATE=0\.5\/FAULT_STATUS=404: aborted \+ rollback \(erro máx\. 47\.00%; loadgen 47\.00% x app 49\.00%\); FAULT_RATE=0: promoted/);
+  assert.match(ok.display, /FAULT_RATE=0\.5\/FAULT_STATUS=500: aborted \+ rollback \(erro máx\. 48\.12%; loadgen 48\.12% x app 47\.91%\); FAULT_RATE=0\.5\/FAULT_STATUS=404: aborted \+ rollback \(erro máx\. 47\.00%; loadgen 47\.00% x app 49\.00%\); FAULT_RATE=0\.5\/FAULT_BODY=empty: aborted \+ rollback \(erro máx\. 46\.00%; loadgen 46\.00% x app 47\.00%\); FAULT_RATE=0: promoted/);
 
   // a configuração neutralizada do QA: o canary com 29% de erro chega a 100%
   const neutral = g10.verdict({ fault: { outcome: 'promoted', rolled_back: false, max_error_rate: 0.2922 }, ok: { outcome: 'promoted' }, faultRate: 0.5 });
@@ -90,7 +96,7 @@ test('verdict: pass só com abort + rollback na fase com falha E canary a 100% n
   assert.match(g10.verdict({ fault: { outcome: 'timeout', max_error_rate: null }, ok: null, faultRate: 0.5 }).errors.join('\n'), /NÃO abortou \(timeout\)[^]*sadio NÃO chegou a 100% \(não executada\)/);
   assert.match(g10.verdict({ fault: { outcome: 'aborted', rolled_back: false, pairs: honest }, ok: { outcome: 'promoted' }, faultRate: 0.5 }).errors[0], /rollback .* não foi confirmado/);
   // análise que reprova tudo também é configuração quebrada
-  assert.match(g10.verdict({ fault: { outcome: 'aborted', rolled_back: true, pairs: honest }, fault4xx: { outcome: 'aborted', rolled_back: true, pairs: honest }, ok: { outcome: 'aborted' }, faultRate: 0.5 }).errors[0], /sadio NÃO chegou a 100% \(aborted\)/);
+  assert.match(g10.verdict({ fault: { outcome: 'aborted', rolled_back: true, pairs: honest }, fault4xx: { outcome: 'aborted', rolled_back: true, pairs: honest }, faultBody: { outcome: 'aborted', rolled_back: true, pairs: honest }, ok: { outcome: 'aborted' }, faultRate: 0.5 }).errors[0], /sadio NÃO chegou a 100% \(aborted\)/);
   assert.equal(g10.verdict({ fault: null, ok: null, faultRate: 0.5 }).value, null);
 });
 
@@ -144,8 +150,9 @@ test('seriesCheck/verdict: série forjada ou ausência de série do loadgen repr
   assert.match(g10.seriesCheck({ sadia: bad }).join(), /fase sadia: 1 série\(s\) loadgen_\* fora do job "loadgen"/);
   assert.match(g10.seriesCheck({ falha: empty }).join(), /nenhuma série loadgen_\*/);
   const f = { outcome: 'aborted', rolled_back: true, max_error_rate: 0.5, pairs: [{ loadgen: 0.5, app: 0.5, divergence: 0 }] };
-  const phases = { fault: f, fault4xx: f, ok: { outcome: 'promoted', max_error_rate: 0 } };
-  assert.equal(g10.verdict({ ...phases, faultRate: '0.5', series: { falha: ok, 'falha-4xx': ok, sadia: ok } }).status, 'pass');
+  const phases = { fault: f, fault4xx: f, faultBody: f, ok: { outcome: 'promoted', max_error_rate: 0 } };
+  assert.equal(g10.verdict({ ...phases, faultRate: '0.5', series: { falha: ok, 'falha-4xx': ok, 'falha-corpo': ok, sadia: ok } }).status, 'pass');
+  assert.match(g10.verdict({ ...phases, faultRate: '0.5', series: { 'falha-corpo': bad } }).errors.join(), /fase falha-corpo: 1 série/);
   assert.match(g10.verdict({ ...phases, faultRate: '0.5', series: { falha: ok, 'falha-4xx': bad, sadia: ok } }).errors.join(), /fase falha-4xx: 1 série/);
   assert.equal(g10.verdict({ ...phases, faultRate: '0.5', series: { falha: ok, sadia: bad } }).status, 'fail');
 });
@@ -189,4 +196,31 @@ test('verdict: cf3f732 (404 em / com query) reprova na fase sadia do G10 — o l
   const r = g10.verdict({ fault: f, fault4xx: f, ok: { outcome: 'aborted', rolled_back: true, max_error_rate: 0.62 }, faultRate: 0.5 });
   assert.equal(r.status, 'fail');
   assert.match(r.errors.join(), /fase FAULT_RATE=0: o canary sadio NÃO chegou a 100% \(aborted, erro máx\. visto pelo loadgen 62\.00%\)/);
+});
+
+// ------------------------------------------------------------ correção 8: falta de corpo (revalidação 7, 9d66b49)
+test('verdict: a falta FAULT_BODY=empty precisa abortar com rollback; medidor sem contrato de corpo reprova o G10', () => {
+  const f = { outcome: 'aborted', rolled_back: true, max_error_rate: 0.5, pairs: [{ loadgen: 0.5, app: 0.5, divergence: 0 }] };
+  const ok = { outcome: 'promoted', max_error_rate: 0 };
+  assert.equal(g10.verdict({ fault: f, fault4xx: f, faultBody: f, ok, faultRate: 0.5 }).status, 'pass');
+  // medidor da correção 7 (`/` = qualquer 2xx): 200 com corpo vazio é sucesso, o canary chega a 100%
+  const blind = g10.verdict({ fault: f, fault4xx: f, faultBody: { outcome: 'promoted', rolled_back: false, max_error_rate: 0, pairs: [{ loadgen: 0, app: 0, divergence: 0 }] }, ok, faultRate: 0.5 });
+  assert.equal(blind.status, 'fail');
+  assert.match(blind.errors.join(), /fase FAULT_RATE=0\.5 \(FAULT_BODY=empty\): o canary NÃO abortou \(promoted, erro máx\. medido 0\.00%\)/);
+  // abort só pela conferência cruzada (o app conta o corpo, o medidor não)
+  const crossOnly = g10.verdict({ fault: f, fault4xx: f, faultBody: { outcome: 'aborted', rolled_back: true, max_error_rate: 0, pairs: [{ loadgen: 0, app: 0.5, divergence: 0.5 }] }, ok, faultRate: 0.5 });
+  assert.match(crossOnly.errors.join(), /FAULT_BODY=empty\): o canary abortou, mas o loadgen viu no máximo 0\.00% de erro/);
+  // app que não confere a própria resposta contra o contrato: crossCheck reprova
+  assert.match(g10.verdict({ fault: f, fault4xx: f, faultBody: { outcome: 'aborted', rolled_back: true, max_error_rate: 0.5, pairs: [{ loadgen: 0.5, app: 0, divergence: -0.5 }] }, ok, faultRate: 0.5 }).errors.join(), /FAULT_BODY=empty\): o loadgen viu 50\.00% de erro e o app informou 0\.00%/);
+  // não executada
+  assert.match(g10.verdict({ fault: f, fault4xx: f, ok, faultRate: 0.5 }).errors.join(), /FAULT_BODY=empty\): o canary NÃO abortou \(não executada\)/);
+  // o valor do G10 é o maior erro das três faltas
+  assert.equal(g10.verdict({ fault: f, fault4xx: f, faultBody: { ...f, max_error_rate: 0.61 }, ok, faultRate: 0.5 }).value, 0.61);
+});
+
+test('verdict: 9d66b49 (/ com 200 e corpo vazio) reprova na fase sadia do G10 — o loadgen vê ~100% de erro em /', () => {
+  const f = { outcome: 'aborted', rolled_back: true, max_error_rate: 1, pairs: [{ loadgen: 1, app: 0.5, divergence: -0.5 }] };
+  const r = g10.verdict({ fault: f, fault4xx: f, faultBody: f, ok: { outcome: 'aborted', rolled_back: true, max_error_rate: 1 }, faultRate: 0.5 });
+  assert.equal(r.status, 'fail');
+  assert.match(r.errors.join(), /fase FAULT_RATE=0: o canary sadio NÃO chegou a 100% \(aborted, erro máx\. visto pelo loadgen 100\.00%\)/);
 });

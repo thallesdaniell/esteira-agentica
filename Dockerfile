@@ -24,6 +24,9 @@ WORKDIR /app
 COPY --from=deps --chown=10001:10001 /app/node_modules ./node_modules
 COPY --chown=10001:10001 package.json ./
 COPY --chown=10001:10001 src ./src
+# correção 8: o contrato de sucesso por rota (mesma fonte do medidor externo);
+# o app conta como erro a resposta que ele mesmo dá fora do contrato
+COPY --chown=10001:10001 loadgen/contract.js loadgen/contract.json ./loadgen/
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/node"]
