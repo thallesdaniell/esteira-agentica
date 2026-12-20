@@ -22,6 +22,10 @@ test('GET / devolve nome, versão e commit', async () => {
   await withServer({ GIT_SHA: 'abc123' }, async (base) => {
     const res = await fetch(`${base}/`);
     assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.name, 'esteira-agentica');
+    assert.match(body.version, /^\d+\.\d+\.\d+$/);
+    assert.equal(body.commit, 'abc123');
   });
 });
 
@@ -113,6 +117,7 @@ test('GET / com query string de campanha e de paginação devolve 200', async ()
     for (const q of ['?utm_source=newsletter', '?utm_source=google&utm_medium=cpc', '?ref=home', '?page=2', '?lang=pt-BR', '?page=3&utm_campaign=natal']) {
       const res = await fetch(`${base}/${q}`);
       assert.equal(res.status, 200, `/${q}`);
+      assert.equal((await res.json()).name, 'esteira-agentica');
     }
     assert.equal((await fetch(`${base}/healthz?probe=1`)).status, 200);
   });
@@ -161,6 +166,18 @@ async function contractOf(base, p) {
   const res = await fetch(`${base}${p}`);
   return { status: res.status, contentType: res.headers.get('content-type') || undefined, body: await res.text() };
 }
+
+test('G1: a resposta real de / (com e sem query string) e de /healthz cumpre o contrato (loadgen/contract.json)', async () => {
+  await withServer({ GIT_SHA: 'abc123' }, async (base) => {
+    for (const p of ['/', '/?utm_source=newsletter', '/?page=2', '/healthz']) {
+      const route = new URL(p, base).pathname;
+      const r = await contractOf(base, p);
+      assert.deepEqual(contract.check(route, r), { ok: true }, `${p}: ${JSON.stringify(r)}`);
+    }
+    const text = await (await fetch(`${base}/metrics`)).text();
+    assert.doesNotMatch(text, /^http_errors_total/m, 'resposta dentro do contrato não é erro do app');
+  });
+});
 
 test('FAULT_BODY: falta de corpo (200 fora do contrato) e o app conta como erro a resposta que ele mesmo dá', async () => {
   const { parseFaultBody } = require('../src/app');

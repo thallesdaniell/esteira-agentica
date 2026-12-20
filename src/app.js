@@ -151,9 +151,7 @@ function createApp(options = {}) {
       if (faultBody) sendFaultBody(res, faultBody);
       else sendJson(res, faultStatus, { error: 'injected fault', faultRate, faultStatus });
     } else if (path === '/') {
-      const info = { name: 'esteira-agentica', version, commit };
-      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
-      res.end(info.body);
+      sendJson(res, 200, { name: 'esteira-agentica', version, commit });
     } else {
       sendJson(res, 404, { error: 'not found' });
     }
