@@ -255,33 +255,45 @@ Na raiz, `npm test` cobre emissor, reenvio, backfill e a equivalência do DORA (
 ### Publicar (fase de publicação: depende do dono)
 
 Tudo no plano gratuito, sem cartão. Se algum passo pedir cartão, pare: nada aqui precisa dele.
+O dono não roda wrangler nem cria D1: grava 4 secrets no repositório e o workflow
+`events-deploy.yml` (script `events/scripts/deploy.sh`) faz o resto.
 
 1. **Conta Cloudflare** (grátis, só e-mail): <https://dash.cloudflare.com/sign-up>. Anote o *Account ID*
-   (Workers & Pages → visão geral).
-2. **Login do wrangler** na máquina do dono: `cd events && npx wrangler login`.
-3. **Banco D1**: `npx wrangler d1 create esteira-events`. Copie o `database_id` impresso para
-   `events/wrangler.toml` (ou só para a variável `D1_DATABASE_ID` do repo, que o workflow usa).
-   Migração: `npx wrangler d1 migrations apply esteira-events --remote`.
-4. **Token de ingestão** (o mesmo valor no Worker e no GitHub):
+   (Workers & Pages → visão geral). Abrir **Workers & Pages** uma vez registra o subdomínio
+   `<conta>.workers.dev`; sem ele o workflow falha dizendo isso.
+2. **API token** em *My Profile → API Tokens → Create Custom Token*, escopo na conta, só com
+   *Account → Workers Scripts: Edit* e *Account → D1: Edit*.
+3. **Os 4 secrets do repositório**:
    ```bash
-   TOKEN="$(openssl rand -hex 32)"
-   printf %s "$TOKEN" | npx wrangler secret put EVENTS_TOKEN
-   printf %s "$TOKEN" | gh secret set EVENTS_TOKEN --repo thallesdaniell/esteira-agentica
+   R=thallesdaniell/esteira-agentica
+   gh secret set CLOUDFLARE_API_TOKEN  --repo $R          # cola o token do passo 2
+   gh secret set CLOUDFLARE_ACCOUNT_ID --repo $R          # Account ID do passo 1
+   openssl rand -hex 32 | gh secret set EVENTS_TOKEN --repo $R   # Bearer de ingestão (Worker e workflows)
+   gh secret set DASHBOARD_PASSWORD    --repo $R          # frase longa; trocar invalida as sessões
    ```
-5. **Login do dashboard**: ver [Login: Access primeiro, senha se pedir cartão](#login-access-primeiro-senha-se-pedir-cartão)
-   abaixo. No caminho da senha: `npx wrangler secret put DASHBOARD_PASSWORD` (frase longa; trocar a
-   senha invalida as sessões abertas).
-6. **Deploy do Worker**: `npx wrangler deploy` → `https://esteira-events.<subdomínio>.workers.dev`.
-   ```bash
-   gh variable set EVENTS_URL --repo thallesdaniell/esteira-agentica --body "https://esteira-events.<subdomínio>.workers.dev"
-   ```
-7. **Deploy pelo Actions** (opcional, `events-deploy.yml`): crie um API token em
-   *My Profile → API Tokens* com *Workers Scripts: Edit* e *D1: Edit* e grave
-   `gh secret set CLOUDFLARE_API_TOKEN`, `gh secret set CLOUDFLARE_ACCOUNT_ID` e
-   `gh variable set D1_DATABASE_ID --body <id>`. Sem eles o workflow só roda os testes.
-8. **Backfill** (uma vez): `git fetch origin learning-data && EVENTS_URL=... EVENTS_TOKEN=$TOKEN GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=thallesdaniell/esteira-agentica node scripts/backfill-events.js --deployments github`.
-9. **Conferir**: abrir o dashboard e entrar; abrir um PR e ver os gates chegarem.
-10. **Validar as duas fontes do canary** (Argo Rollouts notifications + observador do runner) no kind
+   `EVENTS_TOKEN` é o mesmo secret que `gates.yml`, `pr.yml`, `release.yml` e `e2e-cluster.yml`
+   usam para enviar eventos, então o valor do Worker e o dos workflows não divergem.
+4. **Deploy pelo Actions**: `gh workflow run events-deploy.yml --repo $R` (ou push na `main` mudando
+   `events/`). O job roda os testes e depois, de forma idempotente:
+   - falha com mensagem clara se faltar algum dos 4 secrets (diz qual) ou se a conta não tiver
+     subdomínio workers.dev (consulta `GET /accounts/<id>/workers/subdomain`, sem pergunta interativa);
+   - acha o D1 `esteira-events` por nome (`wrangler d1 list --json`) e cria se não existir
+     (`wrangler d1 create`); o id vai para o `wrangler.toml` só na cópia do runner;
+   - aplica as migrações (`wrangler d1 migrations apply esteira-events --remote`);
+   - grava `EVENTS_TOKEN` e `DASHBOARD_PASSWORD` no Worker (`wrangler secret put`, valor por stdin,
+     mascarado; nada de `set -x`);
+   - publica (`wrangler deploy`) e escreve a URL `https://esteira-events.<conta>.workers.dev` no
+     job summary.
+5. **URL da base para os workflows**: `EVENTS_URL` (variável do repo) com a URL do job summary.
+   Enquanto ela não existir, os emissores guardam os eventos em `events-pending/` em vez de enviar
+   (o backfill do passo 6 recupera o histórico depois).
+
+Testes do script (wrangler e curl falsos: D1 existe, D1 não existe, secret faltando, subdomínio
+ausente, nenhum valor no log): `node --test test/scripts/events-deploy.test.js`.
+
+6. **Backfill** (uma vez): `git fetch origin learning-data && EVENTS_URL=... EVENTS_TOKEN=<valor do secret> GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=thallesdaniell/esteira-agentica node scripts/backfill-events.js --deployments github`.
+7. **Conferir**: abrir o dashboard e entrar; abrir um PR e ver os gates chegarem.
+8. **Validar as duas fontes do canary** (Argo Rollouts notifications + observador do runner) no kind
     do e2e, com o Worker publicado:
     ```bash
     gh workflow run e2e-cluster.yml --repo thallesdaniell/esteira-agentica -f scenario=canary -f verify_events=true
@@ -293,12 +305,20 @@ Tudo no plano gratuito, sem cartão. Se algum passo pedir cartão, pare: nada aq
     rollback (incident) chegou pelas duas e a segunda foi ignorada como duplicata; nenhum conflito.
     Fica vermelho se algum item falhar. Não é gate: o release não usa `verify_events`.
 
-### Login: Access primeiro, senha se pedir cartão
+### Login: senha agora, Access depois
 
-Decisão do CTO: tentar **Cloudflare Access** primeiro; se o cadastro do Zero Trust pedir cartão,
-usar a **senha**. O dono decide no cadastro. Os dois caminhos estão implementados e testados.
+Decisão do CTO: **senha** (`AUTH_MODE = "password"`) por padrão; **Cloudflare Access** fica para
+depois (o token do deploy não tem permissão de Access). Os dois caminhos estão implementados e testados.
 
-**Caminho 1, Cloudflare Access** (Zero Trust Free, até 50 usuários, login por código no e-mail).
+**Caminho 1, senha** (`AUTH_MODE = "password"`, o padrão). `DASHBOARD_PASSWORD` é secret do Worker,
+gravado pelo deploy a partir do secret do repo (passo 3). Login correto gera cookie de sessão assinado (HMAC-SHA256, 7 dias) com `HttpOnly`,
+`Secure`, `SameSite=Strict`; comparação da senha em tempo constante. **Limite de tentativas**: 5 erros
+do mesmo IP (`CF-Connecting-IP`) em 15 minutos bloqueiam aquele IP, e 50 erros no total bloqueiam
+todo login (contra tentativa distribuída); enquanto bloqueado, a resposta é `429` com `Retry-After`
+e nem a senha certa é conferida. As falhas ficam na tabela `login_failures` (apagadas depois de 1
+dia). Testes em `events/test/auth.test.js` ("limite de tentativas").
+
+**Caminho 2, Cloudflare Access (depois)** (Zero Trust Free, até 50 usuários, login por código no e-mail).
 *Zero Trust → Access → Applications → Self-hosted*, domínio do Worker, política "Allow" só com o
 e-mail do dono e método *One-time PIN*; crie uma segunda aplicação (ou regra *Bypass*) para os
 caminhos `/events`, `/hooks/*` e `/healthz` (protegidos pelo Bearer). Depois: `AUTH_MODE = "access"`
@@ -307,14 +327,6 @@ em `wrangler.toml`, `ACCESS_TEAM_DOMAIN` (`<time>.cloudflareaccess.com`) e `ACCE
 `Cf-Access-Jwt-Assertion` (assinatura RS256, audience, emissor, validade) e desliga o `/login`;
 `dora.js` no CI continua usando o Bearer. Testado localmente com chaves geradas no teste
 (`events/test/auth.test.js`); falta testar com um time real.
-
-**Caminho 2, senha** (`AUTH_MODE = "password"`, o padrão). `DASHBOARD_PASSWORD` é secret do Worker
-(passo 5). Login correto gera cookie de sessão assinado (HMAC-SHA256, 7 dias) com `HttpOnly`,
-`Secure`, `SameSite=Strict`; comparação da senha em tempo constante. **Limite de tentativas**: 5 erros
-do mesmo IP (`CF-Connecting-IP`) em 15 minutos bloqueiam aquele IP, e 50 erros no total bloqueiam
-todo login (contra tentativa distribuída); enquanto bloqueado, a resposta é `429` com `Retry-After`
-e nem a senha certa é conferida. As falhas ficam na tabela `login_failures` (apagadas depois de 1
-dia). Testes em `events/test/auth.test.js` ("limite de tentativas").
 
 ### Custo zero
 

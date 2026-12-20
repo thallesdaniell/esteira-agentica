@@ -11,15 +11,15 @@ preview_urls = false
 # defina também ACCESS_TEAM_DOMAIN e ACCESS_AUD)
 AUTH_MODE = "password"
 
-# Secrets (nunca neste arquivo):
-#   wrangler secret put EVENTS_TOKEN        # Bearer para POST /events e /hooks/argo-rollouts
-#   wrangler secret put DASHBOARD_PASSWORD  # senha do dashboard (AUTH_MODE=password)
+# Secrets (nunca neste arquivo; o events-deploy.yml grava a partir dos secrets do repo):
+#   EVENTS_TOKEN        Bearer para POST /events e /hooks/argo-rollouts
+#   DASHBOARD_PASSWORD  senha do dashboard (AUTH_MODE=password)
 # Local: copie .dev.vars.example para .dev.vars.
 
 [[d1_databases]]
 binding = "DB"
 database_name = "esteira-events"
-# Troque pelo id impresso por `wrangler d1 create esteira-events` (fase de publicação).
-# Para `wrangler dev --local` qualquer valor serve.
+# Placeholder: no deploy, events/scripts/deploy.sh acha (ou cria) o D1 por nome e troca
+# este id só na cópia do runner. Para `wrangler dev --local` qualquer valor serve.
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
