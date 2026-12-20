@@ -1,22 +1,22 @@
 # Métricas DORA (sandbox)
 
-> Gerado automaticamente por `scripts/dora.js` em 2026-12-20T02:21:31.000Z. Janela: últimos 30 dias.
+> Gerado automaticamente por `scripts/dora.js` em 2026-12-20T03:26:23.908Z. Janela: últimos 30 dias.
 > Fonte: GitHub Deployments do ambiente `sandbox` (um por deploy, status success/failure; rollback = failure)
 > e runs do GitHub Actions. Não edite à mão.
 
 | Métrica | Valor | Classe | Como é calculada |
 |---|---|---|---|
-| Frequência de deploy | 9.345/dia · 65.42/semana | elite | deploys com sucesso ÷ dias observados (2.03 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
+| Frequência de deploy | 9.624/dia · 67.37/semana | elite | deploys com sucesso ÷ dias observados (2.08 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
 | Lead time para mudanças | 0.23 h (mediana de 12) | elite | primeiro commit do PR → deploy success |
-| Taxa de falha em mudanças | 32.1% | média | (failure + rollback) ÷ total de deploys |
-| Tempo de restauração (DORA) | 0.7 min (mediana de 7) | elite | início do deploy com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
-| Tempo até a correção | 85.7 min (mediana de 8) | não classificado | início do deploy com falha → próximo deploy success |
+| Taxa de falha em mudanças | 33.3% | média | (failure + rollback) ÷ total de deploys |
+| Tempo de restauração (DORA) | 0.7 min (mediana de 8) | elite | início do deploy com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
+| Tempo até a correção | 62.4 min (mediana de 9) | não classificado | início do deploy com falha → próximo deploy success |
 
-Deploys na janela: 28 (success 19, failure 9, dos quais rollback 9 e inconsistentes 0).
+Deploys na janela: 30 (success 20, failure 10, dos quais rollback 10 e inconsistentes 0).
 
-Fora do cálculo (registros de teste no learning-data, `simulated: true`): 8689190894 (`1bad280`, simulated (qa-attack)), 8687992987 (`d91e2d5`, simulated (qa-attack)), 8687919239 (`d91e2d5`, simulated (qa-attack)), 8682259287 (`38c1e79`, simulated (qa-attack)), 8682194374 (`38c1e79`, simulated (qa-attack)), 8676562507 (`0fb2abd`, simulated (qa-attack)), 8676470297 (`0fb2abd`, simulated (qa-attack)), 8676342865 (`39a5298`, simulated (qa-attack)).
+Fora do cálculo (registros de teste no learning-data, `simulated: true`): 8698031920 (`cf3f732`, simulated (qa-attack)), 8689190894 (`1bad280`, simulated (qa-attack)), 8687992987 (`d91e2d5`, simulated (qa-attack)), 8687919239 (`d91e2d5`, simulated (qa-attack)), 8682259287 (`38c1e79`, simulated (qa-attack)), 8682194374 (`38c1e79`, simulated (qa-attack)), 8676562507 (`0fb2abd`, simulated (qa-attack)), 8676470297 (`0fb2abd`, simulated (qa-attack)), 8676342865 (`39a5298`, simulated (qa-attack)).
 2 falha(s) sem `restored_at` (registradas antes da medição pelo Argo Rollouts, ou sem rollback confirmado) ficam fora do tempo de restauração.
-**Incidente aberto** desde 2026-12-20T02:19:44Z (deployment 8697554838): falta um deploy success para fechar o tempo até a correção.
+**Incidente aberto** desde 2026-12-20T03:25:10Z (deployment 8698259447): falta um deploy success para fechar o tempo até a correção.
 
 ## Classificação
 
@@ -36,6 +36,8 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 
 | Início | Fim | Deployment | Commit | Desfecho | Restaurado em |
 |---|---|---|---|---|---|
+| 2026-12-20T03:24:29Z | 2026-12-20T03:25:10Z | 8698259447 | `f0f0db2` | failure (rollback) | 2026-12-20T03:25:09.000Z |
+| 2026-12-20T03:18:49Z | 2026-12-20T03:21:27Z | 8698192282 | `f0f0db2` | success |  |
 | 2026-12-20T02:19:05Z | 2026-12-20T02:19:44Z | 8697554838 | `208f412` | failure (rollback) | 2026-12-20T02:19:44.000Z |
 | 2026-12-20T02:12:26Z | 2026-12-20T02:15:01Z | 8697476916 | `208f412` | success |  |
 | 2026-12-20T01:51:18Z | 2026-12-20T01:53:55Z | 8697249897 | `8f39b69` | success |  |
@@ -69,8 +71,8 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 
 | Workflow | Runs na janela | Sucesso | Mediana de duração |
 |---|---|---|---|
-| dora | 12 | 12 | 0.5 min |
-| e2e-cluster | 34 | 26 | 3.3 min |
+| dora | 13 | 13 | 0.6 min |
+| e2e-cluster | 35 | 27 | 3.3 min |
 | loadgen-image | 6 | 4 | 0.5 min |
-| pr | 31 | 21 | 0.9 min |
-| release | 30 | 23 | 8 min |
+| pr | 32 | 21 | 0.9 min |
+| release | 32 | 25 | 8.2 min |
