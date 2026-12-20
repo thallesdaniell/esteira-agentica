@@ -284,10 +284,9 @@ cabeçalhos; o app ainda pode ler `FAULT_RATE`, `KUBERNETES_SERVICE_HOST` ou o h
 *defeat device*; não o impede (ver [modelo de ameaça](#modelo-de-ameaça), risco residual i).
 
 Mudar o loadgen muda a imagem: a fonte nova tem checksum `sha256:43cce9ad…` (`loadgen.source_sha256`, conferido
-pelo G7), e a imagem fixada no canônico (`sha256:88c015e7…`, da fonte antiga) precisa ser republicada pelo
-`loadgen-image.yml` e fixada com `node scripts/loadgen-pin.js pin --image <ref@digest>` (área de CODEOWNERS; até lá o
-G10 do release falha no rótulo `esteira.loadgen.source`, de propósito). Candidato local (não publicado): ver
-[provas da correção 6](#correção-6-provas-locais-e-roteiro-das-provas-de-ci).
+pelo G7); o `loadgen-image.yml` do PR #28 ([run 50565818219](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50565818219),
+G8 0 CRITICAL/HIGH) publicou `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:bd30abece1d1c355b82b8e8dc1ac5797bae282f2fd1b8f1f9979fe96bd344a7c`
+com o rótulo `esteira.loadgen.source` = essa fonte, fixado no canônico com `node scripts/loadgen-pin.js pin`.
 
 #### Uma renderização: o pacote é a unidade validada, testada e promovida
 
@@ -748,7 +747,7 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 |---|---|
 | Critério do G9 | taxa de erro do canary **vista pelo cliente (loadgen)** <= 5% **e** divergência app x loadgen dentro de max(5 p.p., 25% do erro do loadgen) **e** `/healthz` = `ok`, em cada análise |
 | Integridade das séries | consultas filtram só por rótulos da descoberta: loadgen `{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}`; app `{job="kubernetes-pods",namespace="sandbox",pod=~"web-{{args.canary-hash}}-[a-z0-9]+",route="/"}`; scrape com `honor_labels: false` e `loadgen_*` descartado fora do job `loadgen` (`cluster/values-prometheus.yaml`, `policy/cluster/cluster.rego`) |
-| Medidor externo (loadgen) | imagem `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:88c015e7db55d7073c2b35179a6a47e5c7702da37c09a2ff89bc3314b46983a2` (fixada por digest; campo **não** livre); fonte `loadgen/` com checksum `sha256:43cce9ad245d5722a9e43865db086013bd20b02e06a69ac0ccdd9f34fff8ed41`; alvos `shared=http://web/,canary=http://web-canary/`; métricas na porta 9102 |
+| Medidor externo (loadgen) | imagem `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:bd30abece1d1c355b82b8e8dc1ac5797bae282f2fd1b8f1f9979fe96bd344a7c` (fixada por digest; campo **não** livre); fonte `loadgen/` com checksum `sha256:43cce9ad245d5722a9e43865db086013bd20b02e06a69ac0ccdd9f34fff8ed41`; alvos `shared=http://web/,canary=http://web-canary/`; métricas na porta 9102 |
 | Comparação | **igualdade estrita** de cada documento de `deploy/` com `manifests` (`AnalysisTemplate/canary-health`, `Rollout/web`, `Deployment/loadgen`, `Service/web`, `Service/web-stable`, `Service/web-canary`); campo a mais, a menos ou diferente reprova; documento fora da lista reprova |
 | Campos livres (lista branca) | só em `Rollout/web`, em cada container: só `image`; `resources` e `env` iguais ao canônico (FAULT_RATE pode ficar ausente) |
 | Arquivos (lista branca de nomes) | `deploy/` = `analysis-template.yaml`, `loadgen.yaml`, `rollout.yaml`, `services.yaml`; `argocd/` = `application.yaml`, `project.yaml`, `release-signing-key.asc`; `cluster/` = `values-argocd.yaml`, `values-prometheus.yaml`, `values-rollouts.yaml`; `loadgen/` = `Dockerfile`, `loadgen.js`; qualquer outro arquivo reprova (árvore do git) |
@@ -908,15 +907,14 @@ values do Prometheus foi dividido em 4 fatias de ~0,35 s, longe do corte de 5 s 
 (já no canônico, conferida pelo G7). Build local reprodutível (`SOURCE_DATE_EPOCH` do commit, `rewrite-timestamp`,
 `linux/amd64`, sem provenance/SBOM): manifesto `sha256:8a15cd1854975f4df2df1f411779674637704fe99f5a8ea5979a55d0a0cd52be`,
 rótulo `esteira.loadgen.source` = a fonte acima, Trivy (`CRITICAL,HIGH --ignore-unfixed`) 0 achados. O digest que vale
-é o que o `loadgen-image.yml` publicar (a base `alpine:3.23` não é fixada por digest, então outro build pode dar outro
-digest); fixar com `node scripts/loadgen-pin.js pin --image ghcr.io/thallesdaniell/esteira-agentica-loadgen@<digest>`.
-Até a fixação, `loadgen.image` continua `sha256:88c015e7…` (fonte antiga) e o G10 do release reprova no rótulo, de propósito.
+é o que o `loadgen-image.yml` publicou (build no runner: `sha256:bd30abec…`, outro digest porque a base `alpine:3.23`
+não é fixada por digest e o runner não usa `SOURCE_DATE_EPOCH`; mesma fonte e mesmo rótulo), já fixado no canônico.
 
 **Roteiro das provas de CI** (não executado; precisa de autorização do dono). Commits de teste na `main` são revertidos,
 e a prova de limpeza é `git diff <antes do teste> <revert>` **vazio**:
 
 0. **Publicar e fixar o medidor** (no PR desta correção): `loadgen-image.yml` publica a imagem da fonte
-   `sha256:43cce9ad…` e falha pedindo a fixação; o dono roda `loadgen-pin.js pin` e commita no PR. ~3 min.
+   `sha256:43cce9ad…` e falha pedindo a fixação; `loadgen-pin.js pin` e commit no PR. Feito: run 50565818219, `sha256:bd30abec…`.
 1. **Release normal verde** (merge do PR): `G10 = pass`, com o log das séries `loadgen_*` por job/pod em cada fase
    (só `job="loadgen"`) e os pares `loadgen | app | divergência (tolerância, razão)`; `promote` assinado; `e2e` canary
    `Synced + Healthy`; `G9.json` com `g9.pairs` e `divergence_tolerance`. ~25 min.
