@@ -255,12 +255,12 @@ Na raiz, `npm test` cobre emissor, reenvio, backfill e a equivalência do DORA (
 ### Publicar (fase de publicação: depende do dono)
 
 Tudo no plano gratuito, sem cartão. Se algum passo pedir cartão, pare: nada aqui precisa dele.
-O dono não roda wrangler nem cria D1: grava 4 secrets no repositório e o workflow
-`events-deploy.yml` (script `events/scripts/deploy.sh`) faz o resto.
+O dono não roda wrangler, não cria D1 nem variável: grava 4 secrets no repositório, informa o
+subdomínio workers.dev, e o workflow `events-deploy.yml` (script `events/scripts/deploy.sh`) faz o resto.
 
 1. **Conta Cloudflare** (grátis, só e-mail): <https://dash.cloudflare.com/sign-up>. Anote o *Account ID*
    (Workers & Pages → visão geral). Abrir **Workers & Pages** uma vez registra o subdomínio
-   `<conta>.workers.dev`; sem ele o workflow falha dizendo isso.
+   `<conta>.workers.dev`; sem ele o workflow falha dizendo isso. **Informe esse subdomínio** (passo 4).
 2. **API token** em *My Profile → API Tokens → Create Custom Token*, escopo na conta, só com
    *Account → Workers Scripts: Edit* e *Account → D1: Edit*.
 3. **Os 4 secrets do repositório**:
@@ -273,25 +273,34 @@ O dono não roda wrangler nem cria D1: grava 4 secrets no repositório e o workf
    ```
    `EVENTS_TOKEN` é o mesmo secret que `gates.yml`, `pr.yml`, `release.yml` e `e2e-cluster.yml`
    usam para enviar eventos, então o valor do Worker e o dos workflows não divergem.
-4. **Deploy pelo Actions**: `gh workflow run events-deploy.yml --repo $R` (ou push na `main` mudando
+4. **URL da base no repo** (não é segredo; um único arquivo): a última linha de
+   [`events/config/events-url.txt`](events/config/events-url.txt) vira
+   `https://esteira-events.<subdomínio>.workers.dev` (o `name` do `events/wrangler.toml` + o
+   subdomínio do passo 1), num commit na `main` (no merge deste branch). `gates.yml`, `pr.yml`,
+   `release.yml` e `e2e-cluster.yml` leem a URL desse arquivo (`scripts/events-url.sh`). Enquanto
+   ele tiver o marcador `<subdominio>`, os workflows pulam o envio com `::warning::` sem falhar (os
+   eventos ficam no artifact `events-pending-*`; o backfill do passo 6 recupera o histórico) e o
+   deploy se recusa a publicar.
+5. **Deploy pelo Actions**: `gh workflow run events-deploy.yml --repo $R` (ou push na `main` mudando
    `events/`). O job roda os testes e depois, de forma idempotente:
    - falha com mensagem clara se faltar algum dos 4 secrets (diz qual) ou se a conta não tiver
      subdomínio workers.dev (consulta `GET /accounts/<id>/workers/subdomain`, sem pergunta interativa);
+   - falha com `::error::` se `events/config/events-url.txt` ainda for placeholder ou divergir de
+     `https://<name>.<subdomínio>.workers.dev` (diz a linha exata a commitar), para não publicar num
+     lugar e enviar eventos para outro;
    - acha o D1 `esteira-events` por nome (`wrangler d1 list --json`) e cria se não existir
      (`wrangler d1 create`); o id vai para o `wrangler.toml` só na cópia do runner;
    - aplica as migrações (`wrangler d1 migrations apply esteira-events --remote`);
    - grava `EVENTS_TOKEN` e `DASHBOARD_PASSWORD` no Worker (`wrangler secret put`, valor por stdin,
      mascarado; nada de `set -x`);
-   - publica (`wrangler deploy`) e escreve a URL `https://esteira-events.<conta>.workers.dev` no
-     job summary.
-5. **URL da base para os workflows**: `EVENTS_URL` (variável do repo) com a URL do job summary.
-   Enquanto ela não existir, os emissores guardam os eventos em `events-pending/` em vez de enviar
-   (o backfill do passo 6 recupera o histórico depois).
+   - publica (`wrangler deploy`) e escreve a URL no job summary.
 
-Testes do script (wrangler e curl falsos: D1 existe, D1 não existe, secret faltando, subdomínio
-ausente, nenhum valor no log): `node --test test/scripts/events-deploy.test.js`.
+Testes: `node --test test/scripts/events-deploy.test.js` (wrangler e curl falsos: D1 existe, D1 não
+existe, secret faltando, subdomínio ausente, URL do arquivo coincide/diverge/placeholder, nenhum
+valor no log) e `node --test test/scripts/events-url.test.js` (leitura do arquivo e workflows
+emissores com placeholder e com URL preenchida).
 
-6. **Backfill** (uma vez): `git fetch origin learning-data && EVENTS_URL=... EVENTS_TOKEN=<valor do secret> GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=thallesdaniell/esteira-agentica node scripts/backfill-events.js --deployments github`.
+6. **Backfill** (uma vez): `git fetch origin learning-data && EVENTS_URL=$(scripts/events-url.sh) EVENTS_TOKEN=<valor do secret> GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=thallesdaniell/esteira-agentica node scripts/backfill-events.js --deployments github`.
 7. **Conferir**: abrir o dashboard e entrar; abrir um PR e ver os gates chegarem.
 8. **Validar as duas fontes do canary** (Argo Rollouts notifications + observador do runner) no kind
     do e2e, com o Worker publicado:

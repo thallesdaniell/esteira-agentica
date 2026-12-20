@@ -12,6 +12,7 @@ a Entrega 1.5 o branch `learning-data` está congelado: o histórico dele foi im
 | Ingestão, API de leitura e dashboard (Cloudflare Worker) | [`events/src/`](../events/src) |
 | Tabelas (Cloudflare D1): `events`, `event_repeats` (duplicatas e conflitos), `login_failures` | [`events/migrations/0001_events.sql`](../events/migrations/0001_events.sql) |
 | Emissor usado nos workflows (retry, NDJSON, reenvio) | [`scripts/emit-event.js`](../scripts/emit-event.js), [`scripts/lib/events.js`](../scripts/lib/events.js) |
+| URL da base (versionada, não é segredo; placeholder → workflows pulam o envio com aviso) | [`events/config/events-url.txt`](../events/config/events-url.txt), lida por [`scripts/events-url.sh`](../scripts/events-url.sh) |
 | Backfill (learning-data + GitHub Deployments) | [`scripts/backfill-events.js`](../scripts/backfill-events.js) |
 | DORA calculado dos eventos | [`events/src/lib/dora.js`](../events/src/lib/dora.js) (`GET /api/dora`, lido por `scripts/dora.js`) |
 
@@ -435,7 +436,7 @@ baixa todos e reenvia (`emit-event.js resend`). O que ainda falhar fica no artif
 
 ```bash
 gh run download <run> -p 'events-pending-*' -D pendentes
-EVENTS_URL=... EVENTS_TOKEN=... node scripts/emit-event.js resend --dir pendentes
+EVENTS_URL=$(scripts/events-url.sh) EVENTS_TOKEN=... node scripts/emit-event.js resend --dir pendentes
 ```
 
 Evento fora do schema (bug do emissor) vai para `events-pending/invalid-*.ndjson` com aviso, sem envio.
@@ -446,7 +447,7 @@ gravado e a cópia recusada já está em `event_repeats`; o emissor só avisa (`
 
 ```bash
 git fetch origin learning-data
-EVENTS_URL=... EVENTS_TOKEN=... GITHUB_TOKEN=... GITHUB_REPOSITORY=thallesdaniell/esteira-agentica \
+EVENTS_URL=$(scripts/events-url.sh) EVENTS_TOKEN=... GITHUB_TOKEN=... GITHUB_REPOSITORY=thallesdaniell/esteira-agentica \
   node scripts/backfill-events.js --deployments github     # ou --deployments-json docs/dora.json (offline)
 node scripts/backfill-events.js --out backfill.ndjson     # só gera o arquivo
 ```
