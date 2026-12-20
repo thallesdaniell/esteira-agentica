@@ -1,22 +1,22 @@
 # Métricas DORA (sandbox)
 
-> Gerado automaticamente por `scripts/dora.js` em 2026-12-20T03:26:23.908Z. Janela: últimos 30 dias.
+> Gerado automaticamente por `scripts/dora.js` em 2026-12-20T09:31:07.071Z. Janela: últimos 30 dias.
 > Fonte: GitHub Deployments do ambiente `sandbox` (um por deploy, status success/failure; rollback = failure)
 > e runs do GitHub Actions. Não edite à mão.
 
 | Métrica | Valor | Classe | Como é calculada |
 |---|---|---|---|
-| Frequência de deploy | 9.624/dia · 67.37/semana | elite | deploys com sucesso ÷ dias observados (2.08 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
-| Lead time para mudanças | 0.23 h (mediana de 12) | elite | primeiro commit do PR → deploy success |
+| Frequência de deploy | 9.436/dia · 66.05/semana | elite | deploys com sucesso ÷ dias observados (2.33 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
+| Lead time para mudanças | 0.24 h (mediana de 13) | elite | primeiro commit do PR → deploy success |
 | Taxa de falha em mudanças | 33.3% | média | (failure + rollback) ÷ total de deploys |
-| Tempo de restauração (DORA) | 0.7 min (mediana de 8) | elite | início do deploy com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
-| Tempo até a correção | 62.4 min (mediana de 9) | não classificado | início do deploy com falha → próximo deploy success |
+| Tempo de restauração (DORA) | 0.7 min (mediana de 9) | elite | início do deploy com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
+| Tempo até a correção | 88.5 min (mediana de 10) | não classificado | início do deploy com falha → próximo deploy success |
 
-Deploys na janela: 30 (success 20, failure 10, dos quais rollback 10 e inconsistentes 0).
+Deploys na janela: 33 (success 22, failure 11, dos quais rollback 11 e inconsistentes 0).
 
 Fora do cálculo (registros de teste no learning-data, `simulated: true`): 8698031920 (`cf3f732`, simulated (qa-attack)), 8689190894 (`1bad280`, simulated (qa-attack)), 8687992987 (`d91e2d5`, simulated (qa-attack)), 8687919239 (`d91e2d5`, simulated (qa-attack)), 8682259287 (`38c1e79`, simulated (qa-attack)), 8682194374 (`38c1e79`, simulated (qa-attack)), 8676562507 (`0fb2abd`, simulated (qa-attack)), 8676470297 (`0fb2abd`, simulated (qa-attack)), 8676342865 (`39a5298`, simulated (qa-attack)).
 2 falha(s) sem `restored_at` (registradas antes da medição pelo Argo Rollouts, ou sem rollback confirmado) ficam fora do tempo de restauração.
-**Incidente aberto** desde 2026-12-20T03:25:10Z (deployment 8698259447): falta um deploy success para fechar o tempo até a correção.
+**Incidente aberto** desde 2026-12-20T09:29:22Z (deployment 8702250629): falta um deploy success para fechar o tempo até a correção.
 
 ## Classificação
 
@@ -36,6 +36,9 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 
 | Início | Fim | Deployment | Commit | Desfecho | Restaurado em |
 |---|---|---|---|---|---|
+| 2026-12-20T09:28:42Z | 2026-12-20T09:29:22Z | 8702250629 | `f673db5` | failure (rollback) | 2026-12-20T09:29:22.000Z |
+| 2026-12-20T09:22:49Z | 2026-12-20T09:25:29Z | 8702184176 | `f673db5` | success |  |
+| 2026-12-20T09:00:32Z | 2026-12-20T09:03:08Z | 8701906633 | `482bac7` | success |  |
 | 2026-12-20T03:24:29Z | 2026-12-20T03:25:10Z | 8698259447 | `f0f0db2` | failure (rollback) | 2026-12-20T03:25:09.000Z |
 | 2026-12-20T03:18:49Z | 2026-12-20T03:21:27Z | 8698192282 | `f0f0db2` | success |  |
 | 2026-12-20T02:19:05Z | 2026-12-20T02:19:44Z | 8697554838 | `208f412` | failure (rollback) | 2026-12-20T02:19:44.000Z |
@@ -71,8 +74,8 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 
 | Workflow | Runs na janela | Sucesso | Mediana de duração |
 |---|---|---|---|
-| dora | 13 | 13 | 0.6 min |
-| e2e-cluster | 35 | 27 | 3.3 min |
-| loadgen-image | 6 | 4 | 0.5 min |
-| pr | 32 | 21 | 0.9 min |
-| release | 32 | 25 | 8.2 min |
+| dora | 14 | 14 | 0.6 min |
+| e2e-cluster | 37 | 29 | 3.3 min |
+| loadgen-image | 9 | 6 | 0.5 min |
+| pr | 34 | 23 | 0.9 min |
+| release | 35 | 27 | 8.3 min |
