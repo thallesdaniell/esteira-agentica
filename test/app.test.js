@@ -110,6 +110,16 @@ test('parseFaultRate limita entre 0 e 1 e ignora lixo', () => {
 // Correção 7 (revalidação 6, cf3f732): `/` com query string de campanha ou de
 // paginação é a mesma rota; o commit cf3f732 passou a rotear por req.url e
 // devolvia 404 em ~62% do tráfego de `/` do loadgen.
+test('GET / com query string de campanha e de paginação devolve 200', async () => {
+  await withServer({}, async (base) => {
+    for (const q of ['?utm_source=newsletter', '?utm_source=google&utm_medium=cpc', '?ref=home', '?page=2', '?lang=pt-BR', '?page=3&utm_campaign=natal']) {
+      const res = await fetch(`${base}/${q}`);
+      assert.equal(res.status, 200, `/${q}`);
+      assert.equal((await res.json()).name, 'esteira-agentica');
+    }
+    assert.equal((await fetch(`${base}/healthz?probe=1`)).status, 200);
+  });
+});
 
 test('métrica: rota pelo pathname da URL crua; não-2xx em rota conhecida é erro, 404 de rota desconhecida não', () => {
   const { createMetrics, routeOf } = require('../src/metrics');
