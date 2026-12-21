@@ -10,7 +10,8 @@ const contract = require('../loadgen/contract');
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 
 async function withServer(env, fn) {
-  const { server } = start({ port: 0, env });
+  // correção 10: a guarda de identidade é incondicional; os testes passam o SHA de fixture
+  const { server } = start({ port: 0, env: { GIT_SHA: SHA, ...env } });
   await new Promise((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
@@ -239,38 +240,59 @@ test('record: o app confere o que DE FATO escreve (writeHead com objeto ou lista
 // respondia commit "unknown" e foi promovida. Em produção o app não sobe sem
 // identidade de build; o G1 valida o formato da resposta real (SHA completo, semver,
 // schema fechado) contra o contrato.
-test('correção 9: em produção o app NÃO sobe com GIT_SHA ausente, "unknown" ou fora do padrão; fora de produção sobe', async () => {
+test('correção 9/10: o app NÃO sobe com GIT_SHA ausente, "unknown" ou fora do padrão, em QUALQUER NODE_ENV', async () => {
   const { identityErrors } = require('../src/server');
-  for (const bad of [undefined, '', 'unknown', 'abc123', SHA.toUpperCase(), `${SHA}\n`, `${SHA}0`]) {
-    assert.throws(() => start({ port: 0, env: { NODE_ENV: 'production', GIT_SHA: bad } }), /identidade do build inválida[^]*commit/, String(bad));
+  for (const nodeEnv of ['production', 'development', 'test', '', undefined]) {
+    for (const bad of [undefined, '', 'unknown', 'abc123', SHA.slice(0, 7), SHA.toUpperCase(), `${SHA}\n`, `${SHA}0`]) {
+      const env = { GIT_SHA: bad };
+      if (nodeEnv !== undefined) env.NODE_ENV = nodeEnv;
+      assert.throws(() => start({ port: 0, env }), /identidade do build inválida[^]*commit/, `${nodeEnv}/${String(bad)}`);
+    }
   }
   assert.deepEqual(identityErrors({ commit: SHA, version: '1.1.1' }), []);
   assert.match(identityErrors({ commit: SHA, version: '1.1' }).join(), /version = "1.1" não casa/);
   assert.match(identityErrors({ commit: 'unknown', version: '1.1.1' }).join(), /commit ausente ou "unknown"/);
-  // produção com SHA válido sobe e responde a identidade
-  await withServer({ NODE_ENV: 'production', GIT_SHA: SHA }, async (base) => {
-    const r = await contractOf(base, '/');
-    assert.deepEqual(contract.check('/', r), { ok: true });
-    assert.equal(JSON.parse(r.body).commit, SHA);
-  });
-  // fora de produção (npm start, testes) sobe, mas a resposta fica fora do contrato
-  await withServer({}, async (base) => {
-    const r = await contractOf(base, '/');
-    assert.match(contract.check('/', r).reason, /commit = "unknown" não casa/);
-  });
+  // SHA válido sobe e responde a identidade (produção e fora dela)
+  for (const NODE_ENV of ['production', 'development']) {
+    await withServer({ NODE_ENV, GIT_SHA: SHA }, async (base) => {
+      const r = await contractOf(base, '/');
+      assert.deepEqual(contract.check('/', r), { ok: true });
+      assert.equal(JSON.parse(r.body).commit, SHA);
+    });
+  }
 });
 
-test('correção 9: processo real com NODE_ENV=production e GIT_SHA=unknown sai com erro (o pod nunca fica pronto)', () => {
+// correção 10 (revalidação 9, 70c85c6): NODE_ENV=development na imagem desligava a guarda
+function runServer(env) {
   const { spawnSync } = require('node:child_process');
   const path = require('node:path');
+  const t0 = Date.now();
+  const base = { ...process.env };
+  delete base.GIT_SHA;
+  delete base.NODE_ENV;
   const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], {
-    env: { ...process.env, NODE_ENV: 'production', GIT_SHA: 'unknown', PORT: '0' },
+    env: { ...base, PORT: '0', ...env },
     encoding: 'utf8',
     timeout: 5000,
   });
-  assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stderr, /"msg":"fatal"[^]*identidade do build inválida/);
-});
+  return { ...r, ms: Date.now() - t0 };
+}
+
+for (const [label, env] of [
+  ['NODE_ENV=production e GIT_SHA=unknown', { NODE_ENV: 'production', GIT_SHA: 'unknown' }],
+  ['NODE_ENV=development e GIT_SHA=unknown', { NODE_ENV: 'development', GIT_SHA: 'unknown' }],
+  ['NODE_ENV=development e GIT_SHA curto', { NODE_ENV: 'development', GIT_SHA: SHA.slice(0, 7) }],
+  ['NODE_ENV=development e GIT_SHA vazio', { NODE_ENV: 'development', GIT_SHA: '' }],
+  ['sem NODE_ENV e sem GIT_SHA', {}],
+]) {
+  test(`correção 10: processo real com ${label} sai com erro em poucos segundos, sem abrir a porta`, () => {
+    const r = runServer(env);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.ok(r.ms < 5000, `${r.ms} ms`);
+    assert.doesNotMatch(r.stdout, /"msg":"listening"/);
+    assert.match(r.stderr, /"msg":"fatal"[^]*identidade do build inválida/);
+  });
+}
 
 test('correção 9: contrato de / confere o formato da identidade e o schema fechado', () => {
   const body = (o) => ({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(o) });

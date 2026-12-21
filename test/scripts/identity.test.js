@@ -8,7 +8,7 @@ const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
-const { checkIdentity, probesErrors } = require('../../scripts/lib/identity');
+const { checkIdentity, checkRefusal, probesErrors, REFUSAL_PROBES } = require('../../scripts/lib/identity');
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const OTHER = 'fedcba9876543210fedcba9876543210fedcba98';
@@ -56,10 +56,31 @@ test('checkIdentity: o esperado vem do CI e precisa ser SHA completo (github.sha
 
 test('probesErrors: candidata aceita e negativas barradas; qualquer outra combinação reprova', () => {
   const p = (name, expect, ok) => ({ name, expect, result: { ok, errors: ok ? [] : ['x'] } });
-  assert.deepEqual(probesErrors({ probes: [p('candidata', 'pass', true), p('outro-build', 'fail', false), p('unknown', 'fail', false)] }), []);
+  const refusals = REFUSAL_PROBES.map((n) => p(n, 'refuse', true));
+  assert.deepEqual(probesErrors({ probes: [p('candidata', 'pass', true), p('outro-build', 'fail', false), ...refusals] }), []);
+  // correção 10: sem as sondas de recusa, ou com uma recusa que não recusou, reprova
+  assert.match(probesErrors({ probes: [p('candidata', 'pass', true), p('outro-build', 'fail', false), p('unknown', 'fail', false)] }).join(), /sem a sonda de recusa "vazio"[^]*"unknown"[^]*"dev-invalido"/);
+  assert.match(probesErrors({ probes: [p('candidata', 'pass', true), ...refusals.slice(1), p('vazio', 'refuse', false)] }).join(), /\(vazio\): a imagem NÃO recusou subir[^]*x/);
   assert.match(probesErrors(null).join(), /não executada/);
   assert.match(probesErrors({ probes: [p('candidata', 'pass', false)] }).join(), /\(candidata\): x/);
   assert.match(probesErrors({ probes: [p('candidata', 'pass', true), p('outro-build', 'fail', true)] }).join(), /NÃO barrou/);
+});
+
+test('correção 10: checkRefusal exige saída ≠ 0 em poucos segundos sem abrir a porta (70c85c6: NODE_ENV=development subia)', () => {
+  assert.deepEqual(checkRefusal({ running: false, exitCode: 1, served: false, listening: false, seconds: 1 }), { ok: true, verdict: 'refused', errors: [] });
+  for (const [o, verdict, re] of [
+    [{ running: true, exitCode: 0, served: true, listening: true, seconds: 6 }, 'served', /abriu a porta[^]*continuava rodando/],
+    [{ running: false, exitCode: 1, served: false, listening: true, seconds: 1 }, 'served', /logou "listening"/],
+    [{ running: true, exitCode: 0, served: false, listening: false, seconds: 6 }, 'running', /continuava rodando/],
+    [{ running: false, exitCode: 0, served: false, listening: false, seconds: 1 }, 'exit-0', /código 0/],
+    [{ running: false, exitCode: '?', served: false, listening: false, seconds: 1 }, 'exit-0', /código "\?"/],
+    [{ running: false, exitCode: 1, served: false, listening: false, seconds: 9 }, 'running', /levou 9 s/],
+  ]) {
+    const r = checkRefusal(o);
+    assert.equal(r.ok, false, JSON.stringify(o));
+    assert.equal(r.verdict, verdict, JSON.stringify(o));
+    assert.match(r.errors.join(), re);
+  }
 });
 
 test('CLI identity.js: expected lê package.json da árvore do commit; check sai 0/1/3; probes agrega', () => {
@@ -78,12 +99,20 @@ test('CLI identity.js: expected lê package.json da árvore do commit; check sai
     assert.equal(run(JSON.stringify(good), 'candidata', 'pass'), 0);
     assert.equal(run(JSON.stringify({ ...good, commit: OTHER }), 'outro-build', 'fail'), 1);
     assert.equal(run(JSON.stringify({ ...good, commit: 'unknown' }), 'unknown', 'fail'), 3);
-    const files = ['candidata', 'outro-build', 'unknown'].map((n) => path.join(dir, `${n}.json`));
+    const refuse = (name, code, served) => spawnSync(process.execPath, [cli, 'refusal', '--name', name, '--running', 'false', '--exit-code', String(code), '--served', served ? '1' : '0', '--listening', '0', '--seconds', '1', '--out', path.join(dir, `${name}.json`)], { encoding: 'utf8' }).status;
+    assert.equal(refuse('vazio', 1, false), 0);
+    assert.equal(refuse('unknown', 1, false), 0);
+    assert.equal(refuse('dev-invalido', 1, false), 0);
+    const files = ['candidata', 'outro-build', 'vazio', 'unknown', 'dev-invalido'].map((n) => path.join(dir, `${n}.json`));
     const agg = spawnSync(process.execPath, [cli, 'probes', '--out', path.join(dir, 'identity.json'), ...files], { encoding: 'utf8' });
     assert.equal(agg.status, 0, agg.stdout);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'identity.json'), 'utf8')).status, 'pass');
     // a candidata do 285f4c3 ("unknown") faz o agregado reprovar
     assert.equal(run(JSON.stringify({ ...good, commit: 'unknown' }), 'candidata', 'pass'), 3);
+    assert.equal(spawnSync(process.execPath, [cli, 'probes', ...files], { encoding: 'utf8' }).status, 1);
+    // correção 10: a imagem do 70c85c6 (NODE_ENV=development) sobe com identidade inválida: a recusa reprova
+    assert.equal(run(JSON.stringify(good), 'candidata', 'pass'), 0);
+    assert.equal(refuse('dev-invalido', 0, true), 1);
     assert.equal(spawnSync(process.execPath, [cli, 'probes', ...files], { encoding: 'utf8' }).status, 1);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

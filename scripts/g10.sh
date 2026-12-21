@@ -163,7 +163,12 @@ fi
 
 # ---------------------------------------------------------------- 1b. identidade do build (correção 9)
 if [[ -n "${GITHUB_TOKEN:-}" && "$LOCAL_IMAGE" != "1" ]]; then echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${GHCR_USER:-x}" --password-stdin >/dev/null 2>&1 || true; fi
-log "identidade do build: $IMAGE precisa responder commit ${IDENTITY_COMMIT} (sondas: candidata, outro-build, unknown)"
+# correção 10 (revalidação 9, 70c85c6): o contrato da imagem também é conferido aqui, no
+# artefato que o G10 roda (o job imagem já confere o publicado; aqui cobre G10_IMAGE_FROM=env e local)
+if ! node scripts/image-contract.js --image "$IMAGE" --sha "$(git rev-parse "$IDENTITY_COMMIT^{commit}")" --source "$([[ "$LOCAL_IMAGE" == 1 ]] && echo local || echo registry)" --out "$REPORT_DIR/g10-image-contract.json"; then
+  fail_early "contrato da imagem: o Env de $IMAGE diverge de policy/data/image.json (NODE_ENV=production, GIT_SHA = commit do release); promote pulado"
+fi
+log "identidade do build: $IMAGE precisa responder commit ${IDENTITY_COMMIT} (sondas: candidata, outro-build; recusas: vazio, unknown, dev-invalido)"
 ID_T0=$(date +%s)
 if ! "$ROOT/scripts/identity.sh" "$IMAGE" "$IDENTITY_COMMIT" "$WORK/identity"; then
   [[ -f "$WORK/identity/identity.json" ]] && cp "$WORK/identity/identity.json" "$REPORT_DIR/g10-identity.json"
@@ -253,7 +258,7 @@ kubectl get --raw "/api/v1/namespaces/$NS/pods/${ID_POD:-sem-pod}:8080/proxy/" >
 EXP_VERSION="$(node -e 'console.log(require(process.argv[1]).expected.version)' "$WORK/identity/identity.json")"
 node scripts/identity.js check --body-file "$WORK/identity/cluster.body" --error "pod ${ID_POD:-<nenhum>} sem resposta pelo proxy" \
   --expect-commit "$(git rev-parse "$IDENTITY_COMMIT^{commit}")" --expect-version "$EXP_VERSION" --name cluster-estavel --expect pass --out "$WORK/identity/identity-cluster-estavel.json" || true
-if ! node scripts/identity.js probes --out "$WORK/identity/identity.json" "$WORK/identity/identity-candidata.json" "$WORK/identity/identity-outro-build.json" "$WORK/identity/identity-unknown.json" "$WORK/identity/identity-cluster-estavel.json"; then
+if ! node scripts/identity.js probes --out "$WORK/identity/identity.json" "$WORK/identity"/identity-{candidata,outro-build,vazio,unknown,dev-invalido,cluster-estavel}.json; then
   cp "$WORK/identity/identity.json" "$REPORT_DIR/g10-identity.json"; dump
   fail_early "identidade do build no cluster: o pod $ID_POD não responde a identidade do release"
 fi

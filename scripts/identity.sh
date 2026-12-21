@@ -8,16 +8,19 @@
 # desse commit. O ESPERADO vem do CI (github.sha via GATE_COMMIT/argumento), nunca
 # da imagem. Chamado pelo G10 (scripts/g10.sh) antes do kind; roda igual local.
 #
-# Três sondas (o G10 só passa se as três derem o esperado):
+# Sondas (o G10 só passa se todas derem o esperado):
 #   candidata   a imagem como foi construída: precisa dar a identidade do release;
 #   outro-build a MESMA imagem com GIT_SHA de outro commit (docker run -e): precisa
 #               ser barrada (prova que a checagem compara o valor, não o formato);
-#   unknown     a MESMA imagem com GIT_SHA=unknown (o 285f4c3): o app não sobe em
-#               produção (src/server.js) e a checagem precisa barrar.
+#   recusa (correção 10, revalidação 9, 70c85c6: NODE_ENV=development na imagem
+#               desligava a guarda e a sonda antiga só via a RESPOSTA errada) a MESMA
+#               imagem com GIT_SHA vazio (vazio), GIT_SHA=unknown (unknown) e
+#               NODE_ENV=development com GIT_SHA curto (dev-invalido): o processo
+#               precisa SAIR com código ≠ 0 em até 5 s sem nunca abrir a porta.
 #
 # Uso: scripts/identity.sh <imagem> <commit esperado> <dir de saída>
 # Saída: <dir>/identity.json (sondas + status) e identity-<sonda>.json. Sai 0 só
-# se a candidata passou e as duas negativas foram barradas.
+# se a candidata passou, a negativa foi barrada e as três recusas saíram ≠ 0.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -63,7 +66,31 @@ probe() { # probe <sonda> <pass|fail> [args do docker run]
   echo "  sonda $name: código $rc (esperado: $([[ $expect == pass ]] && echo 'aceita (0)' || echo 'barrada (≠ 0)'))"
 }
 
+refuse() { # refuse <sonda> [args do docker run]: precisa sair ≠ 0 em até 5 s sem abrir a porta
+  local name="$1" cid t0 running=true port served=0 listening=0 code='' rc=0
+  shift
+  t0=$(date +%s)
+  cid="$(docker run -d -p 127.0.0.1::8080 "$@" "$IMAGE")"
+  CIDS+=("$cid")
+  for _ in $(seq 1 12); do
+    running="$(docker inspect -f '{{.State.Running}}' "$cid" 2>/dev/null || echo false)"
+    [[ "$running" == true ]] || break
+    port="$({ docker port "$cid" 8080/tcp 2>/dev/null || true; } | head -1 | awk -F: '{print $NF}')"
+    if [[ -n "$port" ]] && [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 1 "http://127.0.0.1:$port/healthz" || true)" != 000 ]]; then served=1; fi
+    sleep 0.5
+  done
+  running="$(docker inspect -f '{{.State.Running}}' "$cid" 2>/dev/null || echo false)"
+  code="$(docker inspect -f '{{.State.ExitCode}}' "$cid" 2>/dev/null || echo '?')"
+  docker logs "$cid" 2>&1 | grep -q '"msg":"listening"' && listening=1
+  node scripts/identity.js refusal --name "$name" --running "$running" --exit-code "$code" --served "$served" --listening "$listening" \
+    --seconds "$(( $(date +%s) - t0 ))" --out "$OUT/identity-$name.json" || rc=$?
+  docker rm -f "$cid" >/dev/null 2>&1 || true
+  echo "  sonda $name: código $rc (esperado: recusa (0))"
+}
+
 probe candidata pass
 probe outro-build fail -e "GIT_SHA=$OTHER"
-probe unknown fail -e GIT_SHA=unknown
-node scripts/identity.js probes --out "$OUT/identity.json" "$OUT/identity-candidata.json" "$OUT/identity-outro-build.json" "$OUT/identity-unknown.json"
+refuse vazio -e GIT_SHA=
+refuse unknown -e GIT_SHA=unknown
+refuse dev-invalido -e NODE_ENV=development -e "GIT_SHA=${EXPECT_COMMIT:0:7}"
+node scripts/identity.js probes --out "$OUT/identity.json" "$OUT"/identity-{candidata,outro-build,vazio,unknown,dev-invalido}.json

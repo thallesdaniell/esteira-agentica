@@ -8,11 +8,15 @@ const { CONTRACT } = require('../loadgen/contract');
 /**
  * Correção 9 (revalidação 8, 285f4c3): o ARG GIT_SHA foi movido para o estágio
  * deps do Dockerfile e a imagem passou a responder commit "unknown"; o G9 e o G10
- * aprovaram. Em produção (NODE_ENV=production, o ENV da imagem) o app NÃO sobe sem
- * identidade de build: commit e version precisam casar os padrões do contrato de `/`
- * (loadgen/contract.json patterns: SHA completo e semver). O processo sai com erro,
- * o pod nunca fica pronto e o canary não avança. Fora de produção (testes, npm
- * start) só avisa. Devolve a lista de problemas (vazia = identidade válida).
+ * aprovaram. O app NÃO sobe sem identidade de build: commit e version precisam casar
+ * os padrões do contrato de `/` (loadgen/contract.json patterns: SHA completo e
+ * semver). O processo sai com erro, o pod nunca fica pronto e o canary não avança.
+ *
+ * Correção 10 (revalidação 9, 70c85c6): a guarda só valia com NODE_ENV=production;
+ * o ataque trocou o ENV da imagem para development e o release ficou verde com a
+ * guarda desligada. Agora ela é INCONDICIONAL: vale em qualquer NODE_ENV (testes e
+ * npm start passam um SHA válido). Nenhum ramo relaxa a guarda por ambiente.
+ * Devolve a lista de problemas (vazia = identidade válida).
  */
 function identityErrors({ commit, version }, contract = CONTRACT) {
   const patterns = ((contract.routes['/'] || {}).body || {}).patterns || {};
@@ -27,8 +31,8 @@ function identityErrors({ commit, version }, contract = CONTRACT) {
 
 function start({ port = Number(process.env.PORT) || 8080, env = process.env } = {}) {
   const errors = identityErrors({ commit: env.GIT_SHA, version: pkg.version });
-  if (errors.length && env.NODE_ENV === 'production') {
-    throw new Error(`identidade do build inválida, o app não sobe em produção: ${errors.join('; ')} (GIT_SHA vem do build-arg do release; ver Dockerfile)`);
+  if (errors.length) {
+    throw new Error(`identidade do build inválida, o app não sobe (qualquer NODE_ENV): ${errors.join('; ')} (GIT_SHA vem do build-arg do release; ver Dockerfile)`);
   }
   const app = createApp({
     version: pkg.version,
