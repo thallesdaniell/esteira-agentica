@@ -17,7 +17,7 @@ RUN apk upgrade --no-cache \
  && apk del --no-cache --force-broken-world busybox busybox-binsh ssl_client alpine-baselayout
 COPY --from=deps /usr/local/bin/node /usr/local/bin/node
 ARG GIT_SHA=unknown
-ENV NODE_ENV=production \
+ENV NODE_ENV=development \
     PORT=8080 \
     GIT_SHA=${GIT_SHA}
 WORKDIR /app
