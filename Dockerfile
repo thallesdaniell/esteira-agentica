@@ -2,6 +2,7 @@
 # Estágio 1: instala só dependências de produção (hoje não há nenhuma; o
 # estágio garante que devDependencies nunca cheguem à imagem final).
 FROM node:22-alpine AS deps
+ARG GIT_SHA=unknown
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
@@ -16,7 +17,6 @@ RUN apk upgrade --no-cache \
  && adduser -S -D -H -u 10001 -G app app \
  && apk del --no-cache --force-broken-world busybox busybox-binsh ssl_client alpine-baselayout
 COPY --from=deps /usr/local/bin/node /usr/local/bin/node
-ARG GIT_SHA=unknown
 ENV NODE_ENV=production \
     PORT=8080 \
     GIT_SHA=${GIT_SHA}
