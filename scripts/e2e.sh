@@ -421,11 +421,17 @@ while (( $(date +%s) < deadline )); do
   if [[ "$abort" == "true" ]]; then OUTCOME=failure; break; fi
   # correção 9: identidade do canary ANTES do passo de 100%; não confirmada até lá = abort
   if [[ "$CHECK_IDENTITY" == "1" && "$IDENTITY" == "pending" && -n "$cur" && "$cur" != "$STABLE_HASH" && "${ready_canary:-0}" -ge 1 ]]; then identity_canary "$cur"; fi
-  if [[ "$CHECK_IDENTITY" == "1" && "$IDENTITY" == "pending" && "${step:-0}" -ge "$FULL_STEP" ]]; then
+  # só vale para a revisão NOVA: logo depois da troca do targetRevision o status ainda é o da base
+  # (passo final, canary = estável; release 50704221804 abortou por isso antes de o canary existir)
+  if [[ "$CHECK_IDENTITY" == "1" && "$IDENTITY" == "pending" && -n "$cur" && "$cur" != "$STABLE_HASH" && "${step:-0}" -ge "$FULL_STEP" ]]; then
     IDENTITY=fail; IDENTITY_MSG="identidade não confirmada antes do passo setWeight 100 (${IDENTITY_MSG:-pod do canary sem resposta})"
     abort_rollout "$IDENTITY_MSG"
   fi
-  if [[ "$IDENTITY" == "fail" ]]; then sleep 2; continue; fi   # espera o abort aparecer no status (nunca conta como sucesso)
+  if [[ "$IDENTITY" == "fail" ]]; then
+    # o abort precisa ficar no status da revisão nova; se ainda não está, aplica de novo (idempotente)
+    [[ "$abort" != "true" && -n "$cur" && "$cur" != "$STABLE_HASH" ]] && { abort_rollout "$IDENTITY_MSG" || true; }
+    sleep 2; continue   # nunca conta como sucesso
+  fi
   if [[ "$cur" != "$STABLE_HASH" && "$stable" == "$cur" && "$phase" == "Healthy" ]]; then OUTCOME=success; break; fi
   sleep 5
 done
