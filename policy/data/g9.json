@@ -328,7 +328,7 @@
                       "value": "9102"
                     }
                   ],
-                  "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:7e5809b194e09247c1c261b2b45b5fbf0148a91eb774d9a26c855911e62cf91f",
+                  "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:c220d914269976554d71029f6caf77e8bedfd2a3e341c898398dd129b32a7318",
                   "imagePullPolicy": "IfNotPresent",
                   "name": "loadgen",
                   "ports": [
@@ -436,7 +436,7 @@
     },
     "loadgen": {
       "_comment": "Medidor EXTERNO do G9 (correção 5): imagem própria do loadgen, fixada por digest; source_sha256 = checksum da fonte em loadgen/ ((cd loadgen && sha256sum Dockerfile contract.js contract.json loadgen.js) | sha256sum; correção 8: o contrato de sucesso entra no checksum e na imagem), conferido pelo G7 contra a árvore do commit e pelo G10/loadgen-image.yml contra o rótulo esteira.loadgen.source da imagem. Mudar o loadgen = mudar este bloco (CODEOWNERS). Atualize com: node scripts/loadgen-pin.js --image <ref@sha256>.",
-      "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:7e5809b194e09247c1c261b2b45b5fbf0148a91eb774d9a26c855911e62cf91f",
+      "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:c220d914269976554d71029f6caf77e8bedfd2a3e341c898398dd129b32a7318",
       "source_dir": "loadgen",
       "source_sha256": "sha256:d15526599cbb37684f8957eb11e6d6916299e42d7ad0a9815f5641e36d12926f",
       "metrics_port": 9102
