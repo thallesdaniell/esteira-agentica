@@ -2,9 +2,9 @@
   "schema_version": "1.1",
   "environment": "sandbox",
   "package_sha256": "sha256:0110f1b7a52a0a78db8160258922b676dffb7898aad44303fb1892c38b935228",
-  "source_commit": "8a4d22c3daa618924b91fb4a4a61cfef5ab0ed2a",
-  "image": "ghcr.io/thallesdaniell/esteira-agentica@sha256:6ab23508c59d0237a216a724b16ee07ec6b56b5f742e32020e247bef64789c67",
-  "digest": "sha256:6ab23508c59d0237a216a724b16ee07ec6b56b5f742e32020e247bef64789c67",
+  "source_commit": "ee69761b90054532e0812ad840116bb95a46ceca",
+  "image": "ghcr.io/thallesdaniell/esteira-agentica@sha256:60140f7c4e8d6ec780e00cb71482a252b9528e3b38d29b62fd5e9086683e95da",
+  "digest": "sha256:60140f7c4e8d6ec780e00cb71482a252b9528e3b38d29b62fd5e9086683e95da",
   "gates": {
     "G1": "pass",
     "G2": "pass",
@@ -19,8 +19,8 @@
     "W2": "pass",
     "G10": "pass"
   },
-  "run_id": 50704221804,
-  "run_url": "https://github.com/thallesdaniell/esteira-agentica/actions/runs/50704221804",
-  "previous_deploy_commit": "8fe3d1b933d7eaafa90b06efd7933a36b00f4dcd",
-  "promoted_at": "2026-12-21T01:07:01.897Z"
+  "run_id": 50709160404,
+  "run_url": "https://github.com/thallesdaniell/esteira-agentica/actions/runs/50709160404",
+  "previous_deploy_commit": "6f586cb866ca8cc9f7a3cca971b47bf316db2735",
+  "promoted_at": "2026-12-21T01:51:04.836Z"
 }
