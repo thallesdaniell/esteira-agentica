@@ -308,9 +308,11 @@ test('correção 8: g9.contract = loadgen/contract.json, na lista branca do load
   noFile.tree_whitelist.loadgen = ['Dockerfile', 'loadgen.js'];
   assert.match(c.validateContract(noFile).join(), /tree_whitelist\.loadgen sem contract\.json[^]*sem contract\.js/);
   const t = c.renderTable(g9);
-  assert.match(t, /Sinal de sucesso \(contrato, correção 8\)/);
-  assert.match(t, /`\/`: status 200, content-type application\/json, corpo JSON objeto com name = "esteira-agentica", commit string não vazia, version string não vazia/);
-  assert.match(t, /`\/healthz`: status 200, corpo JSON objeto com status = "ok" \(só esses campos\)/);
+  assert.match(t, /Sinal de sucesso \(contrato, correções 8 e 9\)/);
+  // correção 9: identidade com formato (SHA completo, semver) e schema fechado
+  assert.match(t, /`\/`: status 200, content-type application\/json, corpo JSON objeto com name = "esteira-agentica", commit casa `\^\[0-9a-f\]\{40\}\$`, version casa `\^\(0\\\|/);
+  assert.match(t, /\(só esses campos; schema fechado\); `\/healthz`/);
+  assert.match(t, /`\/healthz`: status 200, corpo JSON objeto com status = "ok" \(só esses campos; schema fechado\)/);
 });
 
 test('G7 (conftest): contrato canônico passa; contrato afrouxado (o 9d66b49: `/` = qualquer 2xx, sem corpo) reprova', { skip: !hasConftest && 'conftest ausente' }, () => {

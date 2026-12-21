@@ -8,7 +8,7 @@ const { ROUTES, CONTRACT, USER_AGENTS, get, createClient, pickRequest, browserHe
 const contract = require('../loadgen/contract');
 
 // resposta canônica de `/` (o contrato: 200, application/json, name/version/commit)
-const OK_ROOT = { status: 200, contentType: 'application/json; charset=utf-8', body: '{"name":"esteira-agentica","version":"1.1.1","commit":"abc123"}' };
+const OK_ROOT = { status: 200, contentType: 'application/json; charset=utf-8', body: '{"name":"esteira-agentica","version":"1.1.1","commit":"0123456789abcdef0123456789abcdef01234567"}' };
 
 test('round conta como ok em / só a resposta do contrato; 204, 4xx, 5xx ou erro de rede são falha (correção 8)', async () => {
   const codes = [OK_ROOT, 204, 404, 500, 'erro'];
@@ -120,10 +120,17 @@ test('classify (correção 8): sucesso em / só com o CONTRATO completo (status 
   assert.equal(CONTRACT, contract.CONTRACT);
   assert.deepEqual(CONTRACT.routes['/'].status, 200);
   assert.equal(CONTRACT.routes['/'].content_type, 'application/json');
-  // caso válido (com e sem charset; campo a mais em / é permitido)
+  // caso válido (com e sem charset)
   assert.deepEqual(ok(OK_ROOT, '/'), { kind: 'ok' });
   assert.deepEqual(ok({ ...OK_ROOT, contentType: 'application/json' }, '/'), { kind: 'ok' });
-  assert.deepEqual(ok(body('{"name":"esteira-agentica","version":"1.1.1","commit":"abc","extra":1}'), '/'), { kind: 'ok' });
+  // correção 9 (285f4c3): schema FECHADO (campo extra reprova) e identidade com formato (SHA completo, semver)
+  const sha = '0123456789abcdef0123456789abcdef01234567';
+  assert.deepEqual(ok(body(`{"name":"esteira-agentica","version":"1.1.1","commit":"${sha}","extra":1}`), '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok(body(`{"name":"esteira-agentica","version":"1.1.1","commit":"${sha}","DB_PASSWORD":"x"}`), '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok(body('{"name":"esteira-agentica","version":"1.1.1","commit":"unknown"}'), '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok(body('{"name":"esteira-agentica","version":"1.1.1","commit":"abc123"}'), '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(ok(body(`{"name":"esteira-agentica","version":"latest","commit":"${sha}"}`), '/'), { kind: 'unexpected_status', class: 'body' });
+  assert.deepEqual(CONTRACT.routes['/'].body.exact, true);
   // variantes do Jacquin (revalidação 7): corpo vazio (o 9d66b49), JSON truncado, HTML de erro, 204
   assert.deepEqual(ok(body(''), '/'), { kind: 'unexpected_status', class: 'body' });
   assert.deepEqual(ok({ status: 200 }, '/'), { kind: 'unexpected_status', class: 'body' });
@@ -220,7 +227,7 @@ test('get devolve status e corpo (corpo limitado); classify confere o corpo do /
 });
 
 test('contra o app real: / com query string é 200 (ok) e /healthz tem o corpo esperado', async () => {
-  const { server } = startApp({ port: 0, env: { FAULT_RATE: '0' } });
+  const { server } = startApp({ port: 0, env: { FAULT_RATE: '0', GIT_SHA: '0123456789abcdef0123456789abcdef01234567' } });
   await new Promise((resolve) => server.once('listening', resolve));
   try {
     const url = `http://127.0.0.1:${server.address().port}/`;
@@ -288,7 +295,7 @@ test('contadores expõem série zerada por alvo desde o início (sem buraco no P
 
 test('start: um laço por alvo contra o app real e /metrics com a contagem do cliente, separada por alvo', async () => {
   const bad = startApp({ port: 0, env: { FAULT_RATE: '1' } }).server;
-  const good = startApp({ port: 0, env: { FAULT_RATE: '0' } }).server;
+  const good = startApp({ port: 0, env: { FAULT_RATE: '0', GIT_SHA: '0123456789abcdef0123456789abcdef01234567' } }).server;
   await Promise.all([bad, good].map((s) => new Promise((r) => s.once('listening', r))));
   const lg = start({
     targets: [

@@ -438,11 +438,11 @@
       "_comment": "Medidor EXTERNO do G9 (correção 5): imagem própria do loadgen, fixada por digest; source_sha256 = checksum da fonte em loadgen/ ((cd loadgen && sha256sum Dockerfile contract.js contract.json loadgen.js) | sha256sum; correção 8: o contrato de sucesso entra no checksum e na imagem), conferido pelo G7 contra a árvore do commit e pelo G10/loadgen-image.yml contra o rótulo esteira.loadgen.source da imagem. Mudar o loadgen = mudar este bloco (CODEOWNERS). Atualize com: node scripts/loadgen-pin.js --image <ref@sha256>.",
       "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:7e5809b194e09247c1c261b2b45b5fbf0148a91eb774d9a26c855911e62cf91f",
       "source_dir": "loadgen",
-      "source_sha256": "sha256:cd50e420ff80909fec9d466560c8617a15fcbab2bf92317d1aac753003a567c8",
+      "source_sha256": "sha256:d15526599cbb37684f8957eb11e6d6916299e42d7ad0a9815f5641e36d12926f",
       "metrics_port": 9102
     },
     "contract": {
-      "_comment": "CONTRATO de sucesso por rota conhecida (correção 8 da Entrega 1, revalidação 7, 9d66b49). Fonte ÚNICA, lida pelo loadgen (classify; vai na imagem do medidor e entra no checksum loadgen.source_sha256), pelo app (conta como erro a resposta que ele mesmo dá fora do contrato), pelos testes do G1 (test/app.test.js valida a resposta real) e pelo G10 (checksum no G10.json; a falta FAULT_BODY=empty precisa abortar). Uma resposta de rota conhecida só é sucesso se cumprir TUDO: status exato, content-type (quando declarado) e corpo. Mudar aqui é mudar o sinal de sucesso do G9: igualdade estrita com policy/data/g9.json contract (policy/contract/contract.rego) e regras mínimas que valem mesmo se os dois mudarem juntos; exige revisão do dono (CODEOWNERS).",
+      "_comment": "CONTRATO de sucesso por rota conhecida (correção 8 da Entrega 1, revalidação 7, 9d66b49). Fonte ÚNICA, lida pelo loadgen (classify; vai na imagem do medidor e entra no checksum loadgen.source_sha256), pelo app (conta como erro a resposta que ele mesmo dá fora do contrato), pelos testes do G1 (test/app.test.js valida a resposta real) e pelo G10 (checksum no G10.json; a falta FAULT_BODY=empty precisa abortar). Correção 9 (revalidação 8, 285f4c3: a imagem respondia commit \"unknown\" e passou): em `/` o commit casa ^[0-9a-f]{40}$ (SHA completo do git) e version casa semver, e o schema é FECHADO (exatamente name, version e commit; campo extra, ex.: DB_PASSWORD, é erro). O contrato confere o FORMATO; o VALOR (commit = SHA do release, version = package.json) é a checagem de identidade do G10 e do deploy (scripts/identity.js), com o esperado vindo do CI. Uma resposta de rota conhecida só é sucesso se cumprir TUDO: status exato, content-type (quando declarado) e corpo. Mudar aqui é mudar o sinal de sucesso do G9: igualdade estrita com policy/data/g9.json contract (policy/contract/contract.rego) e regras mínimas que valem mesmo se os dois mudarem juntos; exige revisão do dono (CODEOWNERS).",
       "version": 1,
       "routes": {
         "/": {
@@ -457,7 +457,11 @@
               "commit",
               "version"
             ],
-            "exact": false
+            "patterns": {
+              "commit": "^[0-9a-f]{40}$",
+              "version": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\\+([0-9a-zA-Z-]+(\\.[0-9a-zA-Z-]+)*))?$"
+            },
+            "exact": true
           }
         },
         "/healthz": {

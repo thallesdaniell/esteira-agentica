@@ -6,6 +6,8 @@ const { start } = require('../src/server');
 const { parseFaultRate } = require('../src/app');
 // contrato de sucesso por rota: a MESMA fonte que o loadgen (medidor do G9) e o G10 usam (correção 8)
 const contract = require('../loadgen/contract');
+// commit de build válido (SHA completo do git; correção 9 exige ^[0-9a-f]{40}$)
+const SHA = '0123456789abcdef0123456789abcdef01234567';
 
 async function withServer(env, fn) {
   const { server } = start({ port: 0, env });
@@ -19,13 +21,13 @@ async function withServer(env, fn) {
 }
 
 test('GET / devolve nome, versão e commit', async () => {
-  await withServer({ GIT_SHA: 'abc123' }, async (base) => {
+  await withServer({ GIT_SHA: SHA }, async (base) => {
     const res = await fetch(`${base}/`);
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.name, 'esteira-agentica');
     assert.match(body.version, /^\d+\.\d+\.\d+$/);
-    assert.equal(body.commit, 'abc123');
+    assert.equal(body.commit, SHA);
   });
 });
 
@@ -168,7 +170,7 @@ async function contractOf(base, p) {
 }
 
 test('G1: a resposta real de / (com e sem query string) e de /healthz cumpre o contrato (loadgen/contract.json)', async () => {
-  await withServer({ GIT_SHA: 'abc123' }, async (base) => {
+  await withServer({ GIT_SHA: SHA }, async (base) => {
     for (const p of ['/', '/?utm_source=newsletter', '/?page=2', '/healthz']) {
       const route = new URL(p, base).pathname;
       const r = await contractOf(base, p);
@@ -210,9 +212,9 @@ test('record: o app confere o que DE FATO escreve (writeHead com objeto ou lista
   record(r1, (x) => (seen = x));
   r1.writeHead(200, ['content-type', 'application/json']);
   r1.write('{"name":"esteira-agentica",');
-  r1.write(Buffer.from('"version":"1","commit":"a"'));
+  r1.write(Buffer.from(`"version":"1.2.3","commit":"${SHA}"`));
   r1.end('}', () => {});
-  assert.deepEqual(seen, { status: 200, contentType: 'application/json', body: '{"name":"esteira-agentica","version":"1","commit":"a"}' });
+  assert.deepEqual(seen, { status: 200, contentType: 'application/json', body: `{"name":"esteira-agentica","version":"1.2.3","commit":"${SHA}"}` });
   assert.equal(contract.check('/', seen).ok, true);
   // sem writeHead: status de res.statusCode e content-type de getHeader (setHeader)
   const r2 = fake({ statusCode: 204, getHeader: () => 'application/json' });
@@ -231,4 +233,62 @@ test('record: o app confere o que DE FATO escreve (writeHead com objeto ou lista
   const statuses = [];
   createApp().handler({ url: '/', method: 'GET' }, { writeHead(st) { statuses.push(st); }, end() {} });
   assert.deepEqual(statuses, [200]);
+});
+
+// Correção 9 (revalidação 8, 285f4c3): ARG GIT_SHA no estágio deps -> a imagem
+// respondia commit "unknown" e foi promovida. Em produção o app não sobe sem
+// identidade de build; o G1 valida o formato da resposta real (SHA completo, semver,
+// schema fechado) contra o contrato.
+test('correção 9: em produção o app NÃO sobe com GIT_SHA ausente, "unknown" ou fora do padrão; fora de produção sobe', async () => {
+  const { identityErrors } = require('../src/server');
+  for (const bad of [undefined, '', 'unknown', 'abc123', SHA.toUpperCase(), `${SHA}\n`, `${SHA}0`]) {
+    assert.throws(() => start({ port: 0, env: { NODE_ENV: 'production', GIT_SHA: bad } }), /identidade do build inválida[^]*commit/, String(bad));
+  }
+  assert.deepEqual(identityErrors({ commit: SHA, version: '1.1.1' }), []);
+  assert.match(identityErrors({ commit: SHA, version: '1.1' }).join(), /version = "1.1" não casa/);
+  assert.match(identityErrors({ commit: 'unknown', version: '1.1.1' }).join(), /commit ausente ou "unknown"/);
+  // produção com SHA válido sobe e responde a identidade
+  await withServer({ NODE_ENV: 'production', GIT_SHA: SHA }, async (base) => {
+    const r = await contractOf(base, '/');
+    assert.deepEqual(contract.check('/', r), { ok: true });
+    assert.equal(JSON.parse(r.body).commit, SHA);
+  });
+  // fora de produção (npm start, testes) sobe, mas a resposta fica fora do contrato
+  await withServer({}, async (base) => {
+    const r = await contractOf(base, '/');
+    assert.match(contract.check('/', r).reason, /commit = "unknown" não casa/);
+  });
+});
+
+test('correção 9: processo real com NODE_ENV=production e GIT_SHA=unknown sai com erro (o pod nunca fica pronto)', () => {
+  const { spawnSync } = require('node:child_process');
+  const path = require('node:path');
+  const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], {
+    env: { ...process.env, NODE_ENV: 'production', GIT_SHA: 'unknown', PORT: '0' },
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /"msg":"fatal"[^]*identidade do build inválida/);
+});
+
+test('correção 9: contrato de / confere o formato da identidade e o schema fechado', () => {
+  const body = (o) => ({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(o) });
+  const good = { name: 'esteira-agentica', version: '1.1.1', commit: SHA };
+  assert.deepEqual(contract.check('/', body(good)), { ok: true });
+  assert.deepEqual(contract.check('/', body({ ...good, version: '2.0.0-rc.1+build.5' })), { ok: true });
+  for (const [o, re] of [
+    [{ ...good, commit: 'unknown' }, /commit = "unknown" não casa/],
+    [{ ...good, commit: SHA.slice(0, 7) }, /commit = .* não casa/],
+    [{ ...good, commit: SHA.toUpperCase() }, /commit = .* não casa/],
+    [{ ...good, version: 'v1.1.1' }, /version = .* não casa/],
+    [{ ...good, version: '01.1.1' }, /version = .* não casa/],
+    [{ ...good, DB_PASSWORD: 'x' }, /fora do contrato: DB_PASSWORD/],
+    [{ ...good, extra: null }, /fora do contrato: extra/],
+  ]) {
+    const r = contract.check('/', body(o));
+    assert.equal(r.ok, false, JSON.stringify(o));
+    assert.equal(r.class, 'body');
+    assert.match(r.reason, re);
+  }
 });

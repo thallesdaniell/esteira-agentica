@@ -401,8 +401,38 @@ JSON truncado, 200 com HTML de erro e 204 também passavam. Agora o contrato é 
 
 | Rota | Status | Content-type | Corpo |
 |---|---|---|---|
-| `/` | **200 exato** (204 ou outro 2xx = erro, `class="2xx_other"`) | `application/json` (parâmetros como `charset` ignorados) | JSON objeto com `name === "esteira-agentica"` e `version` e `commit` **strings não vazias** (campos a mais são aceitos) |
+| `/` | **200 exato** (204 ou outro 2xx = erro, `class="2xx_other"`) | `application/json` (parâmetros como `charset` ignorados) | JSON objeto com `name === "esteira-agentica"`, `commit` casando `^[0-9a-f]{40}$` (SHA completo do git) e `version` casando **semver** (correção 9); **schema fechado**: exatamente `name`, `version` e `commit`, campo a mais (ex.: `DB_PASSWORD`) é erro (correção 9; na correção 8 campo a mais era aceito e `commit`/`version` só precisavam ser strings não vazias) |
 | `/healthz` | 200 exato | (o contrato de antes: não exige) | exatamente `{"status":"ok"}` |
+
+**Charset.** O content-type é conferido só pelo tipo de mídia: `charset` diferente de `utf-8` (ou ausente) é
+**aceito**, por decisão de escopo da correção 9: o produto não define charset, então o contrato também não. O corpo é
+lido como UTF-8 pelo loadgen e pelo app.
+
+**Identidade do build: formato no contrato, VALOR contra a fonte de verdade da esteira (correção 9, revalidação 8,
+`285f4c3`).** O `285f4c3` moveu o `ARG GIT_SHA` do `Dockerfile` para o estágio `deps`: a imagem passou a responder
+`commit` vazio/`"unknown"` e foi promovida com G9 e G10 em **0,00%** (release 50693333781), porque o contrato só
+exigia string não vazia; um commit de **outro build** também passaria, e um campo extra (`DB_PASSWORD`) também. Regra
+daqui em diante: **a identidade do build é verificada contra a fonte de verdade da esteira (o SHA do release), não
+só o formato.** Três camadas:
+1. **Contrato (formato e schema).** `commit` = `^[0-9a-f]{40}$`, `version` = semver e schema fechado, no mesmo
+   arquivo único (loadgen, app e G1 leem; piso no rego: os padrões exatos e `exact: true`, mesmo com o canônico
+   mudado junto).
+2. **App falha cedo.** Com `NODE_ENV=production` (o `ENV` da imagem), `GIT_SHA` ausente, `"unknown"` ou fora do
+   padrão faz o processo sair com erro antes de escutar ([`src/server.js`](../src/server.js), `identityErrors`): o
+   pod nunca fica pronto e o canary não avança. Fora de produção (testes, `npm start`) o app sobe, mas a resposta de
+   `/` fica fora do contrato.
+3. **Identidade igual ao release** ([`scripts/identity.js`](../scripts/identity.js),
+   [`scripts/lib/identity.js`](../scripts/lib/identity.js)): a imagem candidata precisa responder `commit` = SHA
+   completo do commit do release e `version` = `version` do `package.json` **desse commit** (`git show
+   <sha>:package.json`). O esperado vem do CI (`github.sha`, `GATE_COMMIT`), **nunca da imagem**. Roda em dois
+   lugares: no **G10**, antes do kind, com `docker run` da imagem candidata (e num pod do cluster depois da fase
+   estável), e no **deploy** (`e2e`, cenário `canary`), num pod pronto do canary **antes do passo `setWeight: 100`**
+   (pega o Argo CD servindo imagem diferente da testada no G10). Divergência reprova: no G10 o job fica vermelho e o
+   `promote` é pulado; no deploy o Rollout é abortado (rollback) e o e2e reprova. O SHA esperado chega ao e2e pelo
+   CI (input `expected_commit` do `e2e-cluster.yml`, `${{ github.sha }}` no `release.yml`), não por campo no
+   manifesto: os manifestos canônicos não mudaram e o G7 continua estrito (`GIT_SHA` no `Rollout/web` reprova,
+   variação `git-sha-no-rollout`). O corpo da resposta não vai para relatório nem artefato (um campo extra pode ser
+   segredo): só `commit`, `version` e os **nomes** dos campos.
 
 Violação de content-type ou corpo é `class="body"`; status fora do contrato é `class` `3xx`/`4xx` (5xx continua
 `kind="status_5xx"`). Quem lê o mesmo arquivo: o **loadgen** (`classify`; tudo vira
@@ -418,7 +448,8 @@ então mudar o contrato muda o rótulo `esteira.loadgen.source` e o digest a fix
 **igualdade estrita** com a cópia canônica `contract` de `policy/data/g9.json`
 ([`policy/contract/contract.rego`](../policy/contract/contract.rego), passo `conftest contrato`), mais um **piso**
 que vale mesmo se arquivo, canônico, checksum e tabela mudarem juntos (`/` = 200 exato, `application/json`, objeto
-com `name`, `version` e `commit`; `/healthz` = 200 com exatamente `{"status":"ok"}`). Um commit não afrouxa o
+com `name`, `version` e `commit`; desde a correção 9, `patterns.commit` = `^[0-9a-f]{40}$` e `patterns.version` = o
+semver exatos e `exact: true` em `/`; `/healthz` = 200 com exatamente `{"status":"ok"}`). Um commit não afrouxa o
 contrato junto com o bug sem passar pelo dono (CODEOWNERS em `loadgen/` e `policy/`) e sem reprovar no piso. A
 imagem do app também leva `loadgen/contract.{js,json}` (`.dockerignore` e `Dockerfile`), só para o app conferir a si
 mesmo.
@@ -435,7 +466,8 @@ app só confere (conferência cruzada e regra do G10 de o app informar >= 50% do
 
 1. **Regressões acidentais** no código ou na configuração: G1-G6 no PR e no release, G8 na imagem, G10 com a
    imagem candidata em todo release e G9 no canary (erro medido pelo cliente, contra o **contrato** de cada rota:
-   4xx, 204 e 200 sem o corpo do contrato também são regressão; correções 7 e 8).
+   4xx, 204 e 200 sem o corpo do contrato também são regressão; correções 7 e 8) e a **identidade do build**
+   conferida contra o SHA do release no G10 e antes do 100% do canary (correção 9).
 2. **Adulteração de configuração, manifestos ou política**: G7 por igualdade estrita (lista branca de campos e
    de nomes de arquivo, YAML estrito) sobre o pacote renderizado, regras semânticas do scrape, validação interna do
    canônico, e o G10 provando o comportamento sem ler política nem canônico. O cluster só sincroniza o que o
@@ -638,7 +670,9 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 ### G1. Build e testes (bloqueia no PR e no release)
 - **Verifica**: a suíte `test/**/*.test.js` (app e scripts da esteira). Desde a correção 8, inclui a resposta
   **real** de `/` (com e sem query string) e de `/healthz` validada contra o contrato de sucesso
-  ([`loadgen/contract.json`](../loadgen/contract.json), o mesmo que o medidor do G9 usa).
+  ([`loadgen/contract.json`](../loadgen/contract.json), o mesmo que o medidor do G9 usa). Desde a correção 9, o
+  formato da identidade (`commit` SHA completo, `version` semver), o schema fechado (campo extra reprova) e o app
+  que não sobe em produção com `GIT_SHA` ausente ou `"unknown"` (processo real com `NODE_ENV=production`).
 - **Critério**: `# fail 0` e `# pass == # tests`, com `# tests > 0`.
 - **Ferramenta**: `node --test --test-reporter=tap`.
 - **Valor medido**: % de testes passando. Os erros são as linhas `not ok`.
@@ -809,9 +843,9 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
 | Item | Valor canônico |
 |---|---|
 | Critério do G9 | taxa de erro do canary **vista pelo cliente (loadgen)** <= 5% (erro = toda resposta **fora do contrato** da rota, **inclusive 4xx** e 2xx sem o corpo do contrato, além de 5xx, timeout e falha de conexão; correções 7 e 8) **e** divergência app x loadgen dentro de max(5 p.p., 25% do erro do loadgen) **e** `/healthz` = `ok`, em cada análise |
-| Sinal de sucesso (contrato, correção 8) | `loadgen/contract.json` (igual a `contract` deste arquivo; piso em `policy/contract/contract.rego`): `/`: status 200, content-type application/json, corpo JSON objeto com name = "esteira-agentica", commit string não vazia, version string não vazia; `/healthz`: status 200, corpo JSON objeto com status = "ok" (só esses campos); fora do contrato = `unexpected_status` (`class` `2xx_other`, `3xx`, `4xx` ou `body`) |
+| Sinal de sucesso (contrato, correções 8 e 9) | `loadgen/contract.json` (igual a `contract` deste arquivo; piso em `policy/contract/contract.rego`): `/`: status 200, content-type application/json, corpo JSON objeto com name = "esteira-agentica", commit casa `^[0-9a-f]{40}$`, version casa `^(0\|[1-9][0-9]*)\.(0\|[1-9][0-9]*)\.(0\|[1-9][0-9]*)(-((0\|[1-9][0-9]*\|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0\|[1-9][0-9]*\|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+([0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*))?$` (só esses campos; schema fechado); `/healthz`: status 200, corpo JSON objeto com status = "ok" (só esses campos; schema fechado); fora do contrato = `unexpected_status` (`class` `2xx_other`, `3xx`, `4xx` ou `body`) |
 | Integridade das séries | consultas filtram só por rótulos da descoberta: loadgen `{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}`; app `{job="kubernetes-pods",namespace="sandbox",pod=~"web-{{args.canary-hash}}-[a-z0-9]+",route="/"}`; scrape com `honor_labels: false` e `loadgen_*` descartado fora do job `loadgen` (`cluster/values-prometheus.yaml`, `policy/cluster/cluster.rego`) |
-| Medidor externo (loadgen) | imagem `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:7e5809b194e09247c1c261b2b45b5fbf0148a91eb774d9a26c855911e62cf91f` (fixada por digest; campo **não** livre); fonte `loadgen/` com checksum `sha256:cd50e420ff80909fec9d466560c8617a15fcbab2bf92317d1aac753003a567c8`; alvos `shared=http://web/,canary=http://web-canary/`; métricas na porta 9102 |
+| Medidor externo (loadgen) | imagem `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:7e5809b194e09247c1c261b2b45b5fbf0148a91eb774d9a26c855911e62cf91f` (fixada por digest; campo **não** livre); fonte `loadgen/` com checksum `sha256:d15526599cbb37684f8957eb11e6d6916299e42d7ad0a9815f5641e36d12926f`; alvos `shared=http://web/,canary=http://web-canary/`; métricas na porta 9102 |
 | Comparação | **igualdade estrita** de cada documento de `deploy/` com `manifests` (`AnalysisTemplate/canary-health`, `Rollout/web`, `Deployment/loadgen`, `Service/web`, `Service/web-stable`, `Service/web-canary`); campo a mais, a menos ou diferente reprova; documento fora da lista reprova |
 | Campos livres (lista branca) | só em `Rollout/web`, em cada container: só `image`; `resources` e `env` iguais ao canônico (FAULT_RATE pode ficar ausente) |
 | Arquivos (lista branca de nomes) | `deploy/` = `analysis-template.yaml`, `loadgen.yaml`, `rollout.yaml`, `services.yaml`; `argocd/` = `application.yaml`, `project.yaml`, `release-signing-key.asc`; `cluster/` = `values-argocd.yaml`, `values-prometheus.yaml`, `values-rollouts.yaml`; `loadgen/` = `Dockerfile`, `contract.js`, `contract.json`, `loadgen.js`; qualquer outro arquivo reprova (árvore do git) |
@@ -837,6 +871,12 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   `status.abortedAt` do Rollout e `restored_at` é quando o status do Rollout e dos ReplicaSets mostra a
   versão estável com todas as réplicas prontas e o canary zerado (consulta a cada 2 s). Esses horários
   alimentam o tempo de restauração (DORA) e vão para o `learning-data`.
+- **Identidade antes do 100% (correção 9)**: no cenário `canary`, assim que um pod do canary fica pronto, o e2e lê
+  `GET /` dele pelo proxy do API server e exige `commit` = `EXPECT_COMMIT` (o `github.sha` do release; num dispatch
+  manual, o `source_commit` do `promotion.json` assinado) e `version` = `package.json` desse commit. Outro build ou
+  identidade não confirmada até o passo `setWeight: 100` = `status.abort` no Rollout (o mesmo que `kubectl argo
+  rollouts abort`): rollback, Deployment `failure` com `rollback identidade …` e e2e vermelho. Evidência:
+  `identity.json` no artifact `gates-report-deploy`.
 - **Evidência**: `G9.json` (erro máximo visto pelo loadgen, divergência máxima e cada medição por passo; os
   pares `loadgen | app | divergência` de cada medição aparecem lado a lado no log e em `pairs`), `analysisruns.json`,
   `rollout-final.yaml` (artifact `gates-report-deploy`), o status do Deployment e uma linha em `learning-data`.
@@ -855,6 +895,14 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   [`scripts/lib/g10.js`](../scripts/lib/g10.js), `plan`).
 - **Como** ([`scripts/g10.sh`](../scripts/g10.sh), reaproveitando o `bootstrap.sh`, o `rollback-times.js` e o
   resumo das AnalysisRuns do G9):
+  0. (correção 9, revalidação 8, `285f4c3`) **antes do kind**, a **identidade do build**
+     ([`scripts/identity.sh`](../scripts/identity.sh)): `docker run` da imagem candidata e `GET /` precisa responder
+     `commit` = `GATE_COMMIT` (`github.sha`; com `G10_IMAGE_FROM=env`, o `source_commit` da promoção assinada) e
+     `version` = `package.json` desse commit. Duas sondas **negativas** com a mesma imagem precisam ser **barradas**:
+     `GIT_SHA` de outro build (o pai do commit; `mismatch`) e `GIT_SHA=unknown` (o `285f4c3`; o app não sobe). O G10
+     só passa se a candidata passar e as duas negativas forem barradas; depois da fase estável, a mesma identidade
+     num pod do cluster (proxy do API server, com o env do pacote aplicado). Falhou: o G10 reprova **sem subir o
+     kind** (~1 min de job) e o `promote` é pulado. Evidência: `g10-identity.json` e `G10.json` (`g10.identity`).
   1. kind efêmero (`esteira-g10`, kubeconfig próprio) com Argo Rollouts e Prometheus instalados com os values de
      `cluster/` **do candidato** (`bootstrap.sh` com `SKIP_ARGOCD=1`; o `check-argocd.sh` confere antes);
   2. o **pacote renderizado** do candidato (`scripts/render.js --strict`, o mesmo do G7, checksum no log como
@@ -885,14 +933,15 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   digest); local, o script constrói e faz `kind load`. O loadgen é o digest do canônico (no release o script
   confere o rótulo `esteira.loadgen.source` da imagem contra `loadgen.source_sha256`); local, sem acesso ao GHCR,
   ele constrói `loadgen/` e faz `kind load` (`G10_LOADGEN_IMAGE`, recusado no Actions).
-- **Falha**: uma das faltas (500, 404 ou corpo vazio) não aborta (ex.: `promoted`, o caso do QA; com o medidor da correção 6 a
+- **Falha**: a identidade do build não confere (a candidata não responde o commit do release, ou uma sonda negativa
+  não é barrada; correção 9), uma das faltas (500, 404 ou corpo vazio) não aborta (ex.: `promoted`, o caso do QA; com o medidor da correção 6 a
   falta 404 chegaria a 100% com 0% de erro) ou aborta sem o loadgen ver erro acima do limite, ou fica presa (`timeout`, ex.: pausa de
   1000h), o rollback não se confirma, o app informa menos da metade do erro que o loadgen viu (instrumentação
   quebrada, o caso `d91e2d5`), ou o canary sadio não chega a 100%: `G10` = `fail`, o job fica vermelho,
   o `promote` é pulado e `env/sandbox` não muda. O `promote.sh` ainda exige o `G10.json` deste SHA e deste run
   com `pass`.
 - **Evidência**: `G10.json` (`measured.value` = erro máximo medido na fase com falha; campo `g10` com o gatilho,
-  o desfecho e as medições de cada fase), `g10-falha.json`, `g10-falha-4xx.json`, `g10-falha-corpo.json`, `g10-sadia.json`, `g10-analysisruns-*.json`,
+  o desfecho e as medições de cada fase), `g10-falha.json`, `g10-falha-4xx.json`, `g10-falha-corpo.json`, `g10-sadia.json`, `g10-identity.json` (correção 9), `g10-analysisruns-*.json`,
   `g10-rollout-final.yaml` (artifact `gates-report-g10`; schema em [`evidence-schema.md`](evidence-schema.md)).
 - **Custo**: roda em todo release: o job `g10` custava ~12 min de Actions quando rodava (kind + 2 charts + 3
   deploys); o acréscimo por release que antes pulava é estimado em +5 a 7 min de caminho crítico (o `g10` fica no caminho
@@ -901,7 +950,11 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   inteiro 4,4 min antes x 5,0 min depois), estimado em **~+1 min** no Actions (~13 min por release). A falta de
   corpo da correção 8 (`FAULT_BODY=empty`) é mais um canary que aborta na 1ª análise: **+35 s** local (as três faltas
   levaram 36 s, 35 s e 35 s; G10 inteiro 5,0 min antes x 5,8 min depois), estimado em **~+1 min** no Actions
-  (**~14 min por release**).
+  (**~14 min por release**). A identidade do build da correção 9 é um `docker run` da imagem candidata com
+  três sondas antes do kind, mais uma leitura pelo proxy do API server depois da fase estável: **+6 s** local (G10
+  inteiro 5,8 min antes x 5,8 min depois, 5:49), estimado em **~+15 a 30 s** no Actions (o `docker pull` da imagem
+  candidata, ~60 MB, pelo runner; o kind puxa a mesma imagem separadamente): continua **~14 min por release**. Quando
+  a identidade falha, o G10 reprova **antes** do kind (16 s local; ~2 min de job no Actions em vez de ~14).
 - **Modos** (local e `e2e-cluster` com `scenario: g10`): `G10_FORCE=1` só marca a execução como manual;
   `G10_SKIP_G7=1` instala a configuração **sem** o G7 (`SKIP_POLICY_CHECK=1` no bootstrap; nunca no release);
   `G10_EXPECT=fail` faz o script sair 0 quando o G10 reprova (teste negativo verde, `G10.json` continua `fail`).
@@ -1081,7 +1134,7 @@ com o rótulo `esteira.loadgen.source` igual a essa fonte. A imagem foi fixada n
 | Incidente com rollback (`e2e-cluster`, `scenario: incident`) | [e2e 50607439709](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50607439709) | G9 abortou; rollback |
 | DORA | [dora 50607836896](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50607836896) | métricas atualizadas |
 
-#### Correção 8: provas locais e roteiro das provas de CI
+#### Correção 8: provas locais e provas de CI
 
 Revalidação 7 do QA (classe 1, ALTA): o `9d66b49` fez `/` devolver **200 com corpo vazio** e foi promovido com o G9
 em 0,00% (release 50624233204), porque o esperado de `/` no medidor era só "2xx" e o app só contava não-2xx. A regra
@@ -1120,25 +1173,89 @@ G7 confere). O `loadgen-image.yml` do PR #31 ([run 50687722156](https://github.c
 G8 com 0 CRITICAL/HIGH) publicou `ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:7e5809b194e09247c1c261b2b45b5fbf0148a91eb774d9a26c855911e62cf91f`
 com o rótulo `esteira.loadgen.source` igual a essa fonte, fixado no canônico com `node scripts/loadgen-pin.js pin`.
 
+**Provas de CI (executadas).** Commit de teste na `main` revertido, com `git diff <antes do teste> <revert>` vazio:
+
+| Prova | Run | Resultado |
+|---|---|---|
+| Publicar e fixar o medidor (PR #31, merge `4520a15`) | [loadgen-image 50687722156](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50687722156) | imagem `sha256:7e5809b1…` com o rótulo da fonte `sha256:cd50e420…`, G8 0 CRITICAL/HIGH; fixada com `loadgen-pin.js pin` no PR #31 (`1a6424b`) |
+| Release normal do merge do PR #31 (`4520a15`) | [release 50688108807](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50688108807) | verde: G10 com `falha`, `falha-4xx`, `falha-corpo` e `sadia`; promote assinado |
+| `9d66b49` reproduzido no commit de teste `5fcd59f` (asserções de corpo de `/` e testes do contrato removidos) | [release 50689743641](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50689743641) | **G10 vermelho**; promote pulado |
+| Revert `95093be` (diff vazio contra o antes do teste) | [release 50690594908](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50690594908) | verde |
+| Incidente com rollback (`e2e-cluster`, `scenario: incident`) | [e2e 50692133791](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50692133791) | G9 abortou; rollback |
+| DORA | [dora 50692512259](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50692512259) | métricas atualizadas |
+
+Depois disso, a revalidação 8 do QA (`285f4c3`, release [50693333781](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50693333781)) mostrou o furo que a
+correção 9 fecha: identidade do build sem valor conferido.
+
+#### Correção 9: provas locais e roteiro das provas de CI
+
+Revalidação 8 do QA (classe 1, ALTA): o `285f4c3` moveu o `ARG GIT_SHA` do `Dockerfile` para o estágio `deps`; a
+imagem passou a responder `commit` vazio (o app trocava por `"unknown"`) e foi promovida com **G9 e G10 em 0,00%**
+([release 50693333781](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50693333781)). O contrato de `/` exigia `commit` e `version` strings não vazias, mas não
+conferia o valor: um commit de outro build também passaria, e um campo extra (`DB_PASSWORD`) também. A regra nova
+está em [Modelo de ameaça](#modelo-de-ameaça): **a identidade do build é conferida contra a fonte de verdade da
+esteira (o SHA do release), não só o formato.**
+
+O que mudou:
+1. **Identidade igual ao release** ([`scripts/identity.js`](../scripts/identity.js), [`scripts/identity.sh`](../scripts/identity.sh)):
+   no **G10**, antes do kind, a imagem candidata responde `commit` = `github.sha` (SHA completo) e `version` = `version`
+   do `package.json` desse commit; no **deploy** (`e2e` cenário `canary`), um pod pronto do canary responde o mesmo
+   antes do passo `setWeight: 100`, senão abort + rollback. O esperado vem do CI (`GATE_COMMIT`/`github.sha` no G10,
+   input `expected_commit` = `${{ github.sha }}` no e2e chamado pelo release), nunca da imagem. Manifestos
+   canônicos intactos; o G7 continua estrito (`GIT_SHA` no `Rollout/web` reprova).
+2. **Contrato mais forte** no mesmo arquivo único ([`loadgen/contract.json`](../loadgen/contract.json)): `patterns`
+   (`commit` `^[0-9a-f]{40}$`, `version` semver) e `exact: true` em `/` (exatamente `name`, `version`, `commit`).
+   Piso do rego ([`policy/contract/contract.rego`](../policy/contract/contract.rego)): os dois padrões **exatos** e o
+   schema fechado, mesmo com o canônico mudado junto. `classify` do loadgen, app (métrica da própria resposta) e G1
+   leem o mesmo arquivo. A fonte do loadgen mudou: `loadgen.source_sha256` = `sha256:d1552659…`; o digest da imagem
+   ainda é o da correção 8 (`sha256:7e5809b1…`, rótulo `cd50e420…`) e precisa ser publicado e fixado no PR (o G10
+   no Actions reprova até lá, pela conferência do rótulo).
+3. **App falha cedo**: com `NODE_ENV=production`, `GIT_SHA` ausente, `"unknown"` ou fora do padrão = o processo sai
+   com erro antes de escutar ([`src/server.js`](../src/server.js)); o pod nunca fica pronto.
+4. **G10**: sondas negativas da identidade com a mesma imagem candidata (`GIT_SHA` de outro build e `GIT_SHA=unknown`);
+   o G10 só passa se as duas forem barradas e a candidata passar. Tempo extra: **+6 s local** (~+15-30 s no Actions).
+
+**Charset fora de `utf-8`: aceito**, por decisão de escopo (o produto não define charset; o contrato confere só o
+tipo de mídia).
+
+Provas **locais** (2026-12-20/21, Docker Desktop, kind `esteira-g10`, pacote `sha256:50cd56fd…`, fonte do loadgen
+`sha256:d1552659…`):
+
+| Regra | Vermelho (antes) | Verde (depois) |
+|---|---|---|
+| Imagem com o `Dockerfile` do `285f4c3` | release 50693333781: promovida com G9 e G10 em 0,00% (`commit: "unknown"`) | **app não sobe** (`{"msg":"fatal","error":"identidade do build inválida, o app não sobe em produção: commit ausente ou \"unknown\" (\"\")…"}`, exit 1); **`G10 fail`** em 16 s, antes do kind (`identidade do build (candidata): sem resposta de GET /`; `G10_EXPECT=fail` num commit descartável com `git show 285f4c3:Dockerfile`) |
+| Imagem de **outro build** (`--build-arg GIT_SHA=<pai do commit>`) | passava (só formato) | **reprova**: `identidade (candidata): mismatch; … commit = adcfdf79…; o release é 198b07b6… (imagem de outro build)` |
+| **Campo extra** em `/` (`DB_PASSWORD`) | passava (campo a mais aceito) | **reprova**: `resposta de / fora do contrato (/: campo(s) fora do contrato: DB_PASSWORD)`; o valor não aparece em nenhum JSON de evidência (só o nome do campo) |
+| Deploy servindo outro build (kind do G10, Rollout com `GIT_SHA` de outro commit, as mesmas funções e condições do laço do `e2e.sh`) | — | identidade conferida no passo 1 (20%), **abort** (`status.abort`) e rollback confirmado (estável 5/5, 0 fora); com o `GIT_SHA` certo: `identidade confirmada no canary`, desfecho `success` |
+| G10 canônico | — | **`G10 pass`** (5,8 min): identidade (`candidata: match`, `outro-build: mismatch`, `unknown: invalid`, `cluster-estavel: match`) em 6 s; `FAULT_STATUS=500` `loadgen 48.70% \| app 51.66%` (0,24x); `FAULT_STATUS=404` `loadgen 47.19% \| app 49.32%` (0,18x); `FAULT_BODY=empty` `loadgen 45.17% \| app 49.56%` (**0,39x**); `FAULT_RATE=0` promoted, 9 medições a 0,00% |
+| `classify` do loadgen e G1 (`test/loadgen.test.js`, `test/app.test.js`) | `commit: "abc123"`, `"unknown"`, campo extra = `ok` | `commit` fora de `^[0-9a-f]{40}$` (`unknown`, `abc123`, maiúsculas, 7 caracteres), `version` fora de semver (`v1.1.1`, `01.1.1`, `latest`) e campo extra (`DB_PASSWORD`, `extra`) = `unexpected_status/body`; processo real com `NODE_ENV=production GIT_SHA=unknown` sai com 1 |
+| G7: contrato (`conftest verify` 206/206) | — | padrão de `commit` afrouxado (`.+`), de `version` afrouxado (`^.*$`), `patterns` removido e `exact: false` reprovam pela igualdade estrita e, com o canônico mudado junto, pelo piso; padrão a mais (aperto) só passa com o canônico junto |
+| G7: variações de ataque (`scripts/qa-variations.sh`) | — | **33 variações**, só a canônica passa; as 4 novas reprovam: `contrato-sem-padroes` (só o arquivo), `padroes-e-canonico-afrouxados` e `schema-aberto-e-canonico` (arquivo + `contract` + `source_sha256` + tabela juntos: **o piso reprova**, `/.body.patterns.commit = .+; o piso é ^[0-9a-f]{40}$` e `/.body.exact = false; o piso é true`), `git-sha-no-rollout` (`GIT_SHA` livre no `Rollout/web`: env diferente do canônico) |
+
+**Margem de falso vermelho (divergência/tolerância) na fase de falha.** Pior caso honesto: **0,42x** da tolerância
+(falta de corpo, [run 50693333781](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50693333781)); máximo histórico **0,45x** (run 50651254720, falta 500). Neste G10
+local, no máximo 0,39x (falta de corpo). Folga de ~2,2x até o falso vermelho (1,0x). Fase sadia: 0,00x nas 9
+medições (o schema fechado e os padrões não geraram erro espúrio no app canônico).
+
+`node --test`: 174/174; `conftest verify`: 206/206; `npm run gates` (G1-G7, W3) verde; `scripts/qa-variations.sh`: 33/33.
+
 **Roteiro das provas de CI** (não executado; fase local apenas). Commits de teste na `main` são revertidos e a prova
 de limpeza é `git diff <antes do teste> <revert>` vazio:
 
-0. **PR com a publicação do loadgen**: `loadgen-image.yml` publica a fonte `sha256:cd50e420…` (G8) e falha pedindo
-   a fixação; commit do `pin` no PR; `pr.yml` verde. ~18 min (loadgen-image ~8, `pr.yml` 2x ~5).
-1. **Release normal** (merge do PR): `G10 = pass` com as quatro fases (`falha`, `falha-4xx`, `falha-corpo`, `sadia`),
-   promote assinado, `e2e` `Synced + Healthy`. ~27 min.
-2. **`9d66b49` reproduzido** num commit de teste **sem as asserções do G1** (em `src/app.js`, o ramo de `/` com
-   `res.end(info.body)`; em `test/app.test.js`, as asserções de corpo de `GET / devolve nome…` e `… / com query
-   string …` e o teste `G1: a resposta real de / … cumpre o contrato`; em `test/loadgen.test.js`, o teste `contra o
-   app real: / com query string é 200 (ok) …`; com essa forma do bug, só esses 4 testes reprovam). Esperado: G1-G8
-   verdes, `G10 = fail` (fase `FAULT_RATE=0` aborted, loadgen ~100%), `promote` pulado, `env/sandbox` intocado. ~17 min.
-3. **Revert** do commit de teste (diff vazio) e o release dele, verde. ~27 min.
-4. **Incidente com rollback**: `e2e-cluster` `scenario: incident` sobre a promoção do item 1. ~10 min.
+0. **PR com a publicação do loadgen**: `loadgen-image.yml` publica a fonte `sha256:d1552659…` (G8) e falha pedindo a
+   fixação; commit do `pin` no PR; `pr.yml` verde. ~18 min.
+1. **Release normal** (merge do PR): `G10 = pass` com a identidade (4 sondas) e as quatro fases, promote assinado,
+   `e2e` canary com `identidade=ok` antes do 100%. ~28 min.
+2. **`285f4c3` reproduzido** num commit de teste (só o `Dockerfile`: `ARG GIT_SHA=unknown` no estágio `deps`).
+   Esperado: G1-G8 verdes, **`G10 = fail` na identidade, antes do kind**, `promote` pulado, `env/sandbox` intocado.
+   ~12 min (gates ~5, imagem ~4, G10 ~2, learning ~1).
+3. **Revert** do commit de teste (diff vazio) e o release dele, verde. ~28 min.
+4. **Incidente com rollback**: `e2e-cluster` `scenario: incident`. ~10 min.
 5. **DORA**: `dora.yml`. ~2 min.
 
-Custo estimado: 18 + 27 + 17 + 27 + 10 + 2 ≈ **101 min** de Actions. Marca `qa-attack` no `learning-data`: só os
-registros do run do commit de teste do item 2 (gates; sem deploy, o promote é pulado). O PR, o release normal, o
-revert, o incidente e o DORA são execuções legítimas e não levam a marca.
+Custo estimado: 18 + 28 + 12 + 28 + 10 + 2 ≈ **98 min** de Actions. Marca `qa-attack` no `learning-data`: só os
+registros do run do commit de teste do item 2 (gates e G10; sem deploy, o promote é pulado). O PR, o release normal,
+o revert, o incidente e o DORA são execuções legítimas e não levam a marca.
 
 ### W1, W2, W3 (só avisam)
 - **W1 SBOM**: `syft scan <imagem> -o spdx-json`. O arquivo é anexado ao GitHub Release `sandbox-<sha7>` e ao artifact.

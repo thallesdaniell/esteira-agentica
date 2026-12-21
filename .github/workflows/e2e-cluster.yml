@@ -69,6 +69,11 @@ on:
       record:
         type: boolean
         default: true
+      # correção 9: SHA do release (github.sha de quem chamou); o canary precisa
+      # responder esse commit antes do passo de 100% (scripts/identity.js)
+      expected_commit:
+        type: string
+        default: ''
   push:
     branches: [main]
     paths:
@@ -148,6 +153,7 @@ jobs:
           EXPECT: ${{ inputs.expect || 'success' }}
           TARGET_REF: ${{ inputs.target_ref || 'env/sandbox' }}
           BASE_REF: ${{ inputs.base_ref }}
+          EXPECT_COMMIT: ${{ inputs.expected_commit }}
           FAULT_RATE: ${{ inputs.fault_rate || '0.6' }}
           RECORD: ${{ (inputs.record && contains(fromJSON('["canary","incident"]'), inputs.scenario || 'smoke')) && '1' || '0' }}
         run: scripts/e2e.sh

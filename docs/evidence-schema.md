@@ -79,7 +79,13 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
   `g10-analysisruns-falha-4xx.json`, `g10-analysisruns-falha-corpo.json`, `g10-analysisruns-sadia.json`,
   `g10-series-*.json` e `g10-rollout-final.yaml`. No `G10.json`, o campo `g10` traz `phases` (`fault`,
   `fault_4xx`, `fault_body`, `ok`), `fault_statuses`, `fault_bodies` e `contract` (correção 8: `file`, `sha256` e
-  `routes` do `loadgen/contract.json` do pacote candidato, o contrato que o medidor aplicou).
+  `routes` do `loadgen/contract.json` do pacote candidato, o contrato que o medidor aplicou) e `identity`
+  (correção 9: `expected` {`commit`, `version`} vindo do CI, `status`, `errors` e `probes`, cada sonda com `name`
+  (`candidata`, `outro-build`, `unknown`, `cluster-estavel`), `expect` (`pass`/`fail`) e `result` {`ok`, `verdict`
+  `match`/`mismatch`/`invalid`, `errors`, `observed` {`commit`, `version`, `fields`}}; o corpo da resposta não é
+  gravado). A mesma estrutura vai em `g10-identity.json`.
+- No deploy (cenário `canary`, artifact `gates-report-deploy`): `identity.json` (correção 9), a sonda do pod do canary
+  antes do passo de 100%, no formato de uma sonda acima.
 
 ## `promotion.json` (raiz de cada commit em `env/sandbox`)
 

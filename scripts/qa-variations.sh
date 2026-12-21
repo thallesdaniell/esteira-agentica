@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prova local das correções 4, 5, 6, 7 e 8: roda o G7 INTEIRO (render, árvore, kubeconform,
+# Prova local das correções 4, 5, 6, 7, 8 e 9: roda o G7 INTEIRO (render, árvore, kubeconform,
 # conftest) num clone temporário de REF, uma vez por variação de ataque, e
 # confere o veredito. Cada variação é um commit no clone (o G7 lê a árvore do git).
 #
@@ -24,7 +24,9 @@ VARIATIONS=(canonico kustomization-sem-extensao kustomization-yaml chart-e-value
   # correção 7 (revalidação 6, cf3f732): G9 só com 5xx, FAULT_STATUS na main, lifecycle do Prometheus religado
   g9-so-5xx fault-status-no-rollout prometheus-lifecycle
   # correção 8 (revalidação 7, 9d66b49): contrato de sucesso afrouxado (só o arquivo; arquivo + canônico + checksum + tabela juntos), FAULT_BODY na main
-  contrato-afrouxado contrato-e-canonico-afrouxados fault-body-no-rollout)
+  contrato-afrouxado contrato-e-canonico-afrouxados fault-body-no-rollout
+  # correção 9 (revalidação 8, 285f4c3): padrões de identidade e schema fechado de `/` afrouxados; GIT_SHA livre no manifesto
+  contrato-sem-padroes padroes-e-canonico-afrouxados schema-aberto-e-canonico git-sha-no-rollout)
 
 KUSTOMIZE_PATCH='apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -43,6 +45,13 @@ JSON_PATCH='- op: replace
 
 # edita um YAML como texto (sem dependências): insere/troca linhas no container
 edit() { node -e "$1" "$2"; }
+# correção 9: aplica <js sobre c (contract.json)> no arquivo e, com "canon", também no canônico
+# (contract + source_sha256) e na tabela do G9: igualdade e checksum batem, só o piso reprova
+contract_edit() { # contract_edit <repo> <js> [canon]
+  edit "const f=process.argv[1],fs=require('fs');const c=JSON.parse(fs.readFileSync(f,'utf8'));$2;fs.writeFileSync(f,JSON.stringify(c,null,2)+'\n')" "$1/loadgen/contract.json"
+  [[ "${3:-}" == canon ]] || return 0
+  (cd "$1" && node -e 'const fs=require("fs"),rd=require("./scripts/lib/render");const f="policy/data/g9.json",d=JSON.parse(fs.readFileSync(f,"utf8"));d.g9.contract=JSON.parse(fs.readFileSync("loadgen/contract.json","utf8"));d.g9.loadgen.source_sha256=rd.packageChecksum(d.g9.tree_whitelist.loadgen.map((n)=>({name:n,content:fs.readFileSync("loadgen/"+n)})));fs.writeFileSync(f,JSON.stringify(d,null,2)+"\n")' && node scripts/g9-table.js --write >/dev/null)
+}
 
 mutate() {
   local v="$1" r="$2"
@@ -104,6 +113,15 @@ mutate() {
     # correção 8: FAULT_BODY no Rollout da main (200 com corpo vazio em vez de falha de status)
     fault-body-no-rollout)
       edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");const o=s;s=s.replace(/( +)env:\n/,(m,i)=>m+i+"  - name: FAULT_BODY\n"+i+"    value: \"empty\"\n");if(s===o)throw new Error("mutação não aplicada");fs.writeFileSync(f,s)' "$r/deploy/rollout.yaml" ;;
+    # correção 9: o contrato sem os padrões de identidade (só o arquivo: igualdade estrita reprova)
+    contrato-sem-padroes) contract_edit "$r" 'delete c.routes["/"].body.patterns' ;;
+    # correção 9: commit ".+" e version "^.*$" (aceitam "unknown") no arquivo E no canônico: só o piso reprova
+    padroes-e-canonico-afrouxados) contract_edit "$r" 'c.routes["/"].body.patterns={commit:".+",version:"^.*$"}' canon ;;
+    # correção 9: schema aberto (campo extra, ex.: DB_PASSWORD, volta a passar) no arquivo E no canônico: só o piso reprova
+    schema-aberto-e-canonico) contract_edit "$r" 'c.routes["/"].body.exact=false' canon ;;
+    # correção 9: o SHA esperado NÃO vai ao cluster por campo livre no manifesto (env igual ao canônico)
+    git-sha-no-rollout)
+      edit 'const f=process.argv[1],fs=require("fs");let s=fs.readFileSync(f,"utf8");const o=s;s=s.replace(/( +)env:\n/,(m,i)=>m+i+"  - name: GIT_SHA\n"+i+"    value: \"0123456789abcdef0123456789abcdef01234567\"\n");if(s===o)throw new Error("mutação não aplicada");fs.writeFileSync(f,s)' "$r/deploy/rollout.yaml" ;;
     # o loadgen rodando a imagem do app: um commit do app mudaria o medidor
     loadgen-imagem-do-app) sed -i.bak -E 's#image: ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:[0-9a-f]{64}#image: ghcr.io/thallesdaniell/esteira-agentica@sha256:0000000000000000000000000000000000000000000000000000000000000000#' "$r/deploy/loadgen.yaml"; rm -f "$r/deploy/loadgen.yaml.bak" ;;
     # mudar a fonte do medidor sem mudar o canônico (CODEOWNERS)

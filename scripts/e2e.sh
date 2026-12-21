@@ -17,6 +17,13 @@
 #             release (e nada é aplicado) e falha se a revisão sincronizar.
 #   canary    sobe em BASE_REF (padrão: promoção assinada anterior ao alvo), troca o
 #             Argo CD para env/sandbox (alvo) e espera 20% -> 50% -> 100% com análise.
+#             Correção 9 (285f4c3: a imagem respondia commit "unknown" e foi
+#             promovida): ANTES do passo setWeight 100, um pod do canary precisa
+#             responder em GET / commit = EXPECT_COMMIT (github.sha do release; sem
+#             ele, o source_commit do promotion.json assinado) e version = package.json
+#             desse commit (scripts/identity.js). Outro build, identidade inválida
+#             ou não confirmada até o passo de 100% = abort do Rollout (rollback) e o
+#             e2e reprova: pega o Argo CD servindo imagem diferente da testada no G10.
 #   unsigned  TESTE DE BLOQUEIO: com o Argo CD em env/sandbox, faz push direto de um
 #             commit SEM assinatura (Rollout sem limits, o cenário do QA) no branch e
 #             prova que ele não sincroniza e que o Argo CD mostra o erro de verificação.
@@ -31,7 +38,7 @@
 # por 5c07e30 enquanto o Argo CD já estava em 11855f8), segue o topo novo se
 # for assinado pelo release ou falha na hora com a causa.
 # Variáveis: SCENARIO, EXPECT (success|refused; refused só com smoke), TARGET_REF,
-#   BASE_REF, FAULT_RATE (0.6), RECORD=1 (GitHub
+#   BASE_REF, EXPECT_COMMIT (SHA do release; canary), FAULT_RATE (0.6), RECORD=1 (GitHub
 #   Deployment + learning-data), ENV_BRANCH (env/sandbox), GITHUB_TOKEN (ver bootstrap.sh),
 #   RELEASE_PUBKEY_FILE / ALLOW_TEST_KEY (teste local com chave própria).
 set -euo pipefail
@@ -42,6 +49,7 @@ ENV_BRANCH="${ENV_BRANCH:-env/sandbox}"
 TARGET_REF="${TARGET_REF:-}"
 BASE_REF="${BASE_REF:-}"
 FAULT_RATE="${FAULT_RATE:-0.6}"
+EXPECT_COMMIT="${EXPECT_COMMIT:-}"
 RECORD="${RECORD:-0}"
 NS=sandbox
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -356,6 +364,44 @@ if [[ "$RECORD" == "1" ]]; then
   log "GitHub Deployment $DEP_ID criado (in_progress)"
 fi
 
+# ---------------------------------------------------------------- identidade do build (correção 9)
+# O esperado vem do CI: EXPECT_COMMIT (github.sha do release que chamou) ou, sem ele
+# (dispatch manual), o source_commit do promotion.json ASSINADO do alvo. Nunca da imagem.
+CHECK_IDENTITY=0; IDENTITY=pending; IDENTITY_MSG=""
+if [[ "$SCENARIO" == "canary" ]]; then
+  CHECK_IDENTITY=1
+  IDENTITY_COMMIT="${EXPECT_COMMIT:-$SOURCE_SHA}"
+  if [[ -n "$EXPECT_COMMIT" && "$EXPECT_COMMIT" != "$SOURCE_SHA" ]]; then
+    echo "::error::identidade: o alvo ${TARGET:0:12} promove ${SOURCE_SHA:-?}, não o commit deste release ($EXPECT_COMMIT)" >&2
+    exit 1
+  fi
+  ID_EXP="$(node scripts/identity.js expected --commit "$IDENTITY_COMMIT")" || { echo "::error::identidade: commit esperado $IDENTITY_COMMIT fora do histórico" >&2; exit 1; }
+  IDENTITY_COMMIT="$(node -e 'console.log(JSON.parse(process.argv[1]).commit)' "$ID_EXP")"
+  IDENTITY_VERSION="$(node -e 'console.log(JSON.parse(process.argv[1]).version)' "$ID_EXP")"
+  FULL_STEP="$(kc get rollout web -o json | node -e 'const r=JSON.parse(require("fs").readFileSync(0));const s=(((r.spec||{}).strategy||{}).canary||{}).steps||[];const i=s.findIndex(x=>x.setWeight===100);console.log(i<0?s.length:i)')"
+  log "identidade: o canary precisa responder commit=$IDENTITY_COMMIT version=$IDENTITY_VERSION ($([[ -n $EXPECT_COMMIT ]] && echo 'github.sha do release' || echo 'source_commit do promotion.json assinado')) antes do passo $FULL_STEP (setWeight 100)"
+fi
+abort_rollout() { # o mesmo que kubectl argo rollouts abort: status.abort = true (rollback para a estável)
+  log "ABORT do Rollout: $1"
+  kc patch rollout web --subresource=status --type=merge -p '{"status":{"abort":true}}' >/dev/null
+}
+identity_canary() { # identity_canary <hash do canary>: confere um pod PRONTO do canary pelo proxy do API server
+  local pod body rc=0
+  pod="$(kc get pods -l "app=web,rollouts-pod-template-hash=$1" -o jsonpath='{range .items[?(@.status.containerStatuses[0].ready==true)]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -1)"
+  [[ -n "$pod" ]] || return 0
+  body="$(mktemp)"   # fora de gates-report/: o corpo pode ter campo extra (segredo) e não vai para artefato
+  kubectl get --raw "/api/v1/namespaces/$NS/pods/$pod:8080/proxy/" > "$body" 2>/dev/null || : > "$body"
+  node scripts/identity.js check --body-file "$body" --error "pod $pod sem resposta pelo proxy" --expect-commit "$IDENTITY_COMMIT" \
+    --expect-version "$IDENTITY_VERSION" --name "canary $pod" --expect pass --out "$REPORT_DIR/identity.json" || rc=$?
+  rm -f "$body"
+  case "$rc" in
+    0) IDENTITY=ok; log "identidade confirmada no canary ($pod): commit $IDENTITY_COMMIT" ;;
+    1) IDENTITY=fail; IDENTITY_MSG="$(node -e 'console.log(require(process.argv[1]).result.errors.join("; "))' "$REPORT_DIR/identity.json")"
+       abort_rollout "identidade do build: $IDENTITY_MSG" ;;
+    *) IDENTITY_MSG="$(node -e 'console.log(require(process.argv[1]).result.errors.join("; "))' "$REPORT_DIR/identity.json" 2>/dev/null || true)" ;;  # inconclusivo: tenta de novo no próximo ciclo
+  esac
+}
+
 # topo conferido AGORA: se um promote andou o branch, o canary fica preso ao SHA do alvo
 if [[ "$SCENARIO" == "canary" && "$(fresh_env_head)" == "$TARGET" ]]; then ARGO_REVISION="$ENV_BRANCH"; else ARGO_REVISION="$TARGET"; fi
 log "Argo CD passa a acompanhar $ARGO_REVISION (= ${TARGET:0:12}; simula o auto-sync do push do promote)"
@@ -371,12 +417,24 @@ while (( $(date +%s) < deadline )); do
   step="$(kc get rollout web -o jsonpath='{.status.currentStepIndex}')"
   ready_canary="$(kc get rs -l "rollouts-pod-template-hash=$cur" -o jsonpath='{.items[0].status.readyReplicas}' 2>/dev/null || true)"
   sigerr="$(app_field errors)"
-  echo "  [$(date -u +%H:%M:%S)] phase=$phase passo=$step pods-canary-prontos=${ready_canary:-0}/5 estável=$stable canary=$cur abort=${abort:-false}${sigerr:+ ERRO Argo: $sigerr}"
+  echo "  [$(date -u +%H:%M:%S)] phase=$phase passo=$step pods-canary-prontos=${ready_canary:-0}/5 estável=$stable canary=$cur abort=${abort:-false}${sigerr:+ ERRO Argo: $sigerr}$([[ $CHECK_IDENTITY == 1 ]] && echo " identidade=$IDENTITY")"
   if [[ "$abort" == "true" ]]; then OUTCOME=failure; break; fi
+  # correção 9: identidade do canary ANTES do passo de 100%; não confirmada até lá = abort
+  if [[ "$CHECK_IDENTITY" == "1" && "$IDENTITY" == "pending" && -n "$cur" && "$cur" != "$STABLE_HASH" && "${ready_canary:-0}" -ge 1 ]]; then identity_canary "$cur"; fi
+  if [[ "$CHECK_IDENTITY" == "1" && "$IDENTITY" == "pending" && "${step:-0}" -ge "$FULL_STEP" ]]; then
+    IDENTITY=fail; IDENTITY_MSG="identidade não confirmada antes do passo setWeight 100 (${IDENTITY_MSG:-pod do canary sem resposta})"
+    abort_rollout "$IDENTITY_MSG"
+  fi
+  if [[ "$IDENTITY" == "fail" ]]; then sleep 2; continue; fi   # espera o abort aparecer no status (nunca conta como sucesso)
   if [[ "$cur" != "$STABLE_HASH" && "$stable" == "$cur" && "$phase" == "Healthy" ]]; then OUTCOME=success; break; fi
   sleep 5
 done
 [[ -z "$OUTCOME" ]] && { dump; OUTCOME=failure; echo "timeout aguardando o canary" >&2; }
+# correção 9: canary que nunca fica pronto (ex.: o app não sobe com GIT_SHA "unknown") e identidade não confirmada: aborta
+if [[ "$CHECK_IDENTITY" == "1" && "$IDENTITY" == "pending" && "$OUTCOME" == "failure" ]]; then
+  IDENTITY=fail; IDENTITY_MSG="identidade não confirmada até o timeout (${IDENTITY_MSG:-nenhum pod do canary pronto})"
+  abort_rollout "$IDENTITY_MSG" || true
+fi
 
 ABORTED_AT=""; RESTORED_AT=""
 if [[ "$OUTCOME" == "failure" ]]; then
@@ -412,13 +470,17 @@ else
   # horários primeiro: a descrição do status é cortada em 140 caracteres
   DESC="rollback G9 aborted_at=${ABORTED_AT:-?} restored_at=${RESTORED_AT:-?} (erro máx. ${G9_VALUE:-?})"
   LEARN=rollback
+  if [[ "$IDENTITY" == "fail" ]]; then
+    DESC="rollback identidade aborted_at=${ABORTED_AT:-?} restored_at=${RESTORED_AT:-?} (imagem ≠ release)"
+    G9_ERRORS="identidade do build: $IDENTITY_MSG"
+  fi
 fi
 
 if [[ "$RECORD" == "1" ]]; then
   node scripts/record-deployment.js finish --id "$DEP_ID" --state "$OUTCOME" --description "$DESC"
   node scripts/learning-append.js gates --dir "$REPORT_DIR" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" || echo "aviso: learning-data indisponível"
   node scripts/learning-append.js deploy --status "$LEARN" --commit "$SOURCE_SHA" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" --value "${G9_VALUE}" \
-    --message "$([[ $LEARN == success ]] || echo "rollback G9: $G9_ERRORS")" --deployment-id "$DEP_ID" --image "$TARGET_IMAGE" \
+    --message "$([[ $LEARN == success ]] || { [[ $IDENTITY == fail ]] && echo "rollback $G9_ERRORS" || echo "rollback G9: $G9_ERRORS"; })" --deployment-id "$DEP_ID" --image "$TARGET_IMAGE" \
     --started-at "$STARTED_AT" --aborted-at "$ABORTED_AT" --restored-at "$RESTORED_AT" \
     || echo "aviso: learning-data indisponível"
 fi
@@ -427,9 +489,14 @@ summary "### E2E ($SCENARIO): desfecho \`$OUTCOME\` (esperado \`$EXPECT\`)" "" \
   "- alvo (commit de ambiente): \`$TARGET\`; código \`${SOURCE_SHA:-?}\`; imagem \`${TARGET_IMAGE:-?}\`" \
   "- base estável: \`${BASE}\` (ReplicaSet \`$STABLE_HASH\`)" \
   "- G9: $DESC" \
+  "$([[ $CHECK_IDENTITY == 1 ]] && echo "- identidade do build (correção 9): \`$IDENTITY\` (esperado commit \`$IDENTITY_COMMIT\`, version \`$IDENTITY_VERSION\`)${IDENTITY_MSG:+: $IDENTITY_MSG}")" \
   "$([[ -n "$DEP_ID" ]] && echo "- GitHub Deployment: $DEP_ID ($OUTCOME)")"
 
-log "desfecho=$OUTCOME esperado=$EXPECT"
+log "desfecho=$OUTCOME esperado=$EXPECT$([[ $CHECK_IDENTITY == 1 ]] && echo " identidade=$IDENTITY")"
+# canary aprovado pela análise sem a identidade confirmada (não deveria acontecer: o abort vem antes do 100%)
+if [[ "$CHECK_IDENTITY" == "1" && "$OUTCOME" == "success" && "$IDENTITY" != "ok" ]]; then
+  echo "::error::identidade do build não confirmada: $IDENTITY_MSG" >&2; exit 1
+fi
 if [[ "$OUTCOME" == "failure" && "${ROLLED_BACK:-0}" != "1" ]]; then
   echo "falha sem rollback confirmado" >&2
   exit 1
