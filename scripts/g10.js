@@ -8,7 +8,7 @@
  *   node scripts/g10.js render --dir <pacote renderizado>/deploy --image <ref> [--loadgen-image <ref local>] --fault <0.5> [--fault-status <500|404>] [--fault-body <empty>] --phase <nome> --out <arq.json>
  *   node scripts/g10.js phase --runs <analysisruns.json> --since <ISO> --outcome <aborted|promoted|timeout> [--rolled-back 1] --out <arq.json>
  *   node scripts/g10.js series --prom <resposta /api/v1/query.json> --phase <nome> --out <arq.json>
- *   node scripts/g10.js report --plan <plan.json> [--fault <fase.json> --fault4xx <fase.json> --fault-body <fase.json> --ok <fase.json>] [--series-fault <arq> --series-fault4xx <arq> --series-fault-body <arq> --series-ok <arq>] --fault-rate 0.5 [--skip-g7 1] [--image ref] [--package-sha sha256:...] [--contract <contract.json do pacote>] --started <ISO>
+ *   node scripts/g10.js report --plan <plan.json> [--fault <fase.json> --fault4xx <fase.json> --fault-body <fase.json> --ok <fase.json>] [--series-fault <arq> --series-fault4xx <arq> --series-fault-body <arq> --series-ok <arq>] --fault-rate 0.5 [--skip-g7 1] [--image ref] [--package-sha sha256:...] [--contract <contract.json do pacote>] [--identity <identity.json de scripts/identity.sh>] --started <ISO>
  */
 
 const fs = require('node:fs');
@@ -82,7 +82,9 @@ if (cmd === 'plan') {
   const series = { falha: readJson(arg('series-fault')), 'falha-4xx': readJson(arg('series-fault4xx')), 'falha-corpo': readJson(arg('series-fault-body')), sadia: readJson(arg('series-ok')) };
   // correções 7 e 8: três faltas (500, 404 e corpo vazio), cada uma precisa abortar com o loadgen acima do limite do G9
   const limit = require('./lib/g9-canonical').loadCanonical().max_error_rate;
-  const result = g10.verdict({ fault, fault4xx, faultBody, ok, faultRate, series, limit });
+  // correção 9 (285f4c3): identidade do build (imagem candidata = commit do release); ausente = reprova
+  const identity = readJson(arg('identity', null) && fs.existsSync(arg('identity')) ? arg('identity') : null);
+  const result = g10.verdict({ fault, fault4xx, faultBody, ok, faultRate, series, identity, limit });
   const now = new Date().toISOString();
   const ctx = runContext(process.env, { stage: 'release', image: arg('image', null) || null });
   const report = buildReport({
@@ -104,6 +106,8 @@ if (cmd === 'plan') {
     fault_bodies: g10.FAULT_PHASES.filter((f) => f.body).map((f) => f.body),
     // correção 8: o contrato de sucesso que o medidor aplicou (o do pacote do candidato)
     contract: contractInfo(arg('contract', null)),
+    // correção 9: sondas de identidade (esperado do CI; candidata aceita, negativas barradas)
+    identity,
     phases: { fault, fault_4xx: fault4xx, fault_body: faultBody, ok },
     series,
   };

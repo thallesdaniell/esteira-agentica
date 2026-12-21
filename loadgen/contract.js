@@ -11,6 +11,11 @@
  * única); este módulo só os aplica. Usado pelo loadgen (classify), pelo app
  * (src/app.js, conta a resposta que ele mesmo dá) e pelos testes do G1.
  *
+ * Correção 9 (revalidação 8, 285f4c3): a imagem respondia commit "unknown" e
+ * passou. O contrato de `/` agora confere o FORMATO (commit = SHA completo,
+ * version = semver, schema fechado); o VALOR (commit = SHA do release) é conferido
+ * por scripts/identity.js no G10 e no deploy, com o esperado vindo do CI.
+ *
  * check(route, { status, contentType, body }) devolve:
  *   { ok: true }
  *   { ok: false, class, reason }   class: "2xx_other" (2xx diferente do status do
@@ -31,7 +36,19 @@ function mediaType(raw) {
 const fail = (cls, reason) => ({ ok: false, class: cls, reason });
 const statusClass = (s) => `${Math.floor(s / 100)}xx`;
 
-/** Corpo (texto) contra a regra `body` do contrato; devolve o motivo da falha ou null. */
+/** Expressões de `patterns` compiladas uma vez (o loadgen avalia milhares de respostas). */
+const REGEX = new Map();
+function regex(p) {
+  if (!REGEX.has(p)) REGEX.set(p, new RegExp(p));
+  return REGEX.get(p);
+}
+
+/**
+ * Corpo (texto) contra a regra `body` do contrato; devolve o motivo da falha ou null.
+ * Regra: json ("object"), equals (valor exato), nonempty_strings, patterns (correção 9:
+ * campo string que casa a expressão; `/` exige commit ^[0-9a-f]{40}$ e version semver)
+ * e exact (schema fechado: só os campos de equals, nonempty_strings e patterns).
+ */
 function bodyError(text, rule) {
   if (!rule) return null;
   if (typeof text !== 'string' || text.length === 0) return 'corpo vazio';
@@ -48,8 +65,11 @@ function bodyError(text, rule) {
   for (const k of rule.nonempty_strings || []) {
     if (typeof got[k] !== 'string' || got[k].length === 0) return `campo ${k} ausente ou não é string não vazia`;
   }
+  for (const [k, p] of Object.entries(rule.patterns || {})) {
+    if (typeof got[k] !== 'string' || !regex(p).test(got[k])) return `campo ${k} = ${JSON.stringify(got[k])} não casa ${p}`;
+  }
   if (rule.exact) {
-    const allowed = new Set([...Object.keys(rule.equals || {}), ...(rule.nonempty_strings || [])]);
+    const allowed = new Set([...Object.keys(rule.equals || {}), ...(rule.nonempty_strings || []), ...Object.keys(rule.patterns || {})]);
     const extra = Object.keys(got).filter((k) => !allowed.has(k));
     if (extra.length) return `campo(s) fora do contrato: ${extra.join(', ')}`;
   }

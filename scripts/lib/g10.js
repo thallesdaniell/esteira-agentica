@@ -183,8 +183,11 @@ function faultPhaseErrors(fault, label, limit) {
  *  faultBody: FAULT_BODY=empty (correção 8), mesmo formato; precisa abortar também
  *  ok:        { outcome: promoted|aborted|timeout, max_error_rate }
  *  limit:     max_error_rate do G9 (policy/data/g9.json)
+ *  identity:  (correção 9, 285f4c3) sondas de scripts/identity.sh: a imagem candidata
+ *             responde o commit do release e as negativas (GIT_SHA de outro build e
+ *             "unknown") são barradas; ausente = reprova
  */
-function verdict({ fault, fault4xx, faultBody, ok, faultRate, series, limit = 0.05 }) {
+function verdict({ fault, fault4xx, faultBody, ok, faultRate, series, identity, limit = 0.05 }) {
   const errors = [];
   const byKey = { fault, fault_4xx: fault4xx, fault_body: faultBody };
   for (const f of FAULT_PHASES) errors.push(...faultPhaseErrors(byKey[f.key], `FAULT_RATE=${faultRate} (${f.label})`, limit));
@@ -192,6 +195,7 @@ function verdict({ fault, fault4xx, faultBody, ok, faultRate, series, limit = 0.
     errors.push(`fase FAULT_RATE=0: o canary sadio NÃO chegou a 100% (${ok ? ok.outcome : 'não executada'}${ok && typeof ok.max_error_rate === 'number' ? `, erro máx. visto pelo loadgen ${pct(ok.max_error_rate)}` : ''}): a configuração bloqueia qualquer deploy, ou a versão candidata falha sem FAULT_RATE`);
   }
   errors.push(...seriesCheck(series));
+  errors.push(...require('./identity').probesErrors(identity));
   const maxOf = (f) => (f && typeof f.max_error_rate === 'number' ? f.max_error_rate : null);
   const all = FAULT_PHASES.map((f) => maxOf(byKey[f.key])).filter((x) => x !== null);
   const value = all.length ? Number(Math.max(...all).toFixed(4)) : null;

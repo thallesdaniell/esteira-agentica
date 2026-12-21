@@ -216,8 +216,12 @@ function contractText(route, c) {
   const parts = [`status ${c.status}`];
   if (c.content_type) parts.push(`content-type ${c.content_type}`);
   const eq = Object.entries(b.equals || {}).map(([k, v]) => `${k} = ${JSON.stringify(v)}`);
-  const ne = (b.nonempty_strings || []).map((k) => `${k} string não vazia`);
-  if (b.json) parts.push(`corpo JSON ${b.json === 'object' ? 'objeto' : b.json}${eq.length || ne.length ? ' com ' + [...eq, ...ne].join(', ') : ''}${b.exact ? ' (só esses campos)' : ''}`);
+  const pt = b.patterns || {};
+  // correção 9: campo com padrão (commit SHA completo, version semver) aparece só com o padrão
+  const ne = (b.nonempty_strings || []).filter((k) => !pt[k]).map((k) => `${k} string não vazia`);
+  const pp = Object.entries(pt).map(([k, re]) => `${k} casa ${code(re)}`);
+  const all = [...eq, ...ne, ...pp];
+  if (b.json) parts.push(`corpo JSON ${b.json === 'object' ? 'objeto' : b.json}${all.length ? ' com ' + all.join(', ') : ''}${b.exact ? ' (só esses campos; schema fechado)' : ''}`);
   return `${code(route)}: ${parts.join(', ')}`;
 }
 
@@ -291,7 +295,7 @@ function renderTable(g9) {
   const port = ((web.ports || [])[0] || {}).containerPort;
   const rows = [
     ['Critério do G9', `taxa de erro do canary **vista pelo cliente (loadgen)** <= ${pct(g9.max_error_rate)} (erro = toda resposta **fora do contrato** da rota, **inclusive 4xx** e 2xx sem o corpo do contrato, além de 5xx, timeout e falha de conexão; correções 7 e 8) **e** divergência app x loadgen dentro de max(${pp(g9.max_divergence)}, ${pct(g9.max_divergence_relative)} do erro do loadgen) **e** \`/healthz\` = \`ok\`, em cada análise`],
-    ['Sinal de sucesso (contrato, correção 8)', `${code('loadgen/contract.json')} (igual a ${code('contract')} deste arquivo; piso em ${code('policy/contract/contract.rego')}): ${Object.entries((g9.contract || {}).routes || {}).map(([r, c]) => contractText(r, c)).join('; ')}; fora do contrato = ${code('unexpected_status')} (${code('class')} ${code('2xx_other')}, ${code('3xx')}, ${code('4xx')} ou ${code('body')})`],
+    ['Sinal de sucesso (contrato, correções 8 e 9)', `${code('loadgen/contract.json')} (igual a ${code('contract')} deste arquivo; piso em ${code('policy/contract/contract.rego')}): ${Object.entries((g9.contract || {}).routes || {}).map(([r, c]) => contractText(r, c)).join('; ')}; fora do contrato = ${code('unexpected_status')} (${code('class')} ${code('2xx_other')}, ${code('3xx')}, ${code('4xx')} ou ${code('body')})`],
     ['Integridade das séries', `consultas filtram só por rótulos da descoberta: loadgen ${code('{' + Object.entries(SERIES_SELECTORS.loadgen).map(([k, v]) => k + v).join(',') + '}')}; app ${code('{' + Object.entries(SERIES_SELECTORS.app).map(([k, v]) => k + v).join(',') + '}')}; scrape com \`honor_labels: false\` e \`loadgen_*\` descartado fora do job \`loadgen\` (\`cluster/values-prometheus.yaml\`, \`policy/cluster/cluster.rego\`)`],
     ['Medidor externo (loadgen)', `imagem ${code(lg.image)} (fixada por digest; campo **não** livre); fonte ${code(lg.source_dir + '/')} com checksum ${code(lg.source_sha256)}; alvos ${code((lgEnv.find((e) => e.name === 'TARGETS') || {}).value)}; métricas na porta ${lg.metrics_port}`],
     ['Comparação', `**igualdade estrita** de cada documento de \`deploy/\` com \`manifests\` (${Object.keys(m).map(code).join(', ')}); campo a mais, a menos ou diferente reprova; documento fora da lista reprova`],

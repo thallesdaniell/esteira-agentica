@@ -9,6 +9,15 @@
 #      promoção assinada fica só registrado no G10.json (g10.trigger);
 #   1. scripts/bootstrap.sh com SKIP_ARGOCD=1: kind + Argo Rollouts + Prometheus
 #      com os values de cluster/ do candidato (check-argocd.sh confere antes);
+#   1b. (correção 9, revalidação 8, 285f4c3: ARG GIT_SHA no estágio deps, a imagem
+#      respondia commit "unknown" e foi promovida com G9 e G10 em 0,00%) IDENTIDADE
+#      DO BUILD antes do kind (scripts/identity.sh, docker run da imagem candidata):
+#      GET / precisa responder commit = GATE_COMMIT (github.sha no release; o
+#      source_commit da promoção assinada com G10_IMAGE_FROM=env) e version =
+#      package.json desse commit; a mesma imagem com GIT_SHA de outro build e com
+#      GIT_SHA=unknown precisa ser BARRADA (teste negativo da checagem). Depois da
+#      fase estável, a mesma conferência num pod do cluster (proxy do API server).
+#      Falhou: G10 reprova sem subir o kind e o promote é pulado.
 #   2. aplica o PACOTE renderizado do candidato (scripts/render.js: só os 4
 #      manifestos da lista branca, da árvore do git; o mesmo que o G7 validou e o
 #      promote grava, mesmo checksum; só imagem e env trocados) com FAULT_RATE=0:
@@ -126,14 +135,24 @@ fi
 node scripts/g10.js plan "${PLAN_ARGS[@]}" > "$WORK/plan.json"
 cat "$WORK/plan.json"
 SKIP_G7_FLAG=0; [[ "${G10_SKIP_G7:-0}" == "1" ]] && SKIP_G7_FLAG=1
-report() { node scripts/g10.js report --plan "$WORK/plan.json" --fault-rate "$FAULT" --skip-g7 "$SKIP_G7_FLAG" --image "${IMAGE:-}" --package-sha "$PACKAGE_SHA" --started "$STARTED" "$@"; }
+report() { node scripts/g10.js report --plan "$WORK/plan.json" --fault-rate "$FAULT" --skip-g7 "$SKIP_G7_FLAG" --image "${IMAGE:-}" --package-sha "$PACKAGE_SHA" --identity "$WORK/identity/identity.json" --started "$STARTED" "$@"; }
+# reprovação antes das fases (identidade): respeita G10_EXPECT=fail como o fim do script
+fail_early() {
+  report || true
+  if [[ "$EXPECT" == "fail" ]]; then log "OK (G10_EXPECT=fail): o G10 reprovou ($1), como esperado"; exit 0; fi
+  echo "::error::G10: $1" >&2; exit 1
+}
 
 # ---------------------------------------------------------------- 1. imagem e cluster
 IMAGE="${G10_IMAGE:-}"
 LOCAL_IMAGE=0
+# correção 9: o commit que a imagem precisa responder vem do CI (GATE_COMMIT = github.sha), nunca da imagem
+IDENTITY_COMMIT="$GATE_COMMIT"
 if [[ -z "$IMAGE" && "${G10_IMAGE_FROM:-}" == "env" && -n "$LAST" ]]; then
   IMAGE="$(git show "$LAST:promotion.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).image||""))')"
-  log "imagem da promoção atual ($LAST): $IMAGE"
+  # imagem de outro build (a da promoção): o esperado é o source_commit do promotion.json ASSINADO pelo release
+  IDENTITY_COMMIT="$BASE"
+  log "imagem da promoção atual ($LAST): $IMAGE (identidade esperada: source_commit $BASE)"
 fi
 if [[ -z "$IMAGE" ]]; then
   IMAGE="ghcr.io/thallesdaniell/esteira-agentica:g10-local"
@@ -141,6 +160,17 @@ if [[ -z "$IMAGE" ]]; then
   log "construindo a imagem local $IMAGE"
   docker build --quiet -t "$IMAGE" --build-arg "GIT_SHA=$GATE_COMMIT" . >/dev/null
 fi
+
+# ---------------------------------------------------------------- 1b. identidade do build (correção 9)
+if [[ -n "${GITHUB_TOKEN:-}" && "$LOCAL_IMAGE" != "1" ]]; then echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${GHCR_USER:-x}" --password-stdin >/dev/null 2>&1 || true; fi
+log "identidade do build: $IMAGE precisa responder commit ${IDENTITY_COMMIT} (sondas: candidata, outro-build, unknown)"
+ID_T0=$(date +%s)
+if ! "$ROOT/scripts/identity.sh" "$IMAGE" "$IDENTITY_COMMIT" "$WORK/identity"; then
+  [[ -f "$WORK/identity/identity.json" ]] && cp "$WORK/identity/identity.json" "$REPORT_DIR/g10-identity.json"
+  fail_early "identidade do build: a imagem candidata não responde a identidade do release (ou a checagem não barrou as negativas); promote pulado"
+fi
+cp "$WORK/identity/identity.json" "$REPORT_DIR/g10-identity.json"
+log "identidade do build OK em $(( $(date +%s) - ID_T0 )) s"
 
 # ---------------------------------------------------------------- loadgen (medidor externo)
 LOADGEN_CANON="$(node -e 'console.log(require("./scripts/lib/g9-canonical").loadCanonical().loadgen.image)')"
@@ -217,6 +247,17 @@ done
 kc rollout status deploy/loadgen --timeout=120s >/dev/null 2>&1 || true
 STABLE="$(rget '{.status.stableRS}')"
 log "estável: ReplicaSet $STABLE"
+# correção 9: a mesma identidade num pod do cluster (proxy do API server), com o env do pacote aplicado
+ID_POD="$(kc get pods -l "app=web,rollouts-pod-template-hash=$STABLE" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+kubectl get --raw "/api/v1/namespaces/$NS/pods/${ID_POD:-sem-pod}:8080/proxy/" > "$WORK/identity/cluster.body" 2>/dev/null || : > "$WORK/identity/cluster.body"
+EXP_VERSION="$(node -e 'console.log(require(process.argv[1]).expected.version)' "$WORK/identity/identity.json")"
+node scripts/identity.js check --body-file "$WORK/identity/cluster.body" --error "pod ${ID_POD:-<nenhum>} sem resposta pelo proxy" \
+  --expect-commit "$(git rev-parse "$IDENTITY_COMMIT^{commit}")" --expect-version "$EXP_VERSION" --name cluster-estavel --expect pass --out "$WORK/identity/identity-cluster-estavel.json" || true
+if ! node scripts/identity.js probes --out "$WORK/identity/identity.json" "$WORK/identity/identity-candidata.json" "$WORK/identity/identity-outro-build.json" "$WORK/identity/identity-unknown.json" "$WORK/identity/identity-cluster-estavel.json"; then
+  cp "$WORK/identity/identity.json" "$REPORT_DIR/g10-identity.json"; dump
+  fail_early "identidade do build no cluster: o pod $ID_POD não responde a identidade do release"
+fi
+cp "$WORK/identity/identity.json" "$REPORT_DIR/g10-identity.json"
 
 # ---------------------------------------------------------------- canary
 # run_canary <fault_rate> <fase> <timeout> [fault_status] [fault_body]: grava $WORK/<fase>-result.json

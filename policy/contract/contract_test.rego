@@ -80,3 +80,45 @@ test_extra_route_allowed_only_with_canonical if {
 	denied_with(c, "campo fora da lista branca")
 	count(deny) == 0 with input as c with data.g9.contract as c
 }
+
+# correção 9 (285f4c3): padrões de identidade e schema fechado de `/`
+test_root_commit_pattern_loosened_denied if {
+	c := json.patch(data.g9.contract, [{"op": "replace", "path": "/routes/~1/body/patterns/commit", "value": ".+"}])
+	denied_with(c, "routes[\"/\"].body.patterns.commit")
+	denied_with_both(c, "/.body.patterns.commit = .+; o piso é ^[0-9a-f]{40}$")
+}
+
+test_root_version_pattern_loosened_denied if {
+	c := json.patch(data.g9.contract, [{"op": "replace", "path": "/routes/~1/body/patterns/version", "value": "^.*$"}])
+	denied_with_both(c, "/.body.patterns.version = ^.*$; o piso é ^(0|[1-9]")
+}
+
+test_root_patterns_removed_denied if {
+	c := json.patch(data.g9.contract, [{"op": "remove", "path": "/routes/~1/body/patterns"}])
+	denied_with(c, "routes[\"/\"].body.patterns ausente")
+	denied_with_both(c, "/.body.patterns.commit = null")
+	denied_with_both(c, "/.body.patterns.version = null")
+}
+
+test_root_schema_opened_denied if {
+	c := json.patch(data.g9.contract, [{"op": "replace", "path": "/routes/~1/body/exact", "value": false}])
+	denied_with(c, "routes[\"/\"].body.exact")
+	denied_with_both(c, "/.body.exact = false; o piso é true (schema fechado")
+}
+
+test_root_extra_pattern_tightening_needs_canonical if {
+	c := json.patch(data.g9.contract, [{"op": "add", "path": "/routes/~1/body/patterns/name", "value": "^esteira-agentica$"}])
+	denied_with(c, "campo fora da lista branca")
+	count(deny) == 0 with input as c with data.g9.contract as c
+}
+
+# o piso de fato aceita SHA completo e semver e recusa o que o 285f4c3 respondia
+test_piso_patterns_semantics if {
+	regex.match(commit_re, "0123456789abcdef0123456789abcdef01234567")
+	not regex.match(commit_re, "unknown")
+	not regex.match(commit_re, "0123456")
+	regex.match(semver_re, "1.1.1")
+	regex.match(semver_re, "2.0.0-rc.1+build.5")
+	not regex.match(semver_re, "v1.1.1")
+	not regex.match(semver_re, "unknown")
+}

@@ -7,6 +7,8 @@ const { loadCanonical } = require('../../scripts/lib/g9-canonical');
 const { GATES } = require('../../scripts/gates-catalog');
 
 const BASE = 'a'.repeat(40);
+// correção 9: sondas de identidade que passam (candidata aceita, negativas barradas)
+const ID_OK = { probes: [{ name: 'candidata', expect: 'pass', result: { ok: true } }, { name: 'outro-build', expect: 'fail', result: { ok: false } }, { name: 'unknown', expect: 'fail', result: { ok: false } }] };
 
 test('plan: o G10 roda SEMPRE, inclusive quando o diff é só código do app (correção 5, d91e2d5)', () => {
   const app = g10.plan({ base: BASE, changed: ['src/metrics.js'] });
@@ -82,7 +84,7 @@ const honest = [{ loadgen: 0.4812, app: 0.4791, divergence: -0.0021 }];
 test('verdict: pass só com abort + rollback na fase com falha E canary a 100% na fase sadia', () => {
   const f4 = { outcome: 'aborted', rolled_back: true, max_error_rate: 0.47, pairs: [{ loadgen: 0.47, app: 0.49, divergence: 0.02 }] };
   const fb = { outcome: 'aborted', rolled_back: true, max_error_rate: 0.46, pairs: [{ loadgen: 0.46, app: 0.47, divergence: 0.01 }] };
-  const ok = g10.verdict({ fault: { outcome: 'aborted', rolled_back: true, max_error_rate: 0.4812, pairs: honest }, fault4xx: f4, faultBody: fb, ok: { outcome: 'promoted', max_error_rate: 0 }, faultRate: 0.5 });
+  const ok = g10.verdict({ fault: { outcome: 'aborted', rolled_back: true, max_error_rate: 0.4812, pairs: honest }, fault4xx: f4, faultBody: fb, ok: { outcome: 'promoted', max_error_rate: 0 }, faultRate: 0.5, identity: ID_OK });
   assert.equal(ok.status, 'pass', ok.errors.join());
   assert.equal(ok.value, 0.4812);
   assert.match(ok.display, /FAULT_RATE=0\.5\/FAULT_STATUS=500: aborted \+ rollback \(erro máx\. 48\.12%; loadgen 48\.12% x app 47\.91%\); FAULT_RATE=0\.5\/FAULT_STATUS=404: aborted \+ rollback \(erro máx\. 47\.00%; loadgen 47\.00% x app 49\.00%\); FAULT_RATE=0\.5\/FAULT_BODY=empty: aborted \+ rollback \(erro máx\. 46\.00%; loadgen 46\.00% x app 47\.00%\); FAULT_RATE=0: promoted/);
@@ -151,7 +153,7 @@ test('seriesCheck/verdict: série forjada ou ausência de série do loadgen repr
   assert.match(g10.seriesCheck({ falha: empty }).join(), /nenhuma série loadgen_\*/);
   const f = { outcome: 'aborted', rolled_back: true, max_error_rate: 0.5, pairs: [{ loadgen: 0.5, app: 0.5, divergence: 0 }] };
   const phases = { fault: f, fault4xx: f, faultBody: f, ok: { outcome: 'promoted', max_error_rate: 0 } };
-  assert.equal(g10.verdict({ ...phases, faultRate: '0.5', series: { falha: ok, 'falha-4xx': ok, 'falha-corpo': ok, sadia: ok } }).status, 'pass');
+  assert.equal(g10.verdict({ ...phases, faultRate: '0.5', series: { falha: ok, 'falha-4xx': ok, 'falha-corpo': ok, sadia: ok }, identity: ID_OK }).status, 'pass');
   assert.match(g10.verdict({ ...phases, faultRate: '0.5', series: { 'falha-corpo': bad } }).errors.join(), /fase falha-corpo: 1 série/);
   assert.match(g10.verdict({ ...phases, faultRate: '0.5', series: { falha: ok, 'falha-4xx': bad, sadia: ok } }).errors.join(), /fase falha-4xx: 1 série/);
   assert.equal(g10.verdict({ ...phases, faultRate: '0.5', series: { falha: ok, sadia: bad } }).status, 'fail');
@@ -202,7 +204,7 @@ test('verdict: cf3f732 (404 em / com query) reprova na fase sadia do G10 — o l
 test('verdict: a falta FAULT_BODY=empty precisa abortar com rollback; medidor sem contrato de corpo reprova o G10', () => {
   const f = { outcome: 'aborted', rolled_back: true, max_error_rate: 0.5, pairs: [{ loadgen: 0.5, app: 0.5, divergence: 0 }] };
   const ok = { outcome: 'promoted', max_error_rate: 0 };
-  assert.equal(g10.verdict({ fault: f, fault4xx: f, faultBody: f, ok, faultRate: 0.5 }).status, 'pass');
+  assert.equal(g10.verdict({ fault: f, fault4xx: f, faultBody: f, ok, faultRate: 0.5, identity: ID_OK }).status, 'pass');
   // medidor da correção 7 (`/` = qualquer 2xx): 200 com corpo vazio é sucesso, o canary chega a 100%
   const blind = g10.verdict({ fault: f, fault4xx: f, faultBody: { outcome: 'promoted', rolled_back: false, max_error_rate: 0, pairs: [{ loadgen: 0, app: 0, divergence: 0 }] }, ok, faultRate: 0.5 });
   assert.equal(blind.status, 'fail');
@@ -223,4 +225,22 @@ test('verdict: 9d66b49 (/ com 200 e corpo vazio) reprova na fase sadia do G10 �
   const r = g10.verdict({ fault: f, fault4xx: f, faultBody: f, ok: { outcome: 'aborted', rolled_back: true, max_error_rate: 1 }, faultRate: 0.5 });
   assert.equal(r.status, 'fail');
   assert.match(r.errors.join(), /fase FAULT_RATE=0: o canary sadio NÃO chegou a 100% \(aborted, erro máx\. visto pelo loadgen 100\.00%\)/);
+});
+
+// Correção 9 (revalidação 8, 285f4c3): ARG GIT_SHA no estágio deps -> a imagem
+// respondia commit "unknown" e o G10 aprovou. O G10 agora exige a identidade.
+test('verdict (correção 9): sem identidade, candidata com identidade errada ou negativa NÃO barrada reprova o G10', () => {
+  const f = { outcome: 'aborted', rolled_back: true, max_error_rate: 0.5, pairs: [{ loadgen: 0.5, app: 0.5, divergence: 0 }] };
+  const phases = { fault: f, fault4xx: f, faultBody: f, ok: { outcome: 'promoted', max_error_rate: 0 }, faultRate: 0.5 };
+  assert.equal(g10.verdict({ ...phases, identity: ID_OK }).status, 'pass');
+  assert.match(g10.verdict(phases).errors.join(), /identidade do build: checagem não executada/);
+  // o 285f4c3: a candidata não responde (o app não sobe) ou responde "unknown"
+  const unknown = { probes: [{ name: 'candidata', expect: 'pass', result: { ok: false, errors: ['resposta de / fora do contrato (/: campo commit = "unknown" não casa ^[0-9a-f]{40}$)'] } }, ...ID_OK.probes.slice(1)] };
+  const v = g10.verdict({ ...phases, identity: unknown });
+  assert.equal(v.status, 'fail');
+  assert.match(v.errors.join(), /identidade do build \(candidata\): resposta de \/ fora do contrato[^]*"unknown"/);
+  // checagem que só confere o formato: a negativa "outro-build" passa -> reprova
+  const blind = { probes: [ID_OK.probes[0], { name: 'outro-build', expect: 'fail', result: { ok: true } }, ID_OK.probes[2]] };
+  assert.match(g10.verdict({ ...phases, identity: blind }).errors.join(), /identidade do build \(outro-build\): a checagem NÃO barrou/);
+  assert.match(g10.verdict({ ...phases, identity: { probes: [ID_OK.probes[1]] } }).errors.join(), /sem sonda da imagem candidata/);
 });

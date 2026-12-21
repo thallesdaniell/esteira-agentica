@@ -13,6 +13,13 @@
 #     `/` = 200 exato, application/json, objeto JSON com name "esteira-agentica" e
 #     version e commit strings não vazias; `/healthz` = 200 exato com exatamente
 #     {"status":"ok"}.
+#  3. (correção 9, revalidação 8, 285f4c3: a imagem respondia commit "unknown" e
+#     foi promovida) piso da IDENTIDADE e do SCHEMA de `/`: patterns.commit é
+#     exatamente ^[0-9a-f]{40}$ (SHA completo), patterns.version é exatamente o
+#     semver abaixo e exact = true (schema fechado: só name, version e commit;
+#     campo extra como DB_PASSWORD é erro). Padrão afrouxado, removido ou schema
+#     aberto reprovam mesmo com o canônico mudado junto. O VALOR (commit = SHA do
+#     release) é conferido fora daqui, no G10 e no deploy (scripts/identity.js).
 # O checksum de loadgen/ (loadgen.source_sha256, conferido pelo G7) também muda com
 # o contrato, e o G10 confere o rótulo da imagem do medidor com esse checksum.
 package contract
@@ -105,4 +112,31 @@ deny contains msg if {
 	c != null
 	object.get(body(c), "exact", null) != true
 	msg := sprintf("%s: /healthz.body.exact = %v; o piso é true (corpo exatamente {\"status\":\"ok\"}; %s)", [prefix, object.get(body(c), "exact", null), piso])
+}
+
+# ---------------------------------------------------------------------------
+# Piso da identidade e do schema de `/` (correção 9, revalidação 8, 285f4c3)
+
+piso9 := "piso do contrato (correção 9: a imagem do 285f4c3 respondia commit \"unknown\" e passou)"
+
+commit_re := "^[0-9a-f]{40}$"
+
+semver_re := `^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+([0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*))?$`
+
+piso_patterns := {"commit": commit_re, "version": semver_re}
+
+deny contains msg if {
+	c := route("/")
+	c != null
+	some k, want in piso_patterns
+	got := object.get(object.get(body(c), "patterns", {}), k, null)
+	got != want
+	msg := sprintf("%s: /.body.patterns.%s = %v; o piso é %s (%s)", [prefix, k, got, want, piso9])
+}
+
+deny contains msg if {
+	c := route("/")
+	c != null
+	object.get(body(c), "exact", null) != true
+	msg := sprintf("%s: /.body.exact = %v; o piso é true (schema fechado: só name, version e commit; campo extra como DB_PASSWORD é erro; %s)", [prefix, object.get(body(c), "exact", null), piso9])
 }
