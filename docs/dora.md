@@ -1,22 +1,22 @@
 # Métricas DORA (sandbox)
 
-> Gerado automaticamente por `scripts/dora.js` em 2026-12-21T19:06:43.353Z. Janela: últimos 30 dias.
+> Gerado automaticamente por `scripts/dora.js` em 2026-12-22T14:55:44.942Z. Janela: últimos 30 dias.
 > Fonte: GitHub Deployments do ambiente `sandbox` (um por deploy, status success/failure; rollback = failure)
 > e runs do GitHub Actions. Não edite à mão.
 
 | Métrica | Valor | Classe | Como é calculada |
 |---|---|---|---|
-| Frequência de deploy | 7.504/dia · 52.53/semana | elite | deploys com sucesso ÷ dias observados (3.73 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
-| Lead time para mudanças | 0.24 h (mediana de 15) | elite | primeiro commit do PR → deploy success |
-| Taxa de falha em mudanças | 36.4% | média | (failure + rollback) ÷ total de deploys |
-| Tempo de restauração (DORA) | 0.7 min (mediana de 13) | elite | início do deploy com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
-| Tempo até a correção | 89.8 min (mediana de 14) | não classificado | início do deploy com falha → próximo deploy success |
+| Frequência de deploy | 6.803/dia · 47.62/semana | elite | deploys com sucesso ÷ dias observados (4.56 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
+| Lead time para mudanças | 0.25 h (mediana de 16) | elite | primeiro commit do PR → deploy success |
+| Taxa de falha em mudanças | 36.7% | média | (failure + rollback) ÷ total de deploys |
+| Tempo de restauração (DORA) | 0.7 min (mediana de 15) | elite | início do deploy com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
+| Tempo até a correção | 122.1 min (mediana de 16) | não classificado | início do deploy com falha → próximo deploy success |
 
-Deploys na janela: 44 (success 28, failure 16, dos quais rollback 16 e inconsistentes 0).
+Deploys na janela: 49 (success 31, failure 18, dos quais rollback 18 e inconsistentes 0).
 
-Fora do cálculo (registros de teste no learning-data, `simulated: true`): 8713298428 (`285f4c3`, simulated (qa-attack)), 8704494282 (`9d66b49`, simulated (qa-attack)), 8698031920 (`cf3f732`, simulated (qa-attack)), 8689190894 (`1bad280`, simulated (qa-attack)), 8687992987 (`d91e2d5`, simulated (qa-attack)), 8687919239 (`d91e2d5`, simulated (qa-attack)), 8682259287 (`38c1e79`, simulated (qa-attack)), 8682194374 (`38c1e79`, simulated (qa-attack)), 8676562507 (`0fb2abd`, simulated (qa-attack)), 8676470297 (`0fb2abd`, simulated (qa-attack)), 8676342865 (`39a5298`, simulated (qa-attack)).
+Fora do cálculo (registros de teste no learning-data, `simulated: true`): 8741610561 (`70c85c6`, simulated (qa-attack)), 8713298428 (`285f4c3`, simulated (qa-attack)), 8704494282 (`9d66b49`, simulated (qa-attack)), 8698031920 (`cf3f732`, simulated (qa-attack)), 8689190894 (`1bad280`, simulated (qa-attack)), 8687992987 (`d91e2d5`, simulated (qa-attack)), 8687919239 (`d91e2d5`, simulated (qa-attack)), 8682259287 (`38c1e79`, simulated (qa-attack)), 8682194374 (`38c1e79`, simulated (qa-attack)), 8676562507 (`0fb2abd`, simulated (qa-attack)), 8676470297 (`0fb2abd`, simulated (qa-attack)), 8676342865 (`39a5298`, simulated (qa-attack)).
 3 falha(s) sem `restored_at` (registradas antes da medição pelo Argo Rollouts, ou sem rollback confirmado) ficam fora do tempo de restauração.
-**Incidente aberto** desde 2026-12-21T03:10:43Z (deployment 8716344572): falta um deploy success para fechar o tempo até a correção.
+**Incidente aberto** desde 2026-12-22T14:45:27Z (deployment 8761564003): falta um deploy success para fechar o tempo até a correção.
 
 ## Classificação
 
@@ -36,6 +36,11 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 
 | Início | Fim | Deployment | Commit | Desfecho | Restaurado em |
 |---|---|---|---|---|---|
+| 2026-12-22T14:44:47Z | 2026-12-22T14:45:27Z | 8761564003 | `cc00118` | failure (rollback) | 2026-12-22T14:45:27.000Z |
+| 2026-12-22T14:38:41Z | 2026-12-22T14:41:20Z | 8761393779 | `cc00118` | success |  |
+| 2026-12-22T10:37:25Z | 2026-12-22T10:40:00Z | 8755257055 | `93de08f` | success |  |
+| 2026-12-21T23:21:18Z | 2026-12-21T23:22:01Z | 8742059215 | `e8c79bd` | failure (rollback) | 2026-12-21T23:22:00.000Z |
+| 2026-12-21T23:15:24Z | 2026-12-21T23:18:03Z | 8741936046 | `e8c79bd` | success |  |
 | 2026-12-21T03:10:03Z | 2026-12-21T03:10:43Z | 8716344572 | `14f2b9a` | failure (rollback) | 2026-12-21T03:10:42.000Z |
 | 2026-12-21T03:04:05Z | 2026-12-21T03:06:48Z | 8716257393 | `14f2b9a` | success |  |
 | 2026-12-21T01:53:23Z | 2026-12-21T01:56:03Z | 8715259151 | `ee69761` | success |  |
@@ -85,8 +90,8 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 
 | Workflow | Runs na janela | Sucesso | Mediana de duração |
 |---|---|---|---|
-| dora | 21 | 21 | 0.6 min |
-| e2e-cluster | 43 | 35 | 3.3 min |
+| dora | 22 | 22 | 0.6 min |
+| e2e-cluster | 45 | 37 | 3.3 min |
 | loadgen-image | 15 | 10 | 0.5 min |
-| pr | 39 | 28 | 0.9 min |
-| release | 46 | 35 | 12.6 min |
+| pr | 41 | 29 | 0.9 min |
+| release | 51 | 39 | 13.1 min |
