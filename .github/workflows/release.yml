@@ -4,7 +4,9 @@
 # assinados pela chave do release (AppProject signatureKeys). Este workflow:
 #   1. roda de novo G1-G7 (gates);
 #   2. SÓ COM G1-G7 VERDES constrói a imagem, roda G8 e, se G8 passar, publica
-#      no GHCR e anota o digest (job imagem);
+#      no GHCR e anota o digest (job imagem); correção 10: lê a config da imagem
+#      publicada (por digest) e exige NODE_ENV=production e GIT_SHA = github.sha
+#      (policy/data/image.json); divergiu = sem G10 e sem promote;
 #   3. G10 em TODO release (correção 5: sem skip; d91e2d5, só código do app,
 #      pulou o G10 e foi promovido com 60% de 500). Correção 9: começa pela
 #      identidade do build (a imagem candidata responde commit = github.sha e
@@ -129,6 +131,13 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "image=${IMAGE,,}@$digest" >> "$GITHUB_OUTPUT"
           echo "### Imagem publicada: \`${IMAGE,,}@$digest\` (tag \`${GITHUB_SHA}\`)" >> "$GITHUB_STEP_SUMMARY"
+      # correção 10 (revalidação 9, 70c85c6: ENV NODE_ENV=development no Dockerfile e o
+      # release 50917965127 ficou verde): lê a CONFIG DA IMAGEM PUBLICADA (por digest, do
+      # registry) e exige o Env de policy/data/image.json (a mesma fonte do G7) com
+      # NODE_ENV=production e GIT_SHA = github.sha. Divergiu = job vermelho: g10 e promote
+      # (needs: image) não rodam.
+      - name: Contrato da imagem publicada (por digest)
+        run: node scripts/image-contract.js --image "${{ steps.push.outputs.image }}" --sha "$GITHUB_SHA" --source registry
 
   g10:
     name: G10 (prova de comportamento do G9)

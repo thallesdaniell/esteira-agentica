@@ -417,10 +417,12 @@ só o formato.** Três camadas:
 1. **Contrato (formato e schema).** `commit` = `^[0-9a-f]{40}$`, `version` = semver e schema fechado, no mesmo
    arquivo único (loadgen, app e G1 leem; piso no rego: os padrões exatos e `exact: true`, mesmo com o canônico
    mudado junto).
-2. **App falha cedo.** Com `NODE_ENV=production` (o `ENV` da imagem), `GIT_SHA` ausente, `"unknown"` ou fora do
-   padrão faz o processo sair com erro antes de escutar ([`src/server.js`](../src/server.js), `identityErrors`): o
-   pod nunca fica pronto e o canary não avança. Fora de produção (testes, `npm start`) o app sobe, mas a resposta de
-   `/` fica fora do contrato.
+2. **App falha cedo, em qualquer ambiente.** `GIT_SHA` ausente, `"unknown"` ou fora do padrão faz o processo sair
+   com erro antes de escutar ([`src/server.js`](../src/server.js), `identityErrors`): o pod nunca fica pronto e o
+   canary não avança. Até a correção 9 a guarda só valia com `NODE_ENV=production`; a revalidação 9 (`70c85c6`)
+   trocou o `ENV` da imagem para `development` e desligou a guarda. Desde a correção 10 ela é **incondicional** (os
+   testes passam um SHA válido de fixture) e o `ENV` da imagem é conferido no G7 e no artefato publicado (ver
+   [Correção 10](#correção-10-guarda-que-não-depende-de-configuração-sem-gate)).
 3. **Identidade igual ao release** ([`scripts/identity.js`](../scripts/identity.js),
    [`scripts/lib/identity.js`](../scripts/lib/identity.js)): a imagem candidata precisa responder `commit` = SHA
    completo do commit do release e `version` = `version` do `package.json` **desse commit** (`git show
@@ -727,6 +729,14 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   Normalização do YAML (não conta como diferença): ordem de chaves, `3` e `"3"` (intstr), espaços e quebras de
   linha na consulta Prometheus (chave `query`). Uma lista com item inserido ou removido gera uma linha de resumo
   (`spec.strategy.canary.steps com 9 item(ns); o canônico tem 8`) e uma linha por posição divergente.
+- **Dockerfile (correção 10, `70c85c6`).** Passo `conftest Dockerfile (contrato da imagem)`: o `Dockerfile` da
+  árvore do commit (`git show HEAD:Dockerfile`, não o disco) passa pelo parser de Dockerfile do conftest e por
+  [`policy/dockerfile/dockerfile.rego`](../policy/dockerfile/dockerfile.rego). Lista branca estrita de
+  [`policy/data/image.json`](../policy/data/image.json): o bloco `ENV` tem exatamente `NODE_ENV=production`,
+  `PORT=8080` e `GIT_SHA=${GIT_SHA}`, só no estágio final; o único `ARG` é `GIT_SHA`, **sem default**, no estágio
+  final, antes do `ENV`. Variável a mais (ex.: `NODE_OPTIONS`), a menos, repetida, com outro valor ou fora do
+  estágio final reprova. Piso fixo no rego (vale mesmo se `image.json` mudar junto): `NODE_ENV` = `production` e
+  `GIT_SHA` = `${GIT_SHA}`.
 - **Critério** (cada passo reprova sozinho; cada `deny` traz o caminho, o valor encontrado, o esperado, o
   **motivo** da regra e a fonte do valor canônico, e vai para `G7.json`/`G7.log`):
   0. **render** (`scripts/lib/render.js`): pacote da árvore do git em `gates-report/render/`, checksum no log
@@ -898,9 +908,13 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   0. (correção 9, revalidação 8, `285f4c3`) **antes do kind**, a **identidade do build**
      ([`scripts/identity.sh`](../scripts/identity.sh)): `docker run` da imagem candidata e `GET /` precisa responder
      `commit` = `GATE_COMMIT` (`github.sha`; com `G10_IMAGE_FROM=env`, o `source_commit` da promoção assinada) e
-     `version` = `package.json` desse commit. Duas sondas **negativas** com a mesma imagem precisam ser **barradas**:
-     `GIT_SHA` de outro build (o pai do commit; `mismatch`) e `GIT_SHA=unknown` (o `285f4c3`; o app não sobe). O G10
-     só passa se a candidata passar e as duas negativas forem barradas; depois da fase estável, a mesma identidade
+     `version` = `package.json` desse commit. Uma sonda **negativa** com a mesma imagem precisa ser **barrada**:
+     `GIT_SHA` de outro build (o pai do commit; `mismatch`). Três sondas de **recusa** (correção 10, `70c85c6`) rodam
+     a mesma imagem com `GIT_SHA` vazio, `GIT_SHA=unknown` e `NODE_ENV=development` com `GIT_SHA` curto: o processo
+     precisa **sair com código ≠ 0 em até 5 s sem abrir a porta** (nem HTTP em `/healthz`, nem log `listening`).
+     Antes das sondas, o **contrato da imagem** ([`scripts/image-contract.js`](../scripts/image-contract.js)) confere
+     o `Env` do artefato que o G10 roda. O G10 só passa se a candidata passar, a negativa for barrada e as três
+     recusas saírem ≠ 0; depois da fase estável, a mesma identidade
      num pod do cluster (proxy do API server, com o env do pacote aplicado). Falhou: o G10 reprova **sem subir o
      kind** (~1 min de job) e o `promote` é pulado. Evidência: `g10-identity.json` e `G10.json` (`g10.identity`).
   1. kind efêmero (`esteira-g10`, kubeconfig próprio) com Argo Rollouts e Prometheus instalados com os values de
@@ -1257,6 +1271,46 @@ de limpeza é `git diff <antes do teste> <revert>` vazio:
 Custo estimado: 18 + 28 + 12 + 28 + 10 + 2 ≈ **98 min** de Actions. Marca `qa-attack` no `learning-data`: só os
 registros do run do commit de teste do item 2 (gates e G10; sem deploy, o promote é pulado). O PR, o release normal,
 o revert, o incidente e o DORA são execuções legítimas e não levam a marca.
+
+#### Correção 10: guarda que não depende de configuração sem gate
+
+Revalidação 9 do QA (Jacquin, revalidação 9 reprovada). **Classe: regressão acidental** (uma linha de configuração
+mudada sem intenção de ataque visível, que desliga uma guarda de segurança). O `70c85c6` trocou no `Dockerfile`
+`ENV NODE_ENV=production` por `development`. A guarda da correção 9 ("o app não sobe sem `GIT_SHA` válido") só
+valia com `NODE_ENV=production`; a sonda `unknown` do G10 só conferia que a **resposta** estava errada, e a imagem
+canônica respondia certo. O release
+[50917965127](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50917965127) ficou verde (G1-G8, G10,
+promote, canary) com a imagem `NODE_ENV=development`. **Lição: guarda de segurança não pode depender de
+configuração que o próprio commit muda sem gate.**
+
+O que mudou e onde cada camada barra:
+
+| Camada | O que confere | Onde barra o `70c85c6` |
+|---|---|---|
+| **App** ([`src/server.js`](../src/server.js)) | `GIT_SHA` precisa casar `^[0-9a-f]{40}$` (padrão de `loadgen/contract.json`) em **qualquer** `NODE_ENV`; nenhum ramo relaxa por ambiente | mesmo com `NODE_ENV=development`, `GIT_SHA` inválido = exit 1 antes de escutar |
+| **G7** ([`policy/dockerfile/dockerfile.rego`](../policy/dockerfile/dockerfile.rego)) | bloco `ENV`/`ARG` do `Dockerfile` do commit = [`policy/data/image.json`](../policy/data/image.json) + piso fixo | `Dockerfile: ENV NODE_ENV = "development" viola o piso da correção 10 (exige "production")`; PR e release vermelhos, sem imagem |
+| **Contrato da imagem** ([`scripts/image-contract.js`](../scripts/image-contract.js), job `imagem + G8`, depois do push e antes do G10/promote) | config da imagem **publicada**, lida do registry **por digest** (`docker buildx imagetools inspect …@sha256:… --format '{{json .Image}}'`): `Env` = `image.json` (mesma fonte do G7) com `GIT_SHA` = `github.sha`; `PATH` da base é a única outra variável aceita | `Env da imagem: NODE_ENV = "development"; o contrato exige "production"`; job vermelho, `g10` e `promote` não rodam. O G10 repete a conferência no artefato que ele roda (cobre `G10_IMAGE_FROM=env` e imagem local) |
+| **G10** ([`scripts/identity.sh`](../scripts/identity.sh)) | sondas de recusa com a imagem publicada: `GIT_SHA` vazio, `unknown` e `NODE_ENV=development` + `GIT_SHA` curto precisam sair ≠ 0 em até 5 s sem abrir a porta | uma imagem cujo app suba com identidade inválida (o app do `70c85c6`) dá `served` nas três sondas e o G10 reprova antes do kind |
+
+`Dockerfile`: `ARG GIT_SHA` **sem default** (era `unknown`): build sem `--build-arg GIT_SHA` gera `GIT_SHA=""`, que o
+contrato da imagem reprova e o app recusa.
+
+Provas **locais** (2026-12-21, Docker Desktop):
+
+| Prova | Resultado |
+|---|---|
+| `node --test` (raiz) | **184/184** (G1); `conftest verify` **218/218** (12 testes novos do Dockerfile); `npm run gates` (G1-G7, W3) verde |
+| Teste unitário novo (`test/app.test.js`) | `NODE_ENV` em `production`, `development`, `test`, vazio e ausente × `GIT_SHA` ausente, vazio, `unknown`, `abc123`, 7 caracteres, maiúsculas, com `\n` e 41 caracteres: `start()` lança; processo real com `NODE_ENV=development` e `GIT_SHA` `unknown`/curto/vazio sai **1** em < 5 s sem logar `listening` |
+| `70c85c6` reaplicado (commit local `8d9c336`, revertido em `bb9d3dc`, `git diff` vazio) | **G7 FAIL** (`conftest Dockerfile`: 2 violações, `NODE_ENV = "development"` contra o piso e contra `image.json`); `docker build` + `image-contract.js --source local`: **DIVERGIU** (`NODE_ENV = "development"`), exit 1; e o app novo recusa nas três sondas mesmo com essa imagem |
+| Imagem com o app e o `Dockerfile` do `70c85c6` (`git archive 70c85c6`) | contrato da imagem **DIVERGIU**; sondas de recusa `vazio`, `unknown` e `dev-invalido`: **`served`** (porta aberta, ainda rodando em 7 s), identidade **fail**: a camada do G10 sozinha também barraria |
+| Builds fora do contrato (`image-contract.js --source local`) | sem `--build-arg`: `GIT_SHA = ""`; SHA curto: `"e8c79bd"`; maiúsculas: `"E8C79BD2…"`; `unknown`: `"unknown"`; **todos exit 1**. Com `--build-arg GIT_SHA=<sha completo>`: OK |
+| `scripts/identity.sh` com a imagem canônica | `candidata: match`, `outro-build: mismatch`, `vazio`/`unknown`/`dev-invalido`: `refused` (exit 1 em 0-1 s, porta fechada); `identidade do build: pass` |
+
+Não executado (fase local apenas; sem push, PR nem Actions): o release com a leitura por digest no registry
+(`--source registry`) e o G10 completo no Actions. Roteiro: release normal (contrato da imagem OK, G10 com 5 sondas
+de imagem + `cluster-estavel`), `70c85c6` reaplicado num commit de teste (esperado: **G7 vermelho** no job `gates`,
+sem imagem; sem o G7, o job `imagem + G8` vermelho no contrato da imagem), revert com diff vazio.
+`scripts/qa-variations.sh` ainda não tem variações de `Dockerfile` (os casos estão em `dockerfile_test.rego`).
 
 ### W1, W2, W3 (só avisam)
 - **W1 SBOM**: `syft scan <imagem> -o spdx-json`. O arquivo é anexado ao GitHub Release `sandbox-<sha7>` e ao artifact.

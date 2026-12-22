@@ -16,7 +16,11 @@ RUN apk upgrade --no-cache \
  && adduser -S -D -H -u 10001 -G app app \
  && apk del --no-cache --force-broken-world busybox busybox-binsh ssl_client alpine-baselayout
 COPY --from=deps /usr/local/bin/node /usr/local/bin/node
-ARG GIT_SHA=unknown
+# correção 10 (revalidação 9, 70c85c6): bloco ENV e ARG na lista branca do G7
+# (policy/dockerfile/dockerfile.rego + policy/data/image.json): NODE_ENV fixo em
+# production; GIT_SHA só do build-arg, sem default (build sem --build-arg GIT_SHA
+# gera imagem que a checagem do release reprova e o app não sobe)
+ARG GIT_SHA
 ENV NODE_ENV=production \
     PORT=8080 \
     GIT_SHA=${GIT_SHA}

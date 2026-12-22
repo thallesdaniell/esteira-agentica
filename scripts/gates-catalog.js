@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync, spawnSync } = require('node:child_process');
 const p = require('./lib/parsers');
 const { checkLockfileLicenses } = require('./lib/licenses');
 const g9c = require('./lib/g9-canonical');
@@ -146,7 +147,7 @@ const GATES = {
     stage: 'pr',
     blocking: true,
     criterion:
-      'passo render: o pacote (deploy/ com os 4 manifestos da lista branca, bytes do commit) e argocd/ e cluster/ saem da árvore do git (git ls-tree), com checksum impresso; YAML estrito antes do conftest (chave duplicada em qualquer mapa, âncora, alias, merge <<, tag ou fluxo em várias linhas reprova); lista branca de NOMES: deploy/, argocd/ e cluster/ só com os arquivos de policy/data/g9.json tree_whitelist (qualquer outro arquivo, sem extensão, oculto, em subdiretório, link ou submódulo reprova); kubeconform válido (strict) e conftest/OPA sem violação sobre o pacote: limits de CPU e memória, runAsNonRoot, imagem só ghcr.io/thallesdaniell/esteira-agentica por digest (sha256); integridade por IGUALDADE ESTRITA (lista branca) com o canônico: cada documento de deploy/ igual a policy/data/g9.json (campo livre só a imagem; env igual ao canônico, FAULT_RATE ausente ou "0"; documento sem kind reprova), argocd/ igual a policy/data/argocd.json (AppProject com signatureKeys = chave atual do release; Application com source.directory fixo: recurse false e include = os 4 manifestos) e cluster/ igual a policy/data/cluster.json; contrato de sucesso por rota (loadgen/contract.json, correção 8) igual a policy/data/g9.json contract e acima do piso (/ = 200 exato, application/json, name/version/commit; correção 9: commit casa ^[0-9a-f]{40}$, version casa semver e schema fechado, exatamente name, version e commit; /healthz = 200 com {"status":"ok"}), e fonte de loadgen/ (com o contrato) = loadgen.source_sha256; qualquer campo a mais, a menos ou diferente reprova com o caminho e os dois valores; tabela do G9 em docs/gates.md igual a policy/data/g9.json',
+      'passo render: o pacote (deploy/ com os 4 manifestos da lista branca, bytes do commit) e argocd/ e cluster/ saem da árvore do git (git ls-tree), com checksum impresso; YAML estrito antes do conftest (chave duplicada em qualquer mapa, âncora, alias, merge <<, tag ou fluxo em várias linhas reprova); lista branca de NOMES: deploy/, argocd/ e cluster/ só com os arquivos de policy/data/g9.json tree_whitelist (qualquer outro arquivo, sem extensão, oculto, em subdiretório, link ou submódulo reprova); kubeconform válido (strict) e conftest/OPA sem violação sobre o pacote: limits de CPU e memória, runAsNonRoot, imagem só ghcr.io/thallesdaniell/esteira-agentica por digest (sha256); integridade por IGUALDADE ESTRITA (lista branca) com o canônico: cada documento de deploy/ igual a policy/data/g9.json (campo livre só a imagem; env igual ao canônico, FAULT_RATE ausente ou "0"; documento sem kind reprova), argocd/ igual a policy/data/argocd.json (AppProject com signatureKeys = chave atual do release; Application com source.directory fixo: recurse false e include = os 4 manifestos) e cluster/ igual a policy/data/cluster.json; Dockerfile do commit (correção 10, 70c85c6): bloco ENV e ARG na lista branca estrita de policy/data/image.json (NODE_ENV fixo em production, PORT 8080, GIT_SHA só do build-arg = "${GIT_SHA}", ARG GIT_SHA sem default no estágio final antes do ENV; variável a mais, a menos, repetida, com outro valor ou fora do estágio final reprova; o piso vale mesmo se image.json mudar junto); contrato de sucesso por rota (loadgen/contract.json, correção 8) igual a policy/data/g9.json contract e acima do piso (/ = 200 exato, application/json, name/version/commit; correção 9: commit casa ^[0-9a-f]{40}$, version casa semver e schema fechado, exatamente name, version e commit; /healthz = 200 com {"status":"ok"}), e fonte de loadgen/ (com o contrato) = loadgen.source_sha256; qualquer campo a mais, a menos ou diferente reprova com o caminho e os dois valores; tabela do G9 em docs/gates.md igual a policy/data/g9.json',
     tool: 'git ls-tree + kubeconform + conftest',
     versionCmd: ['conftest', '--version'],
     steps: [
@@ -171,6 +172,13 @@ const GATES = {
         label: 'árvore (lista branca de nomes)',
         cmd: ['conftest', 'test', R('tree.json'), '--namespace', 'tree', '--policy', 'policy/', '--data', 'policy/data', '--output', 'json', '--no-color'],
         parse: (r) => p.parseConftest(r.stdout),
+      },
+      {
+        // correção 10 (revalidação 9, 70c85c6: ENV NODE_ENV=development no Dockerfile e o
+        // release ficou verde): bloco ENV e ARG do Dockerfile DO COMMIT (git show HEAD:Dockerfile)
+        // na lista branca estrita de policy/data/image.json + piso fixo (policy/dockerfile)
+        label: 'conftest Dockerfile (contrato da imagem)',
+        fn: () => dockerfileStep(),
       },
       {
         // correção 8: o contrato de sucesso por rota (loadgen/contract.json) por igualdade
@@ -320,6 +328,23 @@ function renderStep() {
   } catch (err) {
     return { status: 'error', value: null, display: 'render falhou', errors: [err.message] };
   }
+}
+
+/**
+ * Passo Dockerfile do G7 (correção 10): lê o Dockerfile da árvore do commit avaliado
+ * (não o disco) e roda o conftest com o parser de Dockerfile sobre ele.
+ */
+function dockerfileStep() {
+  const out = path.join(RENDER_DIR, 'Dockerfile');
+  try {
+    fs.mkdirSync(RENDER_DIR, { recursive: true });
+    fs.writeFileSync(out, execFileSync('git', ['show', 'HEAD:Dockerfile'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+  } catch (err) {
+    return { status: 'fail', value: 1, display: 'Dockerfile ausente no commit', errors: [`Dockerfile: não lido da árvore do commit (${err.message.split('\n')[0]})`] };
+  }
+  const r = spawnSync('conftest', ['test', out, '--parser', 'dockerfile', '--namespace', 'dockerfile', '--policy', 'policy/', '--data', 'policy/data', '--output', 'json', '--no-color'], { encoding: 'utf8' });
+  if (r.error) return { status: 'error', value: null, display: 'conftest indisponível', errors: [r.error.message] };
+  return p.parseConftest(r.stdout);
 }
 
 function readOr(file, fallback = '') {

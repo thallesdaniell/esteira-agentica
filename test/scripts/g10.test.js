@@ -8,7 +8,7 @@ const { GATES } = require('../../scripts/gates-catalog');
 
 const BASE = 'a'.repeat(40);
 // correção 9: sondas de identidade que passam (candidata aceita, negativas barradas)
-const ID_OK = { probes: [{ name: 'candidata', expect: 'pass', result: { ok: true } }, { name: 'outro-build', expect: 'fail', result: { ok: false } }, { name: 'unknown', expect: 'fail', result: { ok: false } }] };
+const ID_OK = { probes: [{ name: 'candidata', expect: 'pass', result: { ok: true } }, { name: 'outro-build', expect: 'fail', result: { ok: false } }, ...['vazio', 'unknown', 'dev-invalido'].map((name) => ({ name, expect: 'refuse', result: { ok: true } }))] };
 
 test('plan: o G10 roda SEMPRE, inclusive quando o diff é só código do app (correção 5, d91e2d5)', () => {
   const app = g10.plan({ base: BASE, changed: ['src/metrics.js'] });

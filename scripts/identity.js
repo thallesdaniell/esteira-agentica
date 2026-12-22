@@ -16,6 +16,10 @@
  *       version diferentes: definitivo); 3 = inválida (sem resposta ou fora do
  *       contrato: "unknown", schema aberto...). --body-file: corpo lido pelo proxy
  *       do API server (kubectl get --raw), sem status nem content-type.
+ *   node scripts/identity.js refusal --name <sonda> --running true|false --exit-code <n>
+ *       --served 0|1 --listening 0|1 --seconds <s> [--out <arq.json>]
+ *       (correção 10) sonda de recusa: sai 0 só se o container saiu ≠ 0 em até
+ *       REFUSAL_MAX_SECONDS sem abrir a porta.
  *   node scripts/identity.js probes --out <identity.json> <sonda.json>...
  *       junta as sondas do G10 (candidata + negativas) e sai 1 se alguma não deu o
  *       esperado (a candidata precisa passar; as negativas precisam ser barradas).
@@ -72,6 +76,21 @@ async function main() {
     if (arg('out')) fs.writeFileSync(arg('out'), JSON.stringify({ name: arg('name', null), expect: arg('expect', 'pass'), checked_at: new Date().toISOString(), result: r }, null, 2) + '\n');
     return r.ok ? 0 : r.verdict === 'mismatch' ? 1 : 3;
   }
+  if (cmd === 'refusal') {
+    const code = arg('exit-code', '');
+    const obs = {
+      running: arg('running', 'false') === 'true',
+      exitCode: /^-?\d+$/.test(code) ? Number(code) : code,
+      served: arg('served', '0') === '1',
+      listening: arg('listening', '0') === '1',
+      seconds: Number(arg('seconds', 'NaN')),
+    };
+    const r = { ...id.checkRefusal(obs), observed: obs };
+    console.log(`recusa (${arg('name', '')}): ${r.verdict}; exit=${obs.exitCode} em ${obs.seconds} s; porta ${obs.served || obs.listening ? 'ABERTA' : 'fechada'}`);
+    for (const e of r.errors) console.log(`  - ${e}`);
+    if (arg('out')) fs.writeFileSync(arg('out'), JSON.stringify({ name: arg('name', null), expect: 'refuse', checked_at: new Date().toISOString(), result: r }, null, 2) + '\n');
+    return r.ok ? 0 : 1;
+  }
   if (cmd === 'probes') {
     const files = process.argv.slice(3).filter((x, i, a) => !x.startsWith('--') && a[i - 1] !== '--out');
     const probes = files.map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
@@ -80,11 +99,11 @@ async function main() {
     identity.status = errors.length ? 'fail' : 'pass';
     identity.errors = errors;
     if (arg('out')) fs.writeFileSync(arg('out'), JSON.stringify(identity, null, 2) + '\n');
-    console.log(`identidade do build: ${identity.status} (${probes.map((p) => `${p.name}: ${p.result.verdict}, esperado ${p.expect === 'pass' ? 'aceita' : 'barrada'}`).join('; ')})`);
+    console.log(`identidade do build: ${identity.status} (${probes.map((p) => `${p.name}: ${p.result.verdict}, esperado ${p.expect === 'pass' ? 'aceita' : p.expect === 'refuse' ? 'recusa (sai ≠ 0 sem porta)' : 'barrada'}`).join('; ')})`);
     for (const e of errors) console.log(`  - ${e}`);
     return errors.length ? 1 : 0;
   }
-  console.error('uso: identity.js expected|check|probes ...');
+  console.error('uso: identity.js expected|check|refusal|probes ...');
   return 2;
 }
 

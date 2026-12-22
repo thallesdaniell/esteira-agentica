@@ -2,7 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { start: startApp } = require('../src/server');
+const { start: startServer } = require('../src/server');
+// correção 10: o app só sobe com GIT_SHA válido em qualquer NODE_ENV; fixture de SHA válido
+const startApp = ({ env = {}, ...o } = {}) => startServer({ ...o, env: { GIT_SHA: '0123456789abcdef0123456789abcdef01234567', ...env } });
 const http = require('node:http');
 const { ROUTES, CONTRACT, USER_AGENTS, get, createClient, pickRequest, browserHeaders, parseTargets, createCounters, classify, round, run, start } = require('../loadgen/loadgen');
 const contract = require('../loadgen/contract');
