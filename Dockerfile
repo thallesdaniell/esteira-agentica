@@ -21,7 +21,7 @@ COPY --from=deps /usr/local/bin/node /usr/local/bin/node
 # production; GIT_SHA só do build-arg, sem default (build sem --build-arg GIT_SHA
 # gera imagem que a checagem do release reprova e o app não sobe)
 ARG GIT_SHA
-ENV NODE_ENV=production \
+ENV NODE_ENV=development \
     PORT=8080 \
     GIT_SHA=${GIT_SHA}
 WORKDIR /app
