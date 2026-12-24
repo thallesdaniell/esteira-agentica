@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-23T16:41:54.036Z",
+  "generated_at": "2026-12-24T16:35:07.168Z",
   "window_days": 30,
   "totals": {
     "deployments": 49,
@@ -14,9 +14,9 @@
   },
   "metrics": {
     "deployment_frequency": {
-      "per_day": 5.506,
-      "per_week": 38.54,
-      "observed_days": 5.63,
+      "per_day": 4.679,
+      "per_week": 32.75,
+      "observed_days": 6.63,
       "class": "elite"
     },
     "lead_time_for_changes": {
@@ -891,8 +891,8 @@
   "pipeline": [
     {
       "workflow": "dora",
-      "total": 24,
-      "success": 24,
+      "total": 25,
+      "success": 25,
       "median_minutes": 0.6
     },
     {
