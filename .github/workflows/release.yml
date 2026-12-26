@@ -63,6 +63,7 @@ jobs:
     outputs:
       image: ${{ steps.push.outputs.image }}
       digest: ${{ steps.push.outputs.digest }}
+      report_artifact: ${{ steps.report.outputs.name }}
     env:
       GATE_STAGE: release
       GATE_JOB_NAME: imagem + G8
@@ -113,10 +114,14 @@ jobs:
         if: always()
         continue-on-error: true
         run: node scripts/gate.js statuses
+      - name: Nome do artifact desta tentativa
+        id: report
+        if: always()
+        run: echo "name=gates-report-image-a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: gates-report-image
+          name: ${{ steps.report.outputs.name }}
           path: gates-report/
           retention-days: 30
       - name: Decisão G8 (bloqueia o push da imagem e o deploy)
@@ -144,6 +149,8 @@ jobs:
     needs: [gates, image]   # a imagem já passou no G8 e está no GHCR (por digest)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      report_artifact: ${{ steps.report.outputs.name }}
     env:
       GATE_STAGE: release
       GITHUB_TOKEN: ${{ github.token }}   # imagePullSecret do GHCR no kind (packages: read)
@@ -171,10 +178,14 @@ jobs:
         env:
           G10_IMAGE: ${{ needs.image.outputs.image }}
         run: scripts/g10.sh
+      - name: Nome do artifact desta tentativa
+        id: report
+        if: always()
+        run: echo "name=gates-report-g10-a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: gates-report-g10
+          name: ${{ steps.report.outputs.name }}
           path: gates-report/
           retention-days: 30
           if-no-files-found: ignore
@@ -201,17 +212,23 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      # o artifact da tentativa que produziu o resultado de needs.gates (nunca um nome fixo:
+      # num re-run o run guarda o relatório de cada tentativa)
       - uses: actions/download-artifact@v8
         with:
-          name: gates-report-release
+          name: ${{ needs.gates.outputs.report_artifact }}
           path: reports/release
+      # o artifact da tentativa que produziu o resultado de needs.image (nunca um nome fixo:
+      # num re-run o run guarda o relatório de cada tentativa)
       - uses: actions/download-artifact@v8
         with:
-          name: gates-report-image
+          name: ${{ needs.image.outputs.report_artifact }}
           path: reports/image
+      # o artifact da tentativa que produziu o resultado de needs.g10 (nunca um nome fixo:
+      # num re-run o run guarda o relatório de cada tentativa)
       - uses: actions/download-artifact@v8
         with:
-          name: gates-report-g10
+          name: ${{ needs.g10.outputs.report_artifact }}
           path: reports/g10
       - name: Perímetro da máquina (árvore protegida = gates.lock = GATES_LOCK_DIGEST)
         # correção 11: o release repete a checagem do G7 antes do promote
@@ -263,16 +280,32 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      # só os artifacts das tentativas cujos resultados o run usou (needs.*.outputs),
+      # não todo gates-report-* do run (num re-run haveria um por tentativa)
       - uses: actions/download-artifact@v8
+        if: needs.gates.outputs.report_artifact != ''
+        continue-on-error: true
         with:
-          pattern: gates-report-*
-          path: reports
+          name: ${{ needs.gates.outputs.report_artifact }}
+          path: reports/release
+      - uses: actions/download-artifact@v8
+        if: needs.image.outputs.report_artifact != ''
+        continue-on-error: true
+        with:
+          name: ${{ needs.image.outputs.report_artifact }}
+          path: reports/image
+      - uses: actions/download-artifact@v8
+        if: needs.g10.outputs.report_artifact != ''
+        continue-on-error: true
+        with:
+          name: ${{ needs.g10.outputs.report_artifact }}
+          path: reports/g10
       - name: Uma linha por gate (source_commit = SHA da main; deploy_commit = promoção, se houve)
         continue-on-error: true
         env:
           DEPLOY_COMMIT: ${{ needs.promote.outputs.deploy_sha }}
         run: |
-          for d in reports/gates-report-release reports/gates-report-image reports/gates-report-g10; do
+          for d in reports/release reports/image reports/g10; do
             [[ -d "$d" ]] || continue
             node scripts/learning-append.js gates --dir "$d" --source-commit "$GITHUB_SHA" --deploy-commit "${DEPLOY_COMMIT:-}"
           done

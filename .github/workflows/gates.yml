@@ -21,12 +21,18 @@ on:
         description: gravar no learning-data aqui (o release grava no fim, com o deploy_commit)
         type: boolean
         default: true
+    outputs:
+      report_artifact:
+        description: nome do artifact de evidência DESTA tentativa (gates-report-<stage>-a<run_attempt>)
+        value: ${{ jobs.gates.outputs.report_artifact }}
 
 jobs:
   gates:
     name: G1-G7
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      report_artifact: ${{ steps.report.outputs.name }}
     env:
       GATE_STAGE: ${{ inputs.stage }}
       GATE_PR: ${{ inputs.pr }}
@@ -64,11 +70,19 @@ jobs:
         if: always() && inputs.pr != ''
         continue-on-error: true
         run: node scripts/gate.js comment
+      # nome único por tentativa (run_attempt): num "re-run failed jobs" a tentativa
+      # anterior deixa o seu artifact no run; com o mesmo nome o promote baixava o
+      # relatório reprovado da tentativa 1 (release 51967336186). Quem consome lê o
+      # nome pelo output report_artifact, nunca um nome fixo.
+      - name: Nome do artifact desta tentativa
+        id: report
+        if: always()
+        run: echo "name=gates-report-${GATE_STAGE}-a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - name: Publicar evidência (artifact)
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: gates-report-${{ inputs.stage }}
+          name: ${{ steps.report.outputs.name }}
           path: gates-report/
           retention-days: 30
       - name: Dados de aprendizado (branch learning-data)

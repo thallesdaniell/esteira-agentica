@@ -72,7 +72,7 @@ function verifyGateReports(reports, { sha, runId, required = REQUIRED_GATES }) {
  * O pacote que o promote vai gravar é o MESMO que o G7 validou e o G10 testou:
  * rendered = package.json do render feito agora (de SOURCE_SHA); recorded =
  * [{ origin, data }] com os package.json dos relatórios deste run (G7:
- * gates-report-release; G10: gates-report-g10). O do G7 é obrigatório.
+ * gates-report-release-a<n>; G10: gates-report-g10-a<n>, n = run_attempt). O do G7 é obrigatório.
  */
 function verifyPackage(rendered, recorded, { sha, required }) {
   if (!Array.isArray(required) || required.length === 0) throw new Error('verifyPackage: required (origem do G7) obrigatório');
