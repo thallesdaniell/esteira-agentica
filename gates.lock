@@ -1,6 +1,6 @@
 {
   "_comment": "Perímetro da máquina dos gates (correção 11, docs/gates.md). Gerado por: node scripts/gates-lock.js write. O digest precisa ser igual à variável de repositório GATES_LOCK_DIGEST, que só o dono grava (gh variable set GATES_LOCK_DIGEST --body <digest>) depois de revisar a mudança na máquina. Nenhum bot grava a variável.",
-  "digest": "sha256:9a4005788c1f615153e20cb1a6b0b4e9a483e105a9630042fd9ddbcb27c4a14b",
+  "digest": "sha256:424edf1b5a9fbc9b1a26ecd738ac65372e647709dd99ce2e3e33287401073ef7",
   "files": {
     ".dockerignore": "100644 sha256:b20b90a01c0b6e70f2da46fdf30b8e082093882f044709561ec198a04abedfd3",
     ".github/CODEOWNERS": "100644 sha256:5af28761310042af26bca77242985bd63043db9524cca19a0958e41cc09aa8c3",
@@ -8,6 +8,7 @@
     ".github/workflows/e2e-cluster.yml": "100644 sha256:bc14df357ff0a1cdaeb30ef38100f900fe2d9569096b427e54d4d38744fddd55",
     ".github/workflows/gates.yml": "100644 sha256:a534dea4b68ae659c974631e476ce5bb8799fb81f12fb6e7b8e513b77f4ab2ad",
     ".github/workflows/loadgen-image.yml": "100644 sha256:b37d4a2bb8ba4377af821041e7638880ed477d07d8e9fe0ab5158e6ea377136d",
+    ".github/workflows/perimeter-guard.yml": "100644 sha256:2b1ec8483c05d99366d0ecb7ddf2fde1a1712b68c18d15720439413e77230c88",
     ".github/workflows/pr.yml": "100644 sha256:1db6beec3ed8684ab818dbece9dac6f8aebaa1de33067b638d74e68d1ce220c3",
     ".github/workflows/release.yml": "100644 sha256:a8c6d83eabf9f455e3d12ee31999552e017a5f4d96b4b98a3798dd5397d3328b",
     ".gitignore": "100644 sha256:17be31cde4c346c590e3aae014c2385bf3ee0cd85859516baba1dc2b14efcf9b",
@@ -106,6 +107,7 @@
     "test/scripts/image-contract.test.js": "100644 sha256:7d0c3fedae63bd44843600435b87879799edefce329aff70f8d73fa7ef6d5601",
     "test/scripts/learning.test.js": "100644 sha256:0aa99dd323ce7f209de644f5aa8521ba09c276ca3ead4afbe4d56cd0ba428ff2",
     "test/scripts/parsers.test.js": "100644 sha256:a8c1bb59639c6a0d6fb30d3a65be45150522e4b3f63db644a60e2ab4ac2d24ee",
+    "test/scripts/perimeter-guard.test.js": "100644 sha256:77327ddb96b4d1bb944dfc3bd174bf1dd25fcb2d0c4adbc754a7525df79ad7f1",
     "test/scripts/perimeter.test.js": "100644 sha256:2b5c5f9712c1825eefb98c2eeac9a262a07dbb021fb57e78c8b5ebd0fb8aec27",
     "test/scripts/promote.test.js": "100644 sha256:28fed3deaf1a3c44c68a4df695b7a659f8eaf9368636b7608a19af2135e9ac46",
     "test/scripts/render.test.js": "100644 sha256:9a19671e4be3bd4fa1570a422c7a0e72d29324f2dbb585d6097c02f691e2ae88",
