@@ -4,15 +4,21 @@
     "project": "sandbox",
     "application": "web",
     "release_key_ids": [
-      "5FD637A1ABDCB542"
+      "997B73D42BED2261"
     ],
     "release_key": {
-      "key_id": "5FD637A1ABDCB542",
-      "fingerprint": "347ADFE7F5E59B522DC673825FD637A1ABDCB542",
+      "key_id": "997B73D42BED2261",
+      "fingerprint": "75BA7F4BF8FDCFF343C9B4C4997B73D42BED2261",
       "public_key_file": "argocd/release-signing-key.asc",
-      "since": "2026-12-18"
+      "since": "2026-12-26"
     },
     "revoked_keys": [
+      {
+        "key_id": "5FD637A1ABDCB542",
+        "fingerprint": "347ADFE7F5E59B522DC673825FD637A1ABDCB542",
+        "revoked_at": "2026-12-26",
+        "reason": "chave privada perdida: o secret RELEASE_GPG_PRIVATE_KEY sumiu do repositório e o promote do run 52019512490 falhou; substituída pela 997B73D42BED2261"
+      },
       {
         "key_id": "8DEEEB6F97019A48",
         "fingerprint": "2B3929E8A4B93D59B0C995758DEEEB6F97019A48",
@@ -75,7 +81,7 @@
           ],
           "signatureKeys": [
             {
-              "keyID": "5FD637A1ABDCB542"
+              "keyID": "997B73D42BED2261"
             }
           ],
           "sourceRepos": [
