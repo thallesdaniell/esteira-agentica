@@ -8,4 +8,4 @@
 # (os eventos ficam no artifact events-pending-*) e o deploy se recusa a publicar.
 # Preencha com o subdomínio da conta (Workers & Pages → visão geral), ex.:
 #   https://esteira-events.minha-conta.workers.dev
-https://esteira-events.<subdominio>.workers.dev
+https://esteira-events.thallesdaniell.workers.dev

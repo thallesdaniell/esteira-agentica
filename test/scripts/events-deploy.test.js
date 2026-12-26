@@ -183,7 +183,7 @@ test('deploy.sh: URL do arquivo diverge da API → ::error:: antes de tocar no D
 });
 
 test('deploy.sh: arquivo ainda placeholder → ::error:: dizendo a linha exata a commitar', () => {
-  const r = setup({ urlFile: fs.readFileSync(path.join(root, 'events/config/events-url.txt'), 'utf8') });
+  const r = setup({ urlFile: '# comentário\nhttps://esteira-events.<subdominio>.workers.dev\n' });
   assert.equal(r.status, 1);
   assert.match(r.out, /::error title=events-deploy::events\/config\/events-url\.txt ainda é placeholder\. Troque a última linha por https:\/\/esteira-events\.conta\.workers\.dev e commite/);
   assert.equal(r.calls.length, 0);

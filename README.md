@@ -274,11 +274,11 @@ subdomínio workers.dev, e o workflow `events-deploy.yml` (script `events/script
    `EVENTS_TOKEN` é o mesmo secret que `gates.yml`, `pr.yml`, `release.yml` e `e2e-cluster.yml`
    usam para enviar eventos, então o valor do Worker e o dos workflows não divergem.
 4. **URL da base no repo** (não é segredo; um único arquivo): a última linha de
-   [`events/config/events-url.txt`](events/config/events-url.txt) vira
-   `https://esteira-events.<subdomínio>.workers.dev` (o `name` do `events/wrangler.toml` + o
-   subdomínio do passo 1), num commit na `main` (no merge deste branch). `gates.yml`, `pr.yml`,
+   [`events/config/events-url.txt`](events/config/events-url.txt) é
+   `https://esteira-events.thallesdaniell.workers.dev` (o `name` do `events/wrangler.toml` + o
+   subdomínio do passo 1); se o subdomínio ou o nome mudar, troque essa linha num commit. `gates.yml`, `pr.yml`,
    `release.yml` e `e2e-cluster.yml` leem a URL desse arquivo (`scripts/events-url.sh`). Enquanto
-   ele tiver o marcador `<subdominio>`, os workflows pulam o envio com `::warning::` sem falhar (os
+   ele tiver um marcador como `<subdominio>`, os workflows pulam o envio com `::warning::` sem falhar (os
    eventos ficam no artifact `events-pending-*`; o backfill do passo 6 recupera o histórico) e o
    deploy se recusa a publicar.
 5. **Deploy pelo Actions**: `gh workflow run events-deploy.yml --repo $R` (ou push na `main` mudando

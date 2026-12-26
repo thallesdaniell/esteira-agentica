@@ -13,7 +13,7 @@ const { spawnSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '../..');
 const script = path.join(root, 'scripts/events-url.sh');
-const repoFile = path.join(root, 'events/config/events-url.txt');
+const PLACEHOLDER = '# comentário\nhttps://esteira-events.<subdominio>.workers.dev\n';
 
 function run(content, args = []) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'events-url-'));
@@ -28,10 +28,12 @@ function run(content, args = []) {
   return { dir, status: r.status, stdout: r.stdout, stderr: r.stderr, ghEnv: fs.readFileSync(ghEnv, 'utf8') };
 }
 
-test('o arquivo versionado ainda é placeholder (preenchido no merge, ver README)', () => {
+test('o arquivo versionado tem a URL do Worker esteira-events em thallesdaniell.workers.dev', () => {
   const r = spawnSync('bash', [script], { encoding: 'utf8' });
-  assert.equal(r.status, 3);
-  assert.match(fs.readFileSync(repoFile, 'utf8'), /^https:\/\/esteira-events\.<subdominio>\.workers\.dev$/m);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, 'https://esteira-events.thallesdaniell.workers.dev\n');
+  const name = fs.readFileSync(path.join(root, 'events/wrangler.toml'), 'utf8').match(/^name = "(.+)"$/m)[1];
+  assert.equal(new URL(r.stdout.trim()).hostname.split('.')[0], name, 'nome do Worker = name do wrangler.toml');
 });
 
 test('events-url.sh: URL preenchida → imprime; --github-env grava EVENTS_URL sem aviso', () => {
@@ -46,7 +48,7 @@ test('events-url.sh: URL preenchida → imprime; --github-env grava EVENTS_URL s
 });
 
 for (const [label, content] of [
-  ['placeholder', fs.readFileSync(repoFile, 'utf8')],
+  ['placeholder', PLACEHOLDER],
   ['arquivo vazio', '# só comentário\n'],
   ['arquivo ausente', null],
 ]) {
@@ -72,7 +74,7 @@ for (const bad of ['http://esteira-events.conta.workers.dev', 'https://', 'estei
 // O que os jobs emissores fazem em sequência: passo da URL, depois o emissor com o ambiente
 // do GITHUB_ENV. Com o placeholder o emissor não tenta enviar (sem rede), avisa e sai 0.
 test('workflow emissor com placeholder: pula o envio com ::warning:: e não falha', () => {
-  const gh = run(fs.readFileSync(repoFile, 'utf8'), ['--github-env']);
+  const gh = run(PLACEHOLDER, ['--github-env']);
   const pending = path.join(gh.dir, 'pending');
   fs.mkdirSync(pending);
   const event = { specversion: '1.0', id: 'x', type: 'pipeline.run.finished' };
