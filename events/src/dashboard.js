@@ -8,8 +8,9 @@
  * (geométrica, OFL) nos títulos e números, servida pelo próprio Worker.
  *
  * Estados nunca só por cor: cada um tem ícone e palavra (Aprovado, Reprovado,
- * Rollback, Aviso). Cores dos estados no gráfico validadas com o validador de
- * paleta do skill dataviz (separação para daltonismo ΔE >= 19); o âmbar de
+ * Rollback, Aviso). No gráfico de gates o aprovado é neutro (contexto) e o
+ * reprovado é o único acento; validador de paleta do skill dataviz: daltonismo
+ * ΔE 11,9, visão normal ΔE 23,8, contraste >= 3:1 sobre a menta; o âmbar de
  * "Aviso" fica abaixo de 3:1 sobre a menta e por isso o gráfico tem legenda,
  * dica ao passar o mouse e tabela. Contrastes do texto conferidos em
  * test/dashboard.test.js.
@@ -45,7 +46,7 @@ export const TOKENS = {
   aviso: '#7a4a00',
   avisoFundo: '#fff4d6',
   // marcas do gráfico de gates (status, não categorias)
-  serieOk: '#002742',
+  serieOk: '#5f8790', // neutro: contexto (3,04:1 sobre a menta)
   serieFalha: '#c62f3a',
   serieAviso: '#e3a21a',
 };
@@ -59,7 +60,7 @@ const BASE = `${FONT_FACE}
 --menta:${T.menta};--meia-noite:${T.meiaNoite};--coral:${T.coral};--fundo:${T.fundo};--superficie:${T.superficie};
 --texto:var(--meia-noite);--texto-suave:${T.textoSuave};--palco-suave:${T.palcoSuave};--borda:${T.borda};--trilho:#e6f3ee;
 --ok-texto:${T.okTexto};--ok-icone:${T.okIcone};--erro:${T.erro};--erro-fundo:${T.erroFundo};--aviso:${T.aviso};--aviso-fundo:${T.avisoFundo};
---serie-ok:${T.serieOk};--serie-falha:${T.serieFalha};--serie-aviso:${T.serieAviso};--grade:rgba(0,39,66,.14);
+--serie-ok:${T.serieOk};--serie-falha:${T.serieFalha};--serie-aviso:${T.serieAviso};--grade:rgba(0,39,66,.14);--interno:rgba(255,255,255,.55);
 --fonte:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
 --fonte-titulo:"Outfit","Avenir Next",Avenir,"Century Gothic",var(--fonte);
 --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
@@ -117,7 +118,7 @@ const STYLE = `${BASE}
 .nivel .barras{display:inline-grid;grid-template-columns:repeat(4,8px);gap:4px}
 .nivel .barras i{display:block;height:8px;border-radius:2px;background:rgba(207,232,225,.22)}
 .nivel .barras i.on{background:var(--menta)}
-.alerta{display:flex;gap:var(--e2);align-items:flex-start;margin:var(--e5) 0 0;padding:var(--e3) var(--e4);border-radius:var(--raio-1);background:rgba(253,110,110,.14);color:var(--coral);font-weight:600;box-shadow:inset 0 0 0 1px rgba(253,110,110,.5)}
+.alerta{display:flex;gap:var(--e2);align-items:flex-start;margin:var(--e5) 0 0;padding:var(--e3) var(--e4);border-radius:var(--raio-1);background:rgba(253,110,110,.1);color:var(--coral);font-weight:600;box-shadow:inset 0 0 0 1px rgba(253,110,110,.35)}
 .nota{margin:var(--e5) 0 0;color:var(--palco-suave);font-size:var(--t14)}
 /* Chips de estado: ícone + palavra, nunca só cor */
 .chip{display:inline-flex;align-items:center;gap:var(--e1);padding:2px 8px 2px 6px;border-radius:999px;font-size:var(--t14);font-weight:700;line-height:1.4;white-space:nowrap;vertical-align:middle}
@@ -126,9 +127,9 @@ const STYLE = `${BASE}
 .chip.ok svg{color:var(--ok-icone)}
 .chip.falha{background:var(--erro-fundo);color:var(--erro)}
 .chip.rollback{background:var(--meia-noite);color:var(--menta)}
-.chip.rollback svg{color:var(--coral)}
+.chip.rollback svg{color:var(--menta)}
 .chip.aviso{background:var(--aviso-fundo);color:var(--aviso)}
-.chip.neutro{background:rgba(255,255,255,.55);color:var(--texto-suave)}
+.chip.neutro{background:var(--interno);color:var(--texto-suave)}
 /* Deploys */
 .tabela{width:100%;border-collapse:collapse;font-size:var(--t14)}
 .tabela th{text-align:left;font-weight:600;color:var(--texto-suave);padding:0 var(--e2) var(--e2);border-bottom:2px solid var(--borda)}
@@ -136,7 +137,7 @@ const STYLE = `${BASE}
 .tabela td.n,.tabela th.n{text-align:right}
 .deploys tbody tr{cursor:pointer}
 .deploys tbody tr:hover{background:rgba(255,255,255,.45)}
-.deploys tbody tr[aria-current=true]{background:var(--superficie);box-shadow:inset 4px 0 0 var(--coral)}
+.deploys tbody tr[aria-current=true]{background:var(--superficie);box-shadow:inset 3px 0 0 var(--meia-noite)}
 .sel{border:0;background:none;padding:0;min-height:var(--alvo);color:var(--texto);font-weight:700;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-color:var(--grade);text-underline-offset:4px;font-variant-numeric:tabular-nums}
 .sel:hover{text-decoration-color:currentColor}
 .versao{font-family:var(--mono);font-size:var(--t14);overflow-wrap:anywhere}
@@ -153,12 +154,12 @@ const STYLE = `${BASE}
 .linha time small{display:block;font-weight:400;color:var(--texto-suave);font-size:var(--t12);line-height:1.2}
 .marco{width:1.5rem;height:1.5rem;border-radius:50%;display:grid;place-items:center;background:var(--superficie);color:var(--texto-suave);box-shadow:0 0 0 2px var(--menta)}
 .marco svg{width:14px;height:14px}
-.marco.ok{color:var(--ok-icone)}.marco.falha{background:var(--erro-fundo);color:var(--erro)}.marco.rollback{background:var(--meia-noite);color:var(--coral)}.marco.aviso{background:var(--aviso-fundo);color:var(--aviso)}
+.marco.ok{color:var(--ok-icone)}.marco.falha{background:var(--erro-fundo);color:var(--erro)}.marco.rollback{background:var(--meia-noite);color:var(--menta)}.marco.aviso{background:var(--aviso-fundo);color:var(--aviso)}
 .ev{min-width:0;overflow-wrap:anywhere}
 .ev .tit{font-weight:700}
 .ev .chip{margin-left:var(--e1)}
 .ev p{margin:var(--e1) 0 0;font-size:var(--t14)}
-.ev code,.falha-item code{font-family:var(--mono);font-size:var(--t12);background:rgba(255,255,255,.6);padding:1px 4px;border-radius:4px}
+.ev code,.falha-item code{font-family:var(--mono);font-size:var(--t12);background:var(--interno);padding:1px 4px;border-radius:4px}
 /* Gates */
 .legenda{display:flex;flex-wrap:wrap;gap:var(--e2) var(--e4);list-style:none;margin:0 0 var(--e3);padding:0;font-size:var(--t14);font-weight:600}
 .legenda li{display:flex;align-items:center;gap:var(--e2)}
@@ -169,7 +170,7 @@ details.numeros summary{cursor:pointer;font-weight:600;min-height:var(--alvo);di
 details.numeros .tabela{margin-top:var(--e2)}
 /* Reprovações */
 .falhas{list-style:none;margin:0;padding:0;display:grid;gap:var(--e2)}
-.falha-item{background:rgba(255,255,255,.6);border-radius:var(--raio-2);padding:var(--e4)}
+.falha-item{background:var(--interno);border-radius:var(--raio-2);padding:var(--e4)}
 .falha-cab{display:flex;flex-wrap:wrap;align-items:center;gap:var(--e1) var(--e3)}
 .falha-cab .gate{font-family:var(--fonte-titulo);font-weight:800;font-size:var(--t18)}
 .falha-cab time{margin-left:auto;font-size:var(--t14);color:var(--texto-suave);font-variant-numeric:tabular-nums}
@@ -202,7 +203,7 @@ details[open]>summary>.seta{transform:rotate(180deg)}
 .amostra-nota{margin:0 0 var(--e4);font-size:var(--t14);color:var(--palco-suave);max-width:60ch}
 .amostra-nota strong{color:var(--menta)}
 /* Reprovações antigas, sem motivo (histórico anterior à base): uma linha recolhível */
-.antigas{margin-top:var(--e2);background:rgba(255,255,255,.35);border-radius:var(--raio-2);padding:0 var(--e4)}
+.antigas{margin-top:var(--e2);background:var(--interno);border-radius:var(--raio-2);padding:0 var(--e4)}
 .antigas summary{cursor:pointer;min-height:var(--alvo);display:flex;align-items:center;gap:var(--e2);font-size:var(--t14);font-weight:600;color:var(--texto-suave);list-style:none;padding:var(--e1) 0}
 .antigas summary::-webkit-details-marker{display:none}
 .antigas summary svg{width:16px;height:16px;flex:none}
