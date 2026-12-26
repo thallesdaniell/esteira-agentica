@@ -116,15 +116,16 @@ export async function gateCounts(db, since) {
 /**
  * Último pipeline.gate.finished de cada gate desde \`since\`, pela hora do fato
  * (data.occurred_at quando existe, senão time); empate: o id maior.
+ * realOnly: ignora os eventos simulados (falha injetada, simulated: true).
  */
-export async function lastGateRuns(db, since) {
+export async function lastGateRuns(db, since, { realOnly = false } = {}) {
   const { results } = await db
     .prepare(
       `SELECT event FROM (
          SELECT event, ROW_NUMBER() OVER (
            PARTITION BY json_extract(event, '$.data.gate')
            ORDER BY COALESCE(json_extract(event, '$.data.occurred_at'), time) DESC, id DESC) AS rn
-         FROM events WHERE type = 'pipeline.gate.finished' AND time >= ?1)
+         FROM events WHERE type = 'pipeline.gate.finished' AND time >= ?1${realOnly ? " AND json_extract(event, '$.simulated') IS NOT 1" : ''})
        WHERE rn = 1`,
     )
     .bind(since)

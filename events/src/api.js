@@ -155,11 +155,26 @@ export async function gatesApi(db, days, now = new Date()) {
   // destaque só para as reprovações com motivo; as antigas (histórico sem motivo) viram uma linha recolhível
   const failures = all.filter((f) => f.has_reason).slice(0, 20);
   const old = all.filter((f) => !f.has_reason);
-  // aditivo: último estado de cada gate conhecido (os campos acima não mudam)
-  const lastByGate = new Map((await lastGateRuns(db, since)).map((e) => [e.data.gate, e]));
-  const ids = [...KNOWN_GATES, ...[...lastByGate.keys()].filter((g) => !KNOWN_GATES.includes(g)).sort((a, b) => order(a) - order(b))];
-  const last = ids.map((gate) => {
-    const e = lastByGate.get(gate);
+  // aditivo: último estado de cada gate conhecido (os campos acima não mudam).
+  // last: o último evento, real ou simulado; last_real: o último evento real (sem os simulados).
+  const last = lastStates(await lastGateRuns(db, since), order);
+  const last_real = lastStates(await lastGateRuns(db, since, { realOnly: true }), order);
+  return { days, gates, failures, failures_without_reason: { count: old.length, items: old.slice(0, 50) }, last, last_real };
+}
+
+/**
+ * Os 13 gates da esteira (catálogo em docs/gates.md da main): a grade de saúde mostra todos, com ou
+ * sem execução. O G10 (prova de comportamento do G9) ainda não emite pipeline.gate.finished: o
+ * schema só aceita G1-G9 e W1-W3 e o emissor não lê o relatório dele; aparece com ran: false.
+ */
+export const KNOWN_GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'W1', 'W2', 'W3'];
+
+/** Um item por gate conhecido (mais os desconhecidos que apareçam), a partir do último evento de cada um. */
+function lastStates(events, order) {
+  const byGate = new Map(events.map((e) => [e.data.gate, e]));
+  const ids = [...KNOWN_GATES, ...[...byGate.keys()].filter((g) => !KNOWN_GATES.includes(g)).sort((a, b) => order(a) - order(b))];
+  return ids.map((gate) => {
+    const e = byGate.get(gate);
     if (!e) return { gate, ran: false, status: null, at: null, time: null, stage: null, reason: null, has_reason: false, run_url: null, runid: null, pr: null, simulated: false };
     const reason = hasReason(e);
     return {
@@ -178,11 +193,7 @@ export async function gatesApi(db, days, now = new Date()) {
       simulated: e.simulated === true,
     };
   });
-  return { days, gates, failures, failures_without_reason: { count: old.length, items: old.slice(0, 50) }, last };
 }
-
-/** Os 12 gates da esteira (docs/gates.md): a grade de saúde mostra todos, com ou sem execução. */
-export const KNOWN_GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'W1', 'W2', 'W3'];
 
 function httpsUrl(u) {
   try {

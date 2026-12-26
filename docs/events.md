@@ -411,7 +411,7 @@ reservado basta acrescentar o tipo e o `$defs` dele no schema (sem subir `schema
 | `POST /hooks/argo-rollouts` | Bearer | corpo do template de [`cluster/rollouts-notifications.yaml`](../cluster/rollouts-notifications.yaml); vira `deploy.canary.step` (step-completed de análise, analysis-run-failed/error) ou `deploy.rollback` (rollout-aborted). Mesmas respostas do `/events` |
 | `GET /`, `GET /api/dora\|deploys\|deploys/<deployid>\|gates\|ai\|meta?days=7\|30\|90` | sessão (senha) ou Cloudflare Access; a API também aceita o Bearer (dora.js no CI) | dashboard e dados |
 | `GET /api/deploys/<deployid>/deliveries` | idem | canal da 1ª cópia de cada evento e as repetições (`duplicate`/`conflict`, com canal); usado por `scripts/verify-events.js` |
-| `GET /api/gates?days=` | idem | contagens por gate (`gates`), reprovações com motivo (`failures`), antigas sem motivo (`failures_without_reason`) e, aditivo, o último estado de cada gate (`last`, [abaixo](#apigates-último-estado-de-cada-gate)) |
+| `GET /api/gates?days=` | idem | contagens por gate (`gates`), reprovações com motivo (`failures`), antigas sem motivo (`failures_without_reason`) e, aditivos, o último estado de cada gate (`last`, real ou simulado) e o último estado real (`last_real`) ([abaixo](#apigates-último-estado-de-cada-gate)) |
 | `GET /login`, `POST /login`, `POST /logout` | – | modo senha: 5 erros do mesmo IP (ou 50 no total) em 15 min bloqueiam o login com `429` + `Retry-After` |
 | `GET /healthz` | nenhuma | |
 | `GET /fonts/geist-latin.woff2`, `GET /fonts/geist-mono-latin.woff2` | nenhuma | fontes do dashboard (Geist e Geist Mono, SIL OFL 1.1, [`events/src/fonts/`](../events/src/fonts)), servidas pelo Worker com cache longo; o CSP só aceita fonte e script de `self` |
@@ -463,10 +463,24 @@ base)"); em destaque só as reprovações com motivo (`/api/gates`: `failures` e
 
 ### `/api/gates`: último estado de cada gate
 
-Campo aditivo `last`: os campos `days`, `gates`, `failures` e `failures_without_reason` não mudam.
-Um item por gate da esteira, sempre os 12 na ordem G1 a G9, W1 a W3 (um gate fora da lista que
-apareça nos eventos entra no fim), derivado do último `pipeline.gate.finished` de cada gate na
-janela `?days=`, pela hora do fato (`data.occurred_at` quando existe, senão `time`; empate pelo id).
+Campos aditivos `last` e `last_real`: os campos `days`, `gates`, `failures` e
+`failures_without_reason` não mudam. Cada um tem um item por gate da esteira, sempre os 13 do
+catálogo na ordem G1 a G10, W1 a W3 (um gate fora da lista que apareça nos eventos entra no fim),
+derivado do último `pipeline.gate.finished` de cada gate na janela `?days=`, pela hora do fato
+(`data.occurred_at` quando existe, senão `time`; empate pelo id).
+
+- `last`: o último evento do gate, real ou simulado (`simulated: true` quando foi falha injetada,
+  cenário `incident`, `FAULT_RATE`).
+- `last_real`: o último evento **real** do gate, ignorando os simulados; mesmo formato. Se o gate só
+  teve eventos simulados na janela, vem com `ran: false`. Quando o último evento já é real, os dois
+  itens são iguais.
+
+O G10 (prova de comportamento do G9, que roda no release da `main`) entra na lista mas ainda vem
+sempre com `ran: false`: esta branch é anterior ao G10, o schema só aceita `G1`-`G9` e `W1`-`W3`
+(`data.gate`), o emissor do release (`scripts/emit-event.js gates`) só lê `gates-report-release` e
+`gates-report-image` (o G10 grava `gates-report-g10`) e o learning-data não tem linhas dele. Para ele
+aparecer com estado, falta, depois de juntar com a `main`: aceitar `G10` no schema e no backfill e
+emitir também o relatório `gates-report-g10`.
 
 | Campo | Valor |
 |---|---|
@@ -480,8 +494,9 @@ janela `?days=`, pela hora do fato (`data.occurred_at` quando existe, senão `ti
 | `runid`, `pr`, `simulated` | do evento |
 
 Nada novo é gravado: motivo e link são os mesmos dados que `failures` já devolve. O dashboard usa
-`last` na grade "Saúde dos gates" (estado, hora, link do run no nome do gate, motivo no título e na
-tabela "Ver números em tabela").
+`last_real` na grade "Saúde dos gates" (estado, hora, link do run no nome do gate, motivo no título e
+na tabela "Ver números em tabela") e conta só os reais no resumo "N de M aprovados"; quando o último
+evento (`last`) foi simulado, a célula mostra o selo Simulado em neutro ao lado do último estado real.
 
 O backfill também marca `simulated: true` nos deploys de incidente e põe `occurred_at` no G9 reprovado
 (acima). Esses campos mudam o corpo de eventos do histórico em relação à versão anterior do backfill:

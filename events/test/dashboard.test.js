@@ -82,9 +82,8 @@ describe('dashboard: visual e acessibilidade', () => {
     const ordem = [...DASHBOARD_HTML.matchAll(/<section class="cartao [^"]*\bc-([a-z]+)\b/g)].map((m) => m[1]);
     expect(ordem).toEqual(['dora', 'tl', 'barras', 'falhas', 'gates', 'antigas', 'deploys', 'ia']);
     expect(APP_JS).toContain('Atualizado às ');
-    // a grade de saúde tem os 12 gates reais e nenhum G10
-    expect(APP_JS).toContain("var GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'W1', 'W2', 'W3'];");
-    expect(APP_JS).not.toContain('G10');
+    // a grade de saúde tem os 13 gates do catálogo (G1 a G10, W1 a W3)
+    expect(APP_JS).toContain("var GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'W1', 'W2', 'W3'];");
     // motivo completo: nada de cortar o texto do motivo
     expect(DASHBOARD_HTML).not.toContain('line-clamp');
     expect(DASHBOARD_HTML).not.toMatch(/\.motivo\{[^}]*overflow:hidden/);

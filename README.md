@@ -213,7 +213,7 @@ deploys reais sem falha e a lista das quatro métricas com a base de comparaçã
 7/30/90), último incidente (linha do tempo em ordem causal: gates, canary, rollback, fim), deploys
 por dia nos últimos 14 dias (barras em SVG contadas no navegador a partir dos deploys que a API já
 devolve; hoje com moldura, falha real em vermelho, simulado em laranja), reprovações recentes com
-motivo, saúde dos 12 gates (G1 a G9, W1 a W3, com o último estado de cada um), reprovações antigas agrupadas, deploys e
+motivo, saúde dos 13 gates (G1 a G10, W1 a W3, com o último estado real de cada um; simulados à parte), reprovações antigas agrupadas, deploys e
 recomendações da IA. No celular, uma coluna nessa ordem, com Deploys e IA recolhidos.
 
 O que vem do marco 2 e continua valendo:
