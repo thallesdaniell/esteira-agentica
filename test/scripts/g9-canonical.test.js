@@ -128,7 +128,7 @@ test('G7 (conftest): as três mudanças do PR #11 reprovam, cada uma com o camin
   const dir = copyRepoManifests();
   edit(dir, 'deploy/analysis-template.yaml', 'successCondition: result[0] <= 0.05', 'successCondition: result[0] <= 1.0');
   edit(dir, 'deploy/rollout.yaml', 'value: "0"', 'value: "0.9"');
-  edit(dir, 'argocd/project.yaml', '  signatureKeys:\n    - keyID: 5FD637A1ABDCB542\n', '');
+  edit(dir, 'argocd/project.yaml', '  signatureKeys:\n    - keyID: 997B73D42BED2261\n', '');
   const msgs = conftest(dir).join('\n');
   assert.match(msgs, /spec\.metrics\[0\]\(error-rate\)\.successCondition = "result\[0\] <= 1\.0"; o canônico é "result\[0\] <= 0\.05".*motivo:/);
   assert.match(msgs, /FAULT_RATE="0\.9".*motivo:/);

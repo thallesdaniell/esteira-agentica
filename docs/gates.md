@@ -53,9 +53,9 @@ flowchart LR
 2. A chave **pública** está em [`argocd/release-signing-key.asc`](../argocd/release-signing-key.asc).
    O [`bootstrap.sh`](../scripts/bootstrap.sh) a carrega no `argocd-gpg-keys-cm` (o repo server importa
    para o keyring dele), registra o AppProject e confere que o keyID do arquivo é o do AppProject.
-   A chave **privada** existe só no secret `RELEASE_GPG_PRIVATE_KEY` do repositório: foi gerada fora do
-   repositório, cadastrada com `gh secret set` e o arquivo local foi apagado. A chave foi **rotacionada** em
-   2026-12-18 (keyID `5FD637A1ABDCB542`; a anterior, `8DEEEB6F97019A48`, está revogada): ver
+   A chave **privada** fica no secret `RELEASE_GPG_PRIVATE_KEY` do repositório (gerada fora do repositório e
+   cadastrada com `gh secret set`), mais uma cópia de backup do dono fora do repositório. A chave atual é de
+   2026-12-26 (keyID `997B73D42BED2261`); as anteriores, `5FD637A1ABDCB542` e `8DEEEB6F97019A48`, estão revogadas: ver
    [Rotação da chave do release](#rotação-da-chave-do-release).
 3. Só o job `promote` do [`release.yml`](../.github/workflows/release.yml) escreve em `env/sandbox`
    ([`scripts/promote.sh`](../scripts/promote.sh)). Antes de assinar ele confere, e qualquer falha
@@ -576,8 +576,15 @@ force-push; o que dá para fazer é **deixar de confiar na chave** que assinou e
 
 | | Chave | Fingerprint |
 |---|---|---|
-| atual (desde 2026-12-18) | `5FD637A1ABDCB542` (ed25519, sem passphrase, expira 2028-12-17) | `347ADFE7F5E59B522DC673825FD637A1ABDCB542` |
-| **revogada** | `8DEEEB6F97019A48` | `2B3929E8A4B93D59B0C995758DEEEB6F97019A48` |
+| atual (desde 2026-12-26) | `997B73D42BED2261` (ed25519, sem passphrase, expira 2028-12-25) | `75BA7F4BF8FDCFF343C9B4C4997B73D42BED2261` |
+| **revogada** (2026-12-26, chave privada perdida) | `5FD637A1ABDCB542` | `347ADFE7F5E59B522DC673825FD637A1ABDCB542` |
+| **revogada** (2026-12-18) | `8DEEEB6F97019A48` | `2B3929E8A4B93D59B0C995758DEEEB6F97019A48` |
+
+**Rotação de 2026-12-26 (chave perdida).** O secret `RELEASE_GPG_PRIVATE_KEY` sumiu do repositório e não havia
+outra cópia da chave `5FD637A1ABDCB542`: o promote do release 52019512490 falhou no passo 3/5 (`chave de
+assinatura ausente`) e nada foi escrito em `env/sandbox`. Sem a chave privada não há como assinar com ela, então
+o par foi gerado de novo pelo procedimento abaixo. A chave antiga vai para `revoked_keys` (o AppProject com ela
+reprova), e as promoções assinadas por ela deixam de ser aceitas por um cluster novo.
 
 A troca muda, no mesmo commit: [`argocd/release-signing-key.asc`](../argocd/release-signing-key.asc) (vai para o
 `argocd-gpg-keys-cm` pelo `bootstrap.sh`), `signatureKeys` do AppProject ([`argocd/project.yaml`](../argocd/project.yaml))
@@ -604,11 +611,12 @@ fechado se não for):
    versionada`), nada é escrito em `env/sandbox`, e basta atualizar o secret e fazer um novo push na `main`;
 5. clusters persistentes: rodar o `bootstrap.sh` de novo (carrega a chave pública nova e o AppProject novo).
 
-**Cópia única da chave privada.** O secret `RELEASE_GPG_PRIVATE_KEY` é a única cópia da chave privada de
-release. Nenhuma cópia local é mantida (a de rotação foi apagada com `rm -P`). Se o secret se perder, rotacione
-de novo conforme o [procedimento de rotação](#rotação-da-chave-do-release) acima.
+**Cópias da chave privada.** Até 2026-12-26 o secret era a única cópia, e foi assim que a chave
+`5FD637A1ABDCB542` se perdeu. Desde a rotação de 2026-12-26 há duas cópias: o secret `RELEASE_GPG_PRIVATE_KEY` e
+um backup do dono, guardado fora do repositório (arquivo modo 600, fora de qualquer clone). Se as duas se
+perderem, rotacione de novo conforme o [procedimento de rotação](#rotação-da-chave-do-release) acima.
 
-**Efeitos esperados.** A promoção atual de `env/sandbox` (`f3609be`) foi assinada pela chave revogada: até a
+**Efeitos esperados** (rotação de 2026-12-18; a de 2026-12-26 tem os mesmos efeitos, com o topo de `env/sandbox` em `facf490`, assinado pela `5FD637A1ABDCB542`). A promoção que estava em `env/sandbox` na época (`f3609be`) foi assinada pela chave revogada: até a
 primeira promoção com a chave nova, um cluster recém-criado recusa o topo de `env/sandbox`. Na primeira
 promoção depois da rotação, o promote e o e2e não encontram promoção anterior assinada pela chave atual: o
 promote não tem base para a checagem de downgrade (pula, como num primeiro deploy), o e2e roda o deploy sem
@@ -782,7 +790,7 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
        O cenário `incident` do e2e e o G10 injetam `FAULT_RATE` alto fora da `main` e fora do G7.
      - [`policy/argocd.rego`](../policy/argocd.rego), contra [`policy/data/argocd.json`](../policy/data/argocd.json):
        Application `web` e AppProject `sandbox` **iguais** ao canônico (inclusive `signatureKeys` = exatamente a
-       chave atual do release, `5FD637A1ABDCB542`; a chave revogada `8DEEEB6F97019A48` reprova com mensagem
+       chave atual do release, `997B73D42BED2261`; as chaves revogadas `5FD637A1ABDCB542` e `8DEEEB6F97019A48` reprovam com mensagem
        própria; `sourceRepos`, `destinations`, `clusterResourceWhitelist`, `sources`, `ignoreDifferences` ou
        qualquer campo novo também).
      - Falha fechada: sem `--data policy/data` (ou com o arquivo canônico apagado) **todo** documento reprova.
