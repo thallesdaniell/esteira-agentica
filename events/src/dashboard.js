@@ -118,11 +118,12 @@ const STYLE = `${BASE}
 .nivel .barras{display:inline-grid;grid-template-columns:repeat(4,8px);gap:4px}
 .nivel .barras i{display:block;height:8px;border-radius:2px;background:rgba(207,232,225,.22)}
 .nivel .barras i.on{background:var(--menta)}
-.alerta{display:flex;gap:var(--e2);align-items:flex-start;margin:var(--e5) 0 0;padding:var(--e3) var(--e4);border-radius:var(--raio-1);background:rgba(253,110,110,.1);color:var(--coral);font-weight:600;box-shadow:inset 0 0 0 1px rgba(253,110,110,.35)}
+.alerta{display:flex;gap:var(--e2);align-items:center;margin:var(--e5) 0 0;padding:var(--e3) var(--e4);border-radius:var(--raio-1);background:rgba(253,110,110,.1);color:var(--coral);font-weight:600;box-shadow:inset 0 0 0 1px rgba(253,110,110,.35)}
+.alerta svg{width:16px;height:16px;flex:none}
 .nota{margin:var(--e5) 0 0;color:var(--palco-suave);font-size:var(--t14)}
 /* Chips de estado: ícone + palavra, nunca só cor */
 .chip{display:inline-flex;align-items:center;gap:var(--e1);padding:2px 8px 2px 6px;border-radius:999px;font-size:var(--t14);font-weight:700;line-height:1.4;white-space:nowrap;vertical-align:middle}
-.chip svg{width:14px;height:14px;flex:none}
+.chip svg{width:16px;height:16px;flex:none}
 .chip.ok{background:var(--superficie);color:var(--ok-texto)}
 .chip.ok svg{color:var(--ok-icone)}
 .chip.falha{background:var(--erro-fundo);color:var(--erro)}
@@ -153,7 +154,7 @@ const STYLE = `${BASE}
 .linha time{font-variant-numeric:tabular-nums;font-size:var(--t14);font-weight:700;text-align:right;line-height:1.5rem}
 .linha time small{display:block;font-weight:400;color:var(--texto-suave);font-size:var(--t12);line-height:1.2}
 .marco{width:1.5rem;height:1.5rem;border-radius:50%;display:grid;place-items:center;background:var(--superficie);color:var(--texto-suave);box-shadow:0 0 0 2px var(--menta)}
-.marco svg{width:14px;height:14px}
+.marco svg{width:16px;height:16px}
 .marco.ok{color:var(--ok-icone)}.marco.falha{background:var(--erro-fundo);color:var(--erro)}.marco.rollback{background:var(--meia-noite);color:var(--menta)}.marco.aviso{background:var(--aviso-fundo);color:var(--aviso)}
 .ev{min-width:0;overflow-wrap:anywhere}
 .ev .tit{font-weight:700}
@@ -192,13 +193,13 @@ details.secao>summary::-webkit-details-marker{display:none}
 details.secao>summary h2{font-size:var(--t24)}
 details.secao:not([open])>summary{margin-bottom:calc(-1 * var(--e1))}
 .resumo{margin-left:auto;font-size:var(--t14);font-weight:600;color:var(--texto-suave);text-align:right;font-variant-numeric:tabular-nums}
-.seta{width:22px;height:22px;flex:none;color:var(--meia-noite)}
+.seta{width:20px;height:20px;flex:none;color:var(--meia-noite)}
 details[open]>summary>.seta{transform:rotate(180deg)}
 /* Simulado: falha injetada de propósito; não é estado de status, por isso contorno tracejado */
 .chip.simulado{background:transparent;color:var(--meia-noite);border:1.5px dashed var(--meia-noite);padding:1px 8px 1px 6px}
 .palco .chip.simulado{color:var(--menta);border-color:var(--menta)}
 .nivel.amostra{color:var(--palco-suave);font-weight:600}
-.nivel.amostra svg{width:14px;height:14px;flex:none}
+.nivel.amostra svg{width:16px;height:16px;flex:none}
 .sim-det{display:flex;flex-wrap:wrap;align-items:center;gap:var(--e1) var(--e2);margin-top:var(--e2);font-size:var(--t14);color:var(--palco-suave)}
 .amostra-nota{margin:0 0 var(--e4);font-size:var(--t14);color:var(--palco-suave);max-width:60ch}
 .amostra-nota strong{color:var(--menta)}
@@ -207,7 +208,7 @@ details[open]>summary>.seta{transform:rotate(180deg)}
 .antigas summary{cursor:pointer;min-height:var(--alvo);display:flex;align-items:center;gap:var(--e2);font-size:var(--t14);font-weight:600;color:var(--texto-suave);list-style:none;padding:var(--e1) 0}
 .antigas summary::-webkit-details-marker{display:none}
 .antigas summary svg{width:16px;height:16px;flex:none}
-.antigas summary .seta{width:18px;height:18px;margin-left:auto}
+.antigas summary .seta{width:20px;height:20px;margin-left:auto}
 .antigas ul{list-style:none;margin:0 0 var(--e3);padding:0;font-size:var(--t14)}
 .antigas li{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--e1) var(--e3);padding:var(--e2) 0;border-top:1px solid var(--grade)}
 .antigas li .gate{font-weight:800;font-family:var(--fonte-titulo)}
@@ -327,7 +328,7 @@ export const APP_JS = `'use strict';
   function icon(kind) {
     var s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('aria-hidden', 'true'); s.setAttribute('focusable', 'false');
     var p = document.createElementNS(NS, 'path'); p.setAttribute('d', PATHS[kind] || PATHS.neutro); p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor');
-    p.setAttribute('stroke-width', '2.2'); p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round'); s.appendChild(p); return s;
+    p.setAttribute('stroke-width', '2'); p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round'); s.appendChild(p); return s;
   }
   // Estado -> [classe, palavra]. A palavra sempre aparece: cor e ícone só reforçam.
   function deployState(result, rollback) {

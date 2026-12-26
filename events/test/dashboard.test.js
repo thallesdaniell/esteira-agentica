@@ -70,6 +70,11 @@ describe('dashboard: visual e acessibilidade', () => {
     expect(APP_JS).not.toMatch(/timeline\.slice\(\)\.sort/);
   });
 
+  it('ícone do aviso de incidente com tamanho fixo (não estica até a largura da coluna)', () => {
+    expect(DASHBOARD_HTML).toMatch(/\.alerta svg\{width:16px;height:16px;flex:none\}/);
+    for (const sel of ['.chip svg', '.marco svg']) expect(DASHBOARD_HTML).toContain(sel + '{width:16px;height:16px');
+  });
+
   it('chip Simulado: contraste AA no cartão e no cartão DORA', () => {
     expect(contrast(T.meiaNoite, T.menta)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(T.menta, T.meiaNoite)).toBeGreaterThanOrEqual(4.5);
