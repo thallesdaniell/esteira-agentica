@@ -411,6 +411,7 @@ reservado basta acrescentar o tipo e o `$defs` dele no schema (sem subir `schema
 | `POST /hooks/argo-rollouts` | Bearer | corpo do template de [`cluster/rollouts-notifications.yaml`](../cluster/rollouts-notifications.yaml); vira `deploy.canary.step` (step-completed de análise, analysis-run-failed/error) ou `deploy.rollback` (rollout-aborted). Mesmas respostas do `/events` |
 | `GET /`, `GET /api/dora\|deploys\|deploys/<deployid>\|gates\|ai\|meta?days=7\|30\|90` | sessão (senha) ou Cloudflare Access; a API também aceita o Bearer (dora.js no CI) | dashboard e dados |
 | `GET /api/deploys/<deployid>/deliveries` | idem | canal da 1ª cópia de cada evento e as repetições (`duplicate`/`conflict`, com canal); usado por `scripts/verify-events.js` |
+| `GET /api/gates?days=` | idem | contagens por gate (`gates`), reprovações com motivo (`failures`), antigas sem motivo (`failures_without_reason`) e, aditivo, o último estado de cada gate (`last`, [abaixo](#apigates-último-estado-de-cada-gate)) |
 | `GET /login`, `POST /login`, `POST /logout` | – | modo senha: 5 erros do mesmo IP (ou 50 no total) em 15 min bloqueiam o login com `429` + `Retry-After` |
 | `GET /healthz` | nenhuma | |
 | `GET /fonts/geist-latin.woff2`, `GET /fonts/geist-mono-latin.woff2` | nenhuma | fontes do dashboard (Geist e Geist Mono, SIL OFL 1.1, [`events/src/fonts/`](../events/src/fonts)), servidas pelo Worker com cache longo; o CSP só aceita fonte e script de `self` |
@@ -459,6 +460,28 @@ reimportação. O learning-data não guardou o texto dos achados, só a assinatu
 o `reason` desses gates diz isso e aponta a evidência. No dashboard essas reprovações antigas sem motivo
 ficam numa linha só, recolhível ("N reprovações antigas sem motivo registrado (histórico anterior à
 base)"); em destaque só as reprovações com motivo (`/api/gates`: `failures` e `failures_without_reason`).
+
+### `/api/gates`: último estado de cada gate
+
+Campo aditivo `last`: os campos `days`, `gates`, `failures` e `failures_without_reason` não mudam.
+Um item por gate da esteira, sempre os 12 na ordem G1 a G9, W1 a W3 (um gate fora da lista que
+apareça nos eventos entra no fim), derivado do último `pipeline.gate.finished` de cada gate na
+janela `?days=`, pela hora do fato (`data.occurred_at` quando existe, senão `time`; empate pelo id).
+
+| Campo | Valor |
+|---|---|
+| `gate` | `G1`…`G9`, `W1`…`W3` |
+| `ran` | `false` quando o gate não rodou na janela; aí os outros campos são `null` (`has_reason` e `simulated` ficam `false`) |
+| `status` | `pass`, `fail`, `warn` ou `skip` do último evento |
+| `at` / `time` | hora do fato / hora do evento gravado (ISO 8601) |
+| `stage` | `pr`, `release` ou `deploy` |
+| `reason` | o `data.reason` gravado, só quando há motivo registrado (`has_reason`); no histórico do backfill, que só guardou a assinatura do erro, fica `null` |
+| `run_url` | `data.evidence_url` (ou `data.log_url`) gravado, só se for `https`; senão `null` |
+| `runid`, `pr`, `simulated` | do evento |
+
+Nada novo é gravado: motivo e link são os mesmos dados que `failures` já devolve. O dashboard usa
+`last` na grade "Saúde dos gates" (estado, hora, link do run no nome do gate, motivo no título e na
+tabela "Ver números em tabela").
 
 O backfill também marca `simulated: true` nos deploys de incidente e põe `occurred_at` no G9 reprovado
 (acima). Esses campos mudam o corpo de eventos do histórico em relação à versão anterior do backfill:

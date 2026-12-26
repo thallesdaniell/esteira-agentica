@@ -1,7 +1,7 @@
 /** API de leitura do dashboard (GET /api/...). Todas exigem autenticação (ver auth.js). */
 import { computeDoraFromEvents } from './lib/dora.js';
 import { causalCompare, occurredAt } from './lib/events.js';
-import { conflictCount, deliveries, deployEvents, eventsByPrefix, eventsByTypes, gateCounts, gatesFor, lastGateFailures, meta } from './store.js';
+import { conflictCount, deliveries, deployEvents, eventsByPrefix, eventsByTypes, gateCounts, gatesFor, lastGateFailures, lastGateRuns, meta } from './store.js';
 
 const DEPLOY_TYPES = ['deploy.started', 'deploy.canary.step', 'deploy.canary.measured', 'deploy.rollback', 'deploy.finished'];
 export const PERIODS = [7, 30, 90];
@@ -155,7 +155,42 @@ export async function gatesApi(db, days, now = new Date()) {
   // destaque só para as reprovações com motivo; as antigas (histórico sem motivo) viram uma linha recolhível
   const failures = all.filter((f) => f.has_reason).slice(0, 20);
   const old = all.filter((f) => !f.has_reason);
-  return { days, gates, failures, failures_without_reason: { count: old.length, items: old.slice(0, 50) } };
+  // aditivo: último estado de cada gate conhecido (os campos acima não mudam)
+  const lastByGate = new Map((await lastGateRuns(db, since)).map((e) => [e.data.gate, e]));
+  const ids = [...KNOWN_GATES, ...[...lastByGate.keys()].filter((g) => !KNOWN_GATES.includes(g)).sort((a, b) => order(a) - order(b))];
+  const last = ids.map((gate) => {
+    const e = lastByGate.get(gate);
+    if (!e) return { gate, ran: false, status: null, at: null, time: null, stage: null, reason: null, has_reason: false, run_url: null, runid: null, pr: null, simulated: false };
+    const reason = hasReason(e);
+    return {
+      gate,
+      ran: true,
+      status: e.data.status,
+      at: new Date(occurredAt(e)).toISOString(),
+      time: e.time,
+      stage: e.data.stage || null,
+      // motivo só quando foi registrado (o backfill guardou só a assinatura do erro)
+      reason: reason ? e.data.reason : null,
+      has_reason: reason,
+      run_url: httpsUrl(e.data.evidence_url || e.data.log_url),
+      runid: e.runid || null,
+      pr: e.pr || null,
+      simulated: e.simulated === true,
+    };
+  });
+  return { days, gates, failures, failures_without_reason: { count: old.length, items: old.slice(0, 50) }, last };
+}
+
+/** Os 12 gates da esteira (docs/gates.md): a grade de saúde mostra todos, com ou sem execução. */
+export const KNOWN_GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'W1', 'W2', 'W3'];
+
+function httpsUrl(u) {
+  try {
+    const x = new URL(u);
+    return x.protocol === 'https:' ? x.href : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

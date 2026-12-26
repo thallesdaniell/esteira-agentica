@@ -113,6 +113,25 @@ export async function gateCounts(db, since) {
   return results;
 }
 
+/**
+ * Último pipeline.gate.finished de cada gate desde \`since\`, pela hora do fato
+ * (data.occurred_at quando existe, senão time); empate: o id maior.
+ */
+export async function lastGateRuns(db, since) {
+  const { results } = await db
+    .prepare(
+      `SELECT event FROM (
+         SELECT event, ROW_NUMBER() OVER (
+           PARTITION BY json_extract(event, '$.data.gate')
+           ORDER BY COALESCE(json_extract(event, '$.data.occurred_at'), time) DESC, id DESC) AS rn
+         FROM events WHERE type = 'pipeline.gate.finished' AND time >= ?1)
+       WHERE rn = 1`,
+    )
+    .bind(since)
+    .all();
+  return parse(results);
+}
+
 export async function lastGateFailures(db, since, limit = 20) {
   const { results } = await db
     .prepare(

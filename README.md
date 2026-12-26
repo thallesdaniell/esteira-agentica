@@ -203,7 +203,8 @@ backfill e portabilidade: [docs/events.md](docs/events.md). Código: [`events/`]
 <sub>Em `wrangler dev --local` só com o backfill real do learning-data/GitHub Deployments (1.076
 eventos, sem os eventos de exemplo). Celular: [360 px](docs/img/dashboard-2027-mobile-360.png),
 [390 px](docs/img/dashboard-2027-mobile-390.png); [estado vazio](docs/img/dashboard-2027-vazio.png)
-e [falha recente com incidente aberto](docs/img/dashboard-2027-falha-recente.png).</sub>
+e [falha recente com incidente aberto](docs/img/dashboard-2027-falha-recente.png); saúde dos gates com o
+último estado de cada um ([desktop](docs/img/dashboard-2027-gates.png), [390 px](docs/img/dashboard-2027-gates-mobile-390.png)).</sub>
 
 A tela abre com a manchete do estado em palavras ("Esteira saudável. 39 de 41 deploys passaram.") e
 três números de apoio (lead time, MTTR, último deploy). Embaixo, uma grade de cartões, cada um com
@@ -212,7 +213,7 @@ deploys reais sem falha e a lista das quatro métricas com a base de comparaçã
 7/30/90), último incidente (linha do tempo em ordem causal: gates, canary, rollback, fim), deploys
 por dia nos últimos 14 dias (barras em SVG contadas no navegador a partir dos deploys que a API já
 devolve; hoje com moldura, falha real em vermelho, simulado em laranja), reprovações recentes com
-motivo, saúde dos 12 gates (G1 a G9, W1 a W3), reprovações antigas agrupadas, deploys e
+motivo, saúde dos 12 gates (G1 a G9, W1 a W3, com o último estado de cada um), reprovações antigas agrupadas, deploys e
 recomendações da IA. No celular, uma coluna nessa ordem, com Deploys e IA recolhidos.
 
 O que vem do marco 2 e continua valendo:

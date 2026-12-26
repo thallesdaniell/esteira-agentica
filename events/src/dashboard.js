@@ -246,16 +246,20 @@ code{font-family:var(--fonte-mono);font-size:var(--t12);background:var(--cor-sup
 .falha-meta{display:flex;flex-wrap:wrap;gap:var(--e1) var(--e4);margin:0;font-size:var(--t12);color:var(--cor-texto-2)}
 .mais{align-self:flex-start;border:1px solid var(--cor-linha);background:transparent;border-radius:var(--raio-pilula);padding:0 var(--e4);min-height:var(--alvo);font-size:var(--t13);font-weight:var(--peso-medio);cursor:pointer}
 .mais:hover{background:var(--cor-superficie-2)}
-/* Saúde dos gates: G1 a G9 e W1 a W3, último estado do período */
+/* Saúde dos gates: G1 a G9 e W1 a W3, último estado de cada um no período */
 .saude{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--e2);margin:0;padding:0;list-style:none}
 .celula{display:flex;flex-direction:column;gap:var(--e05);min-width:0;padding:var(--e2) var(--e3);border:1px solid var(--cor-linha-suave);border-radius:var(--raio-interno)}
-.celula b{font-family:var(--fonte-mono);font-size:var(--t13);font-weight:var(--peso-medio)}
+.celula b,.celula a{font-family:var(--fonte-mono);font-size:var(--t13);font-weight:var(--peso-medio)}
+.celula a{align-self:flex-start}
 .celula .est{display:flex;align-items:center;gap:var(--e1);font-size:var(--t12);color:var(--cor-texto-2);white-space:nowrap}
 .celula .est svg{width:var(--icone);height:var(--icone);flex:none}
 .celula .taxa{font-family:var(--fonte-mono);font-size:var(--t11);color:var(--cor-texto-3)}
 .celula.ok .est svg{color:var(--cor-ok)}.celula.aviso .est svg{color:var(--cor-aviso)}.celula.neutro .est svg{color:var(--cor-texto-3)}
 .celula.falha{border-color:var(--cor-falha)}.celula.falha .est svg{color:var(--cor-falha)}
 details.numeros,details.antigas{font-size:var(--t13)}
+.rolagem-x{overflow-x:auto;max-width:100%}
+.rolagem-x .tabela td{white-space:nowrap}
+.rolagem-x .tabela td:nth-child(3){white-space:normal;min-width:12rem}
 details.numeros summary,details.antigas summary{display:flex;align-items:center;gap:var(--e2);min-height:var(--alvo);cursor:pointer;font-weight:var(--peso-medio);list-style:none}
 details.numeros summary::-webkit-details-marker,details.antigas summary::-webkit-details-marker{display:none}
 details.numeros summary .seta,details.antigas summary .seta{width:var(--icone);height:var(--icone);color:var(--cor-texto-3);transform:rotate(-90deg)}
@@ -283,6 +287,7 @@ details[open]>summary .seta{transform:none}
 .kv dt{font-size:var(--t12);color:var(--cor-texto-2)}
 .kv dd{margin:var(--e1) 0 0;font-size:var(--t32);font-weight:var(--peso-leve);letter-spacing:var(--letra-titulo);font-variant-numeric:tabular-nums}
 .kv dd small{display:block;font-size:var(--t12);letter-spacing:0;font-weight:var(--peso-normal);color:var(--cor-texto-2)}
+@media (min-width:1181px){.c-gates .saude{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:1180px){
 .grade{grid-template-columns:repeat(2,minmax(0,1fr))}
 .s4{grid-column:span 2}.r2{grid-row:auto}
@@ -671,28 +676,33 @@ export const APP_JS = `'use strict';
 
   // ---- Gates: grade de saúde (12 gates reais), tabela, reprovações com motivo e antigas
   var GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'W1', 'W2', 'W3'];
+  // Grade de saúde: o ÚLTIMO estado de cada gate no período (campo last de /api/gates);
+  // a tabela junta esse estado às contagens do período.
+  function ultimoEstado(x) {
+    if (!x || !x.ran) return ['neutro', 'Sem execução'];
+    return gateState(x.status);
+  }
   function renderGates(g) {
-    var por = {}, ult = {};
+    var por = {};
     g.gates.forEach(function (x) { por[x.gate] = x; });
     var antigas = g.failures_without_reason || { count: 0, items: [] };
-    g.failures.concat(antigas.items).forEach(function (f) { var t = f.at || f.time; if (!ult[f.gate] || t > ult[f.gate]) ult[f.gate] = t; });
-    var limpos = 0, rodaram = 0;
-    $('saude').replaceChildren.apply($('saude'), GATES.map(function (id) {
-      var x = por[id], st;
-      if (!x || !x.total) st = ['neutro', 'Sem execução'];
-      else if (x.fail) st = ['falha', 'Reprovou'];
-      else if (x.warn) st = ['aviso', 'Aviso'];
-      else st = ['ok', 'Aprovado'];
-      if (x && x.total) { rodaram++; if (!x.fail) limpos++; }
-      var taxa = x && x.approval_rate !== null && x.approval_rate !== undefined ? pct(x.approval_rate) : '–';
-      var desc = id + ': ' + st[1] + (x && x.total ? ', ' + x.pass + ' aprovados, ' + x.fail + ' reprovados' + (x.warn ? ', ' + x.warn + ' avisos' : '') : '') + (ult[id] ? ', última reprovação ' + fmtTime(ult[id]) : '');
-      return el('li', { class: 'celula ' + st[0], title: desc }, [el('b', { text: id }), el('span', { class: 'est' }, [icon(st[0]), st[1]]), el('span', { class: 'taxa', text: taxa }), el('span', { class: 'oculto', text: desc })]);
+    var last = g.last || GATES.map(function (id) { return { gate: id, ran: false }; });
+    var aprovados = 0, rodaram = 0, reprovados = 0;
+    $('saude').replaceChildren.apply($('saude'), last.map(function (x) {
+      var st = ultimoEstado(x), quando = x.ran ? fmtTime(x.at || x.time) : 'no período';
+      if (x.ran) { rodaram++; if (x.status === 'pass') aprovados++; if (x.status === 'fail') reprovados++; }
+      var desc = x.gate + ': ' + (x.ran ? 'última execução ' + st[1].toLowerCase() + ' em ' + quando + (x.stage ? ', estágio ' + x.stage : '') + (x.reason ? '. Motivo: ' + x.reason : x.ran ? '. Sem motivo registrado' : '') : 'sem execução no período');
+      var u = x.run_url && safeUrl(x.run_url);
+      var nome = u ? el('a', { href: u, rel: 'noopener', target: '_blank', 'aria-label': 'Abrir o run do ' + x.gate, text: x.gate }) : el('b', { text: x.gate });
+      return el('li', { class: 'celula ' + st[0], title: desc }, [nome, el('span', { class: 'est' }, [icon(st[0]), st[1]]), el('time', { class: 'taxa', datetime: x.ran ? (x.at || x.time) : '', text: x.ran ? quando : '–' }), el('span', { class: 'oculto', text: desc })]);
     }));
-    $('saude-total').replaceChildren(n(limpos, 0), el('small', { text: 'de ' + rodaram + ' sem reprovação' }));
-    selo('r-gates', limpos < rodaram ? 'falha' : rodaram ? 'ok' : 'neutro', rodaram ? plural(rodaram - limpos, 'com reprovação', 'com reprovação') : 'Sem execução');
-    $('gates-tabela').replaceChildren.apply($('gates-tabela'), g.gates.length ? g.gates.map(function (x) {
-      return el('tr', {}, [el('th', { scope: 'row', text: x.gate }), el('td', { class: 'n', text: String(x.pass) }), el('td', { class: 'n', text: String(x.fail) }), el('td', { class: 'n', text: String(x.warn) }), el('td', { class: 'n', text: pct(x.approval_rate) })]);
-    }) : [el('tr', {}, [el('td', { colspan: '5', class: 'vazio', text: 'Nenhum gate no período' })])]);
+    $('saude-total').replaceChildren(n(aprovados, 0), el('small', { text: 'de ' + rodaram + ' aprovados' }));
+    selo('r-gates', reprovados ? 'falha' : rodaram ? 'ok' : 'neutro', rodaram ? (reprovados ? plural(reprovados, 'reprovado agora', 'reprovados agora') : 'Todos aprovados') : 'Sem execução');
+    $('gates-tabela').replaceChildren.apply($('gates-tabela'), last.map(function (x) {
+      var c = por[x.gate] || { pass: 0, fail: 0, warn: 0, approval_rate: null }, st = ultimoEstado(x);
+      return el('tr', {}, [el('th', { scope: 'row', text: x.gate }), el('td', {}, [st[1], x.ran ? ' em ' + fmtTime(x.at || x.time) : '']), el('td', { text: x.reason || (x.ran ? 'sem motivo registrado' : '–') }),
+        el('td', { class: 'n', text: String(c.pass) }), el('td', { class: 'n', text: String(c.fail) }), el('td', { class: 'n', text: String(c.warn) }), el('td', { class: 'n', text: pct(c.approval_rate) })]);
+    }));
     renderFalhas(g.failures);
     renderAntigas(antigas);
   }
@@ -845,9 +855,9 @@ ${ORIGEM('Deploys do período, últimos 14 dias contados no navegador')}</sectio
 <div class="painel" id="p-falhas"><p class="grande" id="falhas-total">–</p><div class="corpo"><ol class="lista" id="falhas"></ol></div>
 ${ORIGEM('CloudEvents pipeline.gate.finished com motivo registrado')}</div></section>
 <section class="cartao c-gates" aria-labelledby="h-gates" data-celular="aberto">${cab('gates', 'Saúde dos gates')}
-<div class="painel" id="p-gates"><p class="grande" id="saude-total">–</p><div class="corpo"><ul class="saude" id="saude" aria-label="Estado de cada gate no período"></ul>
-<details class="numeros"><summary>${SETA_SUMMARY}Ver números em tabela</summary><table class="tabela"><thead><tr><th scope="col">Gate</th><th scope="col" class="n">Aprovado</th><th scope="col" class="n">Reprovado</th><th scope="col" class="n">Aviso</th><th scope="col" class="n">Aprovação</th></tr></thead><tbody id="gates-tabela"></tbody></table></details></div>
-${ORIGEM('CloudEvents pipeline.gate.finished de PR, release e deploy')}</div></section>
+<div class="painel" id="p-gates"><p class="grande" id="saude-total">–</p><p class="sub">Na última execução de cada gate no período</p><div class="corpo"><ul class="saude" id="saude" aria-label="Último estado de cada gate no período"></ul>
+<details class="numeros"><summary>${SETA_SUMMARY}Ver números em tabela</summary><div class="rolagem-x" tabindex="0" role="region" aria-label="Números por gate"><table class="tabela"><thead><tr><th scope="col">Gate</th><th scope="col">Último estado</th><th scope="col">Motivo</th><th scope="col" class="n">Aprovado</th><th scope="col" class="n">Reprovado</th><th scope="col" class="n">Aviso</th><th scope="col" class="n">Aprovação</th></tr></thead><tbody id="gates-tabela"></tbody></table></div></details></div>
+${ORIGEM('Último CloudEvent pipeline.gate.finished de cada gate (PR, release e deploy)')}</div></section>
 <section class="cartao c-antigas" aria-labelledby="h-antigas" data-celular="aberto">${cab('antigas', 'Reprovações antigas')}
 <div class="painel" id="p-antigas"><p class="grande" id="antigas-total">–</p><p class="sub">Histórico anterior à base, sem motivo registrado</p><div class="corpo" id="falhas-antigas"></div>
 ${ORIGEM('Backfill do learning-data')}</div></section>
