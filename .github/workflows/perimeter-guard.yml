@@ -1,0 +1,55 @@
+# perimeter-guard (correção 11): o perímetro da máquina conferido por código FORA do diff.
+#
+# O passo de perímetro do G7 (gates.yml, pull_request) roda o código do próprio PR: um
+# PR que apague a checagem do catálogo e do release.yml não é conferido por ela. Este
+# workflow usa pull_request_target, que roda o workflow e o código da MAIN (base), e lê
+# a árvore do PR só como DADOS (git ls-tree / git cat-file em scripts/lib/perimeter.js):
+#   - nenhum checkout executável do head: o working tree é o da main;
+#   - nenhum npm ci, nenhum script, nenhuma ação ou arquivo do PR é executado;
+#   - sem secrets; GITHUB_TOKEN só com contents: read (o fetch do head num repo privado);
+#   - nenhum valor do evento é interpolado em run: (só via env, e o SHA é validado).
+# Exige: árvore protegida do head = gates.lock do head = vars.GATES_LOCK_DIGEST (só o dono grava).
+#
+# Pronto para virar check obrigatório ("perimeter-guard") numa branch protection da main.
+# Sem branch protection (repo privado no plano free) o check não impede o merge: o limite e
+# o que o fecha estão em docs/gates.md (Correção 11).
+name: perimeter-guard
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perimeter-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  perimeter-guard:
+    name: perimeter-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout da main (código confiável; nunca o head do PR)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+      - name: Buscar o head do PR só como dados (objetos git, sem checkout)
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "número de PR inválido"; exit 1; }
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "head.sha inválido"; exit 1; }
+          git fetch --no-tags --depth=1 origin "+refs/pull/${PR_NUMBER}/head:refs/perimeter-guard/head"
+          got="$(git rev-parse refs/perimeter-guard/head)"
+          [[ "$got" == "$HEAD_SHA" ]] || { echo "head buscado ($got) diferente do evento ($HEAD_SHA)"; exit 1; }
+      - name: Perímetro (código da main sobre a árvore do PR)
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GATES_LOCK_DIGEST: ${{ vars.GATES_LOCK_DIGEST }}
+        run: node scripts/gates-lock.js check --commit "$HEAD_SHA"
