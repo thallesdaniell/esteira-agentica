@@ -47,3 +47,32 @@ test('correção 10: canônico afrouxado junto reprova pelo piso fixo', () => {
   assert.match(r.errors.join('\n'), /piso exige "\$\{GIT_SHA\}"/);
   assert.match(ic.checkImageEnv(env(), { sha: SHA, canonical: {} }).errors.join(), /contrato da imagem ausente/);
 });
+
+// Correção 11 (revalidação 10, v19b/634ab4c): CMD trocado subia o handler sem a guarda;
+// a checagem do artefato confere também Entrypoint, Cmd, User e WorkingDir.
+const cfg = (o = {}) => ({ Env: env(), Entrypoint: ['/usr/local/bin/node'], Cmd: ['src/server.js'], User: '10001:10001', WorkingDir: '/app', ...o });
+
+test('correção 11: config canônica (Entrypoint/Cmd/User/WorkingDir de image.json) passa', () => {
+  assert.deepEqual(canonical.config, ic.FLOOR_CONFIG);
+  const r = ic.checkImageConfig(cfg(), { sha: SHA, canonical });
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.observed.Cmd, ['src/server.js']);
+});
+
+test('correção 11: CMD ou ENTRYPOINT trocado na imagem publicada reprova (v19b)', () => {
+  const v19b = cfg({ Cmd: ['-e', "require('http').createServer(require('./src/app').createApp({}).handler).listen(8080)"] });
+  assert.match(ic.checkImageConfig(v19b, { sha: SHA, canonical }).errors.join('\n'), /Config da imagem: Cmd = .*o contrato exige \["src\/server.js"\]/);
+  assert.match(ic.checkImageConfig(cfg({ Entrypoint: ['/bin/sh', '-c'] }), { sha: SHA, canonical }).errors.join(), /Entrypoint/);
+  assert.match(ic.checkImageConfig(cfg({ Entrypoint: null }), { sha: SHA, canonical }).errors.join(), /Entrypoint = null/);
+  assert.match(ic.checkImageConfig(cfg({ Cmd: undefined }), { sha: SHA, canonical }).errors.join(), /Cmd = null/);
+  assert.match(ic.checkImageConfig(cfg({ User: '0' }), { sha: SHA, canonical }).errors.join(), /User/);
+  assert.match(ic.checkImageConfig(cfg({ WorkingDir: '/' }), { sha: SHA, canonical }).errors.join(), /WorkingDir/);
+  // env continua conferido
+  assert.match(ic.checkImageConfig(cfg({ Env: env({ NODE_ENV: 'development' }) }), { sha: SHA, canonical }).errors.join(), /NODE_ENV/);
+  assert.equal(ic.checkImageConfig(undefined, { sha: SHA, canonical }).ok, false);
+});
+
+test('correção 11: afrouxar image.json config junto com a imagem reprova (piso fixo)', () => {
+  const loose = { ...canonical, config: { ...canonical.config, Cmd: ['src/handler.js'] } };
+  assert.match(ic.checkImageConfig(cfg({ Cmd: ['src/handler.js'] }), { sha: SHA, canonical: loose }).errors.join(), /config.Cmd .*o piso exige/);
+});
