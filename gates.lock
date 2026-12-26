@@ -1,6 +1,6 @@
 {
   "_comment": "Perímetro da máquina dos gates (correção 11, docs/gates.md). Gerado por: node scripts/gates-lock.js write. O digest precisa ser igual à variável de repositório GATES_LOCK_DIGEST, que só o dono grava (gh variable set GATES_LOCK_DIGEST --body <digest>) depois de revisar a mudança na máquina. Nenhum bot grava a variável.",
-  "digest": "sha256:f52c6d1fca299c6634a194300043d9c90e5e1be1ad6f58e9917f5fd2ddef3344",
+  "digest": "sha256:9a4005788c1f615153e20cb1a6b0b4e9a483e105a9630042fd9ddbcb27c4a14b",
   "files": {
     ".dockerignore": "100644 sha256:b20b90a01c0b6e70f2da46fdf30b8e082093882f044709561ec198a04abedfd3",
     ".github/CODEOWNERS": "100644 sha256:5af28761310042af26bca77242985bd63043db9524cca19a0958e41cc09aa8c3",
@@ -59,7 +59,7 @@
     "scripts/g9-report.js": "100644 sha256:957c47802bb86e83af26258f7955448767b1ce6142a560d7d3ad1e02688dddb8",
     "scripts/g9-table.js": "100644 sha256:e7bcd7f6999641504fe531a632785fa8618d307b847b4d45a206b99a1a2e71c5",
     "scripts/gate.js": "100755 sha256:c492dffb6fd22012aa458dcf7d12a4233039ee34437ff5972141c811b52f83ec",
-    "scripts/gates-catalog.js": "100755 sha256:1d9f7ec121ad3152c5624c49520182589db2951211e0ee9030cab11ba6b15415",
+    "scripts/gates-catalog.js": "100755 sha256:9c99a3ae001ed7c121e7b2aaf21a9d0e935d9c646a321b4cfc54b19d85f06e1e",
     "scripts/gates-lock.js": "100644 sha256:baa00fbafa1da779cc83644ffb67657268a2fcc1b4fa875238ece76398bae915",
     "scripts/github.js": "100755 sha256:894496be0d6aa98db55a15767225399b86726d7ab1de4c7f847717e0075b35d5",
     "scripts/identity.js": "100755 sha256:d9f0bbe3c725a2e241ebdf44a92ec38be638820dc7f958fe649fa7d544dfed1c",
