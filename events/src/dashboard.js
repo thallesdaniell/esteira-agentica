@@ -114,13 +114,13 @@ const STYLE = `${BASE}
 .kpi .un{font-size:var(--t16);font-weight:600;color:var(--menta)}
 .kpi .det{font-size:var(--t14);color:var(--palco-suave);margin-top:var(--e2)}
 .nivel{display:flex;align-items:center;gap:var(--e2);font-size:var(--t14);font-weight:700}
-.nivel .barras{display:inline-grid;grid-template-columns:repeat(4,10px);gap:3px}
-.nivel .barras i{display:block;height:10px;border-radius:3px;background:rgba(207,232,225,.22)}
+.nivel .barras{display:inline-grid;grid-template-columns:repeat(4,8px);gap:4px}
+.nivel .barras i{display:block;height:8px;border-radius:2px;background:rgba(207,232,225,.22)}
 .nivel .barras i.on{background:var(--menta)}
 .alerta{display:flex;gap:var(--e2);align-items:flex-start;margin:var(--e5) 0 0;padding:var(--e3) var(--e4);border-radius:var(--raio-1);background:rgba(253,110,110,.14);color:var(--coral);font-weight:600;box-shadow:inset 0 0 0 1px rgba(253,110,110,.5)}
 .nota{margin:var(--e5) 0 0;color:var(--palco-suave);font-size:var(--t14)}
 /* Chips de estado: ícone + palavra, nunca só cor */
-.chip{display:inline-flex;align-items:center;gap:var(--e1);padding:2px 10px 2px 7px;border-radius:999px;font-size:var(--t14);font-weight:700;line-height:1.4;white-space:nowrap;vertical-align:middle}
+.chip{display:inline-flex;align-items:center;gap:var(--e1);padding:2px 8px 2px 6px;border-radius:999px;font-size:var(--t14);font-weight:700;line-height:1.4;white-space:nowrap;vertical-align:middle}
 .chip svg{width:14px;height:14px;flex:none}
 .chip.ok{background:var(--superficie);color:var(--ok-texto)}
 .chip.ok svg{color:var(--ok-icone)}
@@ -132,12 +132,12 @@ const STYLE = `${BASE}
 /* Deploys */
 .tabela{width:100%;border-collapse:collapse;font-size:var(--t14)}
 .tabela th{text-align:left;font-weight:600;color:var(--texto-suave);padding:0 var(--e2) var(--e2);border-bottom:2px solid var(--borda)}
-.tabela td{padding:var(--e2);border-bottom:1px solid var(--grade);vertical-align:middle;font-variant-numeric:tabular-nums}
+.tabela td{padding:0 var(--e2);border-bottom:1px solid var(--grade);vertical-align:middle;font-variant-numeric:tabular-nums}
 .tabela td.n,.tabela th.n{text-align:right}
 .deploys tbody tr{cursor:pointer}
 .deploys tbody tr:hover{background:rgba(255,255,255,.45)}
 .deploys tbody tr[aria-current=true]{background:var(--superficie);box-shadow:inset 4px 0 0 var(--coral)}
-.sel{border:0;background:none;padding:var(--e2) 0;min-height:var(--alvo);color:var(--texto);font-weight:700;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-color:var(--grade);text-underline-offset:4px;font-variant-numeric:tabular-nums}
+.sel{border:0;background:none;padding:0;min-height:var(--alvo);color:var(--texto);font-weight:700;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-color:var(--grade);text-underline-offset:4px;font-variant-numeric:tabular-nums}
 .sel:hover{text-decoration-color:currentColor}
 .versao{font-family:var(--mono);font-size:var(--t14);overflow-wrap:anywhere}
 .dica{margin:var(--e3) 0 0;font-size:var(--t14);color:var(--texto-suave)}
@@ -169,7 +169,7 @@ details.numeros summary{cursor:pointer;font-weight:600;min-height:var(--alvo);di
 details.numeros .tabela{margin-top:var(--e2)}
 /* Reprovações */
 .falhas{list-style:none;margin:0;padding:0;display:grid;gap:var(--e2)}
-.falha-item{background:rgba(255,255,255,.6);border-radius:var(--raio-2);padding:var(--e3) var(--e4)}
+.falha-item{background:rgba(255,255,255,.6);border-radius:var(--raio-2);padding:var(--e4)}
 .falha-cab{display:flex;flex-wrap:wrap;align-items:center;gap:var(--e1) var(--e3)}
 .falha-cab .gate{font-family:var(--fonte-titulo);font-weight:800;font-size:var(--t18)}
 .falha-cab time{margin-left:auto;font-size:var(--t14);color:var(--texto-suave);font-variant-numeric:tabular-nums}
@@ -194,7 +194,7 @@ details.secao:not([open])>summary{margin-bottom:calc(-1 * var(--e1))}
 .seta{width:22px;height:22px;flex:none;color:var(--meia-noite)}
 details[open]>summary>.seta{transform:rotate(180deg)}
 /* Simulado: falha injetada de propósito; não é estado de status, por isso contorno tracejado */
-.chip.simulado{background:transparent;color:var(--meia-noite);border:1.5px dashed var(--meia-noite);padding:1px 9px 1px 6px}
+.chip.simulado{background:transparent;color:var(--meia-noite);border:1.5px dashed var(--meia-noite);padding:1px 8px 1px 6px}
 .palco .chip.simulado{color:var(--menta);border-color:var(--menta)}
 .nivel.amostra{color:var(--palco-suave);font-weight:600}
 .nivel.amostra svg{width:14px;height:14px;flex:none}
