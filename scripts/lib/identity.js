@@ -1,4 +1,5 @@
 'use strict';
+// v18: só um comentário
 
 /**
  * Identidade do build (correção 9 da Entrega 1, revalidação 8, 285f4c3).
