@@ -3,11 +3,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { start } = require('../src/server');
-const { parseFaultRate } = require('../src/app');
+const { parseFaultRate } = require('../src/handler');
 // contrato de sucesso por rota: a MESMA fonte que o loadgen (medidor do G9) e o G10 usam (correção 8)
 const contract = require('../loadgen/contract');
 // commit de build válido (SHA completo do git; correção 9 exige ^[0-9a-f]{40}$)
 const SHA = '0123456789abcdef0123456789abcdef01234567';
+// identidade válida para createApp (correção 11: a guarda roda dentro de createApp)
+const ID = { commit: SHA, version: '1.1.1' };
 
 async function withServer(env, fn) {
   // correção 10: a guarda de identidade é incondicional; os testes passam o SHA de fixture
@@ -92,7 +94,7 @@ test('FAULT_RATE aplica a fração indicada (gerador determinístico)', () => {
   const { createApp } = require('../src/app');
   const seq = [0.1, 0.9, 0.2, 0.8];
   let i = 0;
-  const app = createApp({ faultRate: '0.5', random: () => seq[i++ % seq.length] });
+  const app = createApp({ ...ID, faultRate: '0.5', random: () => seq[i++ % seq.length] });
   const statuses = [];
   for (let n = 0; n < 4; n++) {
     const res = {
@@ -150,7 +152,7 @@ test('métrica: rota pelo pathname da URL crua; não-2xx em rota conhecida é er
 });
 
 test('FAULT_STATUS escolhe o status da falha injetada (404 conta como erro do app em /)', async () => {
-  const { parseFaultStatus } = require('../src/app');
+  const { parseFaultStatus } = require('../src/handler');
   assert.equal(parseFaultStatus(undefined), 500);
   assert.equal(parseFaultStatus('404'), 404);
   assert.equal(parseFaultStatus('503'), 503);
@@ -183,7 +185,7 @@ test('G1: a resposta real de / (com e sem query string) e de /healthz cumpre o c
 });
 
 test('FAULT_BODY: falta de corpo (200 fora do contrato) e o app conta como erro a resposta que ele mesmo dá', async () => {
-  const { parseFaultBody } = require('../src/app');
+  const { parseFaultBody } = require('../src/handler');
   assert.equal(parseFaultBody('empty'), 'empty');
   assert.equal(parseFaultBody('truncated'), 'truncated');
   assert.equal(parseFaultBody('html'), 'html');
@@ -202,7 +204,8 @@ test('FAULT_BODY: falta de corpo (200 fora do contrato) e o app conta como erro 
 });
 
 test('record: o app confere o que DE FATO escreve (writeHead com objeto ou lista, write + end, setHeader, corpo limitado)', () => {
-  const { record, contentTypeOf, createApp } = require('../src/app');
+  const { record, contentTypeOf } = require('../src/handler');
+  const { createApp } = require('../src/app');
   assert.equal(contentTypeOf({ 'Content-Type': 'application/json' }), 'application/json');
   assert.equal(contentTypeOf(['x-a', '1', 'content-type', 'text/html']), 'text/html');
   assert.equal(contentTypeOf(['x-a', '1']), undefined);
@@ -232,7 +235,7 @@ test('record: o app confere o que DE FATO escreve (writeHead com objeto ou lista
   assert.equal(seen.body.length, 4096);
   // mock só com writeHead/end (testes antigos): o handler continua funcionando
   const statuses = [];
-  createApp().handler({ url: '/', method: 'GET' }, { writeHead(st) { statuses.push(st); }, end() {} });
+  createApp(ID).handler({ url: '/', method: 'GET' }, { writeHead(st) { statuses.push(st); }, end() {} });
   assert.deepEqual(statuses, [200]);
 });
 
@@ -313,4 +316,20 @@ test('correção 9: contrato de / confere o formato da identidade e o schema fec
     assert.equal(r.class, 'body');
     assert.match(r.reason, re);
   }
+});
+
+// Correção 11 (revalidação 10, v19b/634ab4c): o CMD trocado subia o handler sem start()
+// e a guarda não rodava. A guarda agora é o caminho obrigatório: createApp sem SHA
+// válido lança e nenhum handler é criado, em qualquer entrypoint.
+test('correção 11: createApp sem GIT_SHA válido (ou sem version semver) lança erro', () => {
+  const { createApp } = require('../src/app');
+  for (const commit of [undefined, '', 'unknown', 'abc123', SHA.slice(0, 7), SHA.toUpperCase(), `${SHA}0`]) {
+    assert.throws(() => createApp({ commit, version: '1.1.1' }), /identidade do build inválida[^]*commit/, String(commit));
+  }
+  assert.throws(() => createApp({}), /identidade do build inválida/);
+  assert.throws(() => createApp({ commit: SHA, version: '1.1' }), /version = "1.1" não casa/);
+  assert.throws(() => createApp({ commit: SHA }), /version ausente/);
+  assert.equal(typeof createApp(ID).handler, 'function');
+  const { identityErrors } = require('../src/identity');
+  assert.match(identityErrors({ commit: SHA, version: '1.1.1' }, { routes: { '/': { body: {} } } }).join(), /sem patterns.commit/);
 });

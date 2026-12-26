@@ -33,6 +33,8 @@ jobs:
       GATE_COMMIT: ${{ inputs.head_sha || github.sha }}
       GATE_JOB_NAME: G1-G7
       GITHUB_TOKEN: ${{ github.token }}
+      # correção 11: âncora do perímetro da máquina (só o dono grava; nenhum bot)
+      GATES_LOCK_DIGEST: ${{ vars.GATES_LOCK_DIGEST }}
     steps:
       - uses: actions/checkout@v7
         with:

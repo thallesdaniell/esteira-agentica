@@ -213,6 +213,11 @@ jobs:
         with:
           name: gates-report-g10
           path: reports/g10
+      - name: Perímetro da máquina (árvore protegida = gates.lock = GATES_LOCK_DIGEST)
+        # correção 11: o release repete a checagem do G7 antes do promote
+        env:
+          GATES_LOCK_DIGEST: ${{ vars.GATES_LOCK_DIGEST }}
+        run: node scripts/gates-lock.js check --commit "$GITHUB_SHA"
       - name: Conferir e promover (copia deploy/ do SHA aprovado, fixa o digest, assina)
         id: promote
         env:

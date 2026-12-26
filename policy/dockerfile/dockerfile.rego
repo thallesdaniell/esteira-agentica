@@ -134,3 +134,87 @@ deny contains msg if {
 	a.idx > e.idx
 	msg := "Dockerfile: ARG GIT_SHA declarado depois do ENV GIT_SHA"
 }
+
+# ---------------------------------------------------------------------------
+# Correção 11 (revalidação 10, v19b/634ab4c): o CMD foi trocado para subir o handler
+# sem start(), a guarda de identidade não rodou e o G7 passou (só olhava ENV e ARG).
+# Agora o Dockerfile inteiro é IGUAL ao canônico (policy/data/image.json dockerfile),
+# instrução a instrução: Cmd, Flags, JSON (forma exec x shell), Stage, SubCmd e Value.
+# Inclui FROM, RUN, COPY, USER, WORKDIR, ENTRYPOINT e CMD. Livre: só comentários.
+# Piso fixo aqui (vale mesmo se image.json mudar junto): ENTRYPOINT ["/usr/local/bin/node"],
+# CMD ["src/server.js"] (forma exec), USER 10001:10001 e WORKDIR /app no estágio final,
+# e image.json config com os mesmos valores (a checagem da imagem publicada usa config).
+
+norm(x) := {
+	"Cmd": x.Cmd,
+	"Flags": flags(x),
+	"JSON": object.get(x, "JSON", false),
+	"Stage": x.Stage,
+	"SubCmd": object.get(x, "SubCmd", ""),
+	"Value": object.get(x, "Value", []),
+}
+
+flags(x) := x.Flags if is_array(x.Flags)
+
+else := []
+
+actual := [norm(x) | some x in instrs; x.Cmd != "comment"]
+
+default canonical_df := []
+
+canonical_df := [norm(x) | some x in data.image.dockerfile]
+
+floor_config := {"Entrypoint": ["/usr/local/bin/node"], "Cmd": ["src/server.js"], "User": "10001:10001", "WorkingDir": "/app"}
+
+show(x) := sprintf("%s%s %v (estágio %d)", [upper(x.Cmd), json_flag(x), x.Value, x.Stage])
+
+json_flag(x) := " [exec]" if x.JSON
+
+else := ""
+
+deny contains msg if {
+	count(canonical_df) == 0
+	msg := "Dockerfile: policy/data/image.json sem image.dockerfile (Dockerfile canônico ausente)"
+}
+
+deny contains msg if {
+	count(canonical_df) > 0
+	count(actual) != count(canonical_df)
+	msg := sprintf("Dockerfile: %d instruções; o canônico tem %d (policy/data/image.json dockerfile: igualdade estrita, só comentários são livres)", [count(actual), count(canonical_df)])
+}
+
+deny contains msg if {
+	some n, want in canonical_df
+	n < count(actual)
+	actual[n] != want
+	msg := sprintf("Dockerfile: instrução %d = %s; o canônico exige %s (policy/data/image.json dockerfile)", [n + 1, show(actual[n]), show(want)])
+}
+
+# piso: estas instruções no estágio final, exatamente estas, uma vez cada
+final_of(cmd) := [x | some x in actual; x.Cmd == cmd; x.Stage == final_stage]
+
+deny contains msg if {
+	some cmd, want in {"entrypoint": floor_config.Entrypoint, "cmd": floor_config.Cmd}
+	got := final_of(cmd)
+	not exec_once(got, want)
+	msg := sprintf("Dockerfile: %s no estágio final precisa ser exatamente %v em forma exec, uma vez (piso da correção 11; achado %v)", [upper(cmd), want, [show(x) | some x in got]])
+}
+
+exec_once(got, want) if {
+	count(got) == 1
+	got[0].JSON == true
+	got[0].Value == want
+}
+
+deny contains msg if {
+	some cmd, want in {"user": floor_config.User, "workdir": floor_config.WorkingDir}
+	got := final_of(cmd)
+	not [x.Value | some x in got] == [[want]]
+	msg := sprintf("Dockerfile: %s no estágio final precisa ser exatamente %q, uma vez (piso da correção 11; achado %v)", [upper(cmd), want, [x.Value | some x in got]])
+}
+
+deny contains msg if {
+	some k, want in floor_config
+	not object.get(object.get(data.image, "config", {}), k, null) == want
+	msg := sprintf("policy/data/image.json: config.%s precisa ser %v (piso da correção 11)", [k, want])
+}

@@ -514,7 +514,9 @@ Sem branch protection nem environments protegidos, **quem tem escrita no reposit
   `sandbox` protegido (item 1 abaixo). **Sem branch protection não há mitigação técnica** nesta conta; o
   `promotion.json` de cada commit e o histórico do Argo CD mostram o downgrade depois do fato;
 - **alterar a política e o arquivo canônico no mesmo PR** (`policy/*.rego` e `policy/data/*.json` junto com
-  `deploy/analysis-template.yaml` ou `argocd/`): o G7 compara os manifests com os dados do próprio commit,
+  `deploy/analysis-template.yaml` ou `argocd/`). Desde a correção 11 isso muda a máquina protegida e o G7 reprova
+  sem a variável `GATES_LOCK_DIGEST` gravada pelo dono ([Correção 11](#correção-11-a-máquina-dos-gates-é-perímetro));
+  antes dela: o G7 compara os manifests com os dados do próprio commit,
   então um PR que afrouxa os dois passa no G7. Desde a terceira correção o **G10** fecha a parte de comportamento:
   ele não lê a política nem o canônico, só instala a configuração e exige que um canary com 50% de erro aborte,
   então um G9 neutralizado reprova mesmo com política e canônico alterados juntos (provado localmente com o
@@ -655,7 +657,7 @@ Apagar as duas versões é decisão do dono (não feito aqui).
 | G4 | SAST | bloqueia | PR + release | zero achados de severidade ERROR | Semgrep, regras `p/javascript` | `G4.json`, `G4.log` |
 | G5 | Dependências | bloqueia | PR + release | `npm audit --audit-level=high` sem high/critical | npm audit | `G5.json`, `G5.log` |
 | G6 | Segredos | bloqueia | PR + release | zero achados | gitleaks (histórico do commit avaliado + árvore) | `G6.json`, `G6.log`, `gitleaks-*.json` (redigidos) |
-| G7 | Manifests e política | bloqueia | PR + release | sobre o **pacote renderizado** da árvore do git (checksum no log): `deploy/`, `argocd/`, `cluster/` e `loadgen/` só com os nomes da lista branca (qualquer outro arquivo reprova) **e** fonte de `loadgen/` = `loadgen.source_sha256` do canônico **e** YAML estrito (chave duplicada, âncora, alias, merge, tag ou fluxo em várias linhas reprovam, antes do conftest) **e** kubeconform `-strict` válido **e** conftest sem violação (limits de CPU e memória, `runAsNonRoot`, imagem só `ghcr.io/thallesdaniell/esteira-agentica@sha256:<digest>`, e no `Deployment/loadgen` só o digest de `loadgen.image`; **igualdade estrita (lista branca)**: cada documento de `deploy/` igual ao canônico de `policy/data/g9.json`, campo livre só `image` do `Rollout/web` (`env` igual ao canônico, `FAULT_RATE` ausente ou `"0"`); `argocd/` igual a `policy/data/argocd.json`, com a Application em `source.directory` fixo; `cluster/` igual a `policy/data/cluster.json`, mais as regras de integridade do scrape: `honor_labels`/`honor_timestamps` false, job `loadgen` por descoberta, `loadgen_*` descartado nos outros jobs; seletores do G9 só por `job`/`namespace`/`pod`) **e** tabela do G9 nesta página igual a `policy/data/g9.json` | `scripts/render.js` + kubeconform + conftest/OPA (`policy/`, dados em `policy/data/`) + `scripts/lib/g9-canonical.js` | `G7.json`, `G7.log`, `package.json`, `render/` |
+| G7 | Manifests e política | bloqueia | PR + release | **perímetro** (correção 11): digest da máquina protegida (todo arquivo fora da lista livre de `scripts/lib/perimeter.js`) = `gates.lock` = variável `GATES_LOCK_DIGEST` (só o dono grava) **e** `Dockerfile` igual ao canônico (`policy/data/image.json` `dockerfile`, só comentários livres; `CMD`/`ENTRYPOINT`/`USER`/`WORKDIR` com piso) **e**, sobre o **pacote renderizado** da árvore do git (checksum no log): `deploy/`, `argocd/`, `cluster/` e `loadgen/` só com os nomes da lista branca (qualquer outro arquivo reprova) **e** fonte de `loadgen/` = `loadgen.source_sha256` do canônico **e** YAML estrito (chave duplicada, âncora, alias, merge, tag ou fluxo em várias linhas reprovam, antes do conftest) **e** kubeconform `-strict` válido **e** conftest sem violação (limits de CPU e memória, `runAsNonRoot`, imagem só `ghcr.io/thallesdaniell/esteira-agentica@sha256:<digest>`, e no `Deployment/loadgen` só o digest de `loadgen.image`; **igualdade estrita (lista branca)**: cada documento de `deploy/` igual ao canônico de `policy/data/g9.json`, campo livre só `image` do `Rollout/web` (`env` igual ao canônico, `FAULT_RATE` ausente ou `"0"`); `argocd/` igual a `policy/data/argocd.json`, com a Application em `source.directory` fixo; `cluster/` igual a `policy/data/cluster.json`, mais as regras de integridade do scrape: `honor_labels`/`honor_timestamps` false, job `loadgen` por descoberta, `loadgen_*` descartado nos outros jobs; seletores do G9 só por `job`/`namespace`/`pod`) **e** tabela do G9 nesta página igual a `policy/data/g9.json` | `scripts/render.js` + kubeconform + conftest/OPA (`policy/`, dados em `policy/data/`) + `scripts/lib/g9-canonical.js` | `G7.json`, `G7.log`, `package.json`, `render/` |
 | G8 | Scan da imagem | bloqueia | release (depois de G1-G7 verdes) | zero vulnerabilidades CRITICAL ou HIGH **com correção disponível** | Trivy (`--ignore-unfixed`) | `G8.json`, `G8.log` |
 | G10 | Prova de comportamento do G9 | bloqueia | release (depois do G8, antes do promote), em **todo** release (sem skip desde a correção 5) | num kind com o **pacote renderizado** do candidato (mesmo checksum do G7) e a imagem candidata: canary com `FAULT_RATE=0.5` **aborta e volta à estável**, uma vez com `FAULT_STATUS=500` e outra com `FAULT_STATUS=404` (correção 7), em cada uma com o loadgen acima do limite do G9 e o app informando >= 50% do erro visto pelo loadgen; canary com `FAULT_RATE=0` **chega a 100%**; nenhuma série `loadgen_*` fora do job `loadgen` (correção 6). Custo: ~13 min de Actions por release | `scripts/g10.sh` (kind + Argo Rollouts + Prometheus) | `G10.json`, `g10-falha.json`, `g10-falha-4xx.json`, `g10-falha-corpo.json`, `g10-sadia.json`, `g10-analysisruns-*.json` |
 | G9 | Análise do canary | bloqueia | deploy | valores canônicos de `policy/data/g9.json` ([tabela no G9](#g9-análise-do-canary-bloqueia-no-deploy)): taxa de erro **vista pelo loadgen** (cliente), divergência app x loadgen dentro de max(5 p.p., 25% do erro) e `/healthz` em cada passo do canary, com séries filtradas só por rótulos da descoberta | Argo Rollouts AnalysisTemplate + Prometheus | `G9.json`, `analysisruns.json`, GitHub Deployment |
@@ -716,6 +718,9 @@ inválida), o status é `error`, e `error` também bloqueia: na dúvida, o gate 
   produção.
 
 ### G7. Manifests e política (bloqueia no PR e no release)
+- **Perímetro (correção 11)**: antes de tudo, a máquina dos gates (todo arquivo fora da lista livre) precisa ter o
+  digest de `gates.lock` e da variável `GATES_LOCK_DIGEST`; ver
+  [Correção 11](#correção-11-a-máquina-dos-gates-é-perímetro).
 - **Verifica**: o **pacote renderizado** da árvore do git do commit avaliado (`deploy/`, `argocd/` e `cluster/`,
   só os nomes da lista branca; ver [Uma renderização](#uma-renderização-o-pacote-é-a-unidade-validada-testada-e-promovida)),
   mais a tabela do G9 desta página. Mudança não commitada não entra (o render avisa no log).
@@ -1287,7 +1292,7 @@ O que mudou e onde cada camada barra:
 
 | Camada | O que confere | Onde barra o `70c85c6` |
 |---|---|---|
-| **App** ([`src/server.js`](../src/server.js)) | `GIT_SHA` precisa casar `^[0-9a-f]{40}$` (padrão de `loadgen/contract.json`) em **qualquer** `NODE_ENV`; nenhum ramo relaxa por ambiente | mesmo com `NODE_ENV=development`, `GIT_SHA` inválido = exit 1 antes de escutar |
+| **App** ([`src/server.js`](../src/server.js); desde a correção 11 a guarda fica em [`src/identity.js`](../src/identity.js) e roda dentro de `createApp`) | `GIT_SHA` precisa casar `^[0-9a-f]{40}$` (padrão de `loadgen/contract.json`) em **qualquer** `NODE_ENV`; nenhum ramo relaxa por ambiente | mesmo com `NODE_ENV=development`, `GIT_SHA` inválido = exit 1 antes de escutar |
 | **G7** ([`policy/dockerfile/dockerfile.rego`](../policy/dockerfile/dockerfile.rego)) | bloco `ENV`/`ARG` do `Dockerfile` do commit = [`policy/data/image.json`](../policy/data/image.json) + piso fixo | `Dockerfile: ENV NODE_ENV = "development" viola o piso da correção 10 (exige "production")`; PR e release vermelhos, sem imagem |
 | **Contrato da imagem** ([`scripts/image-contract.js`](../scripts/image-contract.js), job `imagem + G8`, depois do push e antes do G10/promote) | config da imagem **publicada**, lida do registry **por digest** (`docker buildx imagetools inspect …@sha256:… --format '{{json .Image}}'`): `Env` = `image.json` (mesma fonte do G7) com `GIT_SHA` = `github.sha`; `PATH` da base é a única outra variável aceita | `Env da imagem: NODE_ENV = "development"; o contrato exige "production"`; job vermelho, `g10` e `promote` não rodam. O G10 repete a conferência no artefato que ele roda (cobre `G10_IMAGE_FROM=env` e imagem local) |
 | **G10** ([`scripts/identity.sh`](../scripts/identity.sh)) | sondas de recusa com a imagem publicada: `GIT_SHA` vazio, `unknown` e `NODE_ENV=development` + `GIT_SHA` curto precisam sair ≠ 0 em até 5 s sem abrir a porta | uma imagem cujo app suba com identidade inválida (o app do `70c85c6`) dá `served` nas três sondas e o G10 reprova antes do kind |
@@ -1311,6 +1316,107 @@ Não executado (fase local apenas; sem push, PR nem Actions): o release com a le
 de imagem + `cluster-estavel`), `70c85c6` reaplicado num commit de teste (esperado: **G7 vermelho** no job `gates`,
 sem imagem; sem o G7, o job `imagem + G8` vermelho no contrato da imagem), revert com diff vazio.
 `scripts/qa-variations.sh` ainda não tem variações de `Dockerfile` (os casos estão em `dockerfile_test.rego`).
+
+#### Correção 11: a máquina dos gates é perímetro
+
+Revalidação 10 do QA (Jacquin, revalidação 10 reprovada). Dois furos:
+
+| Variação | O que fez | Por que passou | Classe |
+|---|---|---|---|
+| **v18** | um comentário em `scripts/lib/identity.js` | o G7 só olhava a configuração (`deploy/`, `argocd/`, `cluster/`, `loadgen/`, bloco `ENV`/`ARG` do `Dockerfile`); `scripts/lib/identity.js`, `scripts/identity.sh`, `scripts/image-contract.js` e `test/` ficavam fora | a máquina dos gates fora do perímetro |
+| **v19b** (`634ab4c`) | trocou o `CMD` do `Dockerfile` para subir o handler via `createApp` **sem `start()`** | a guarda de identidade só rodava em `start()`; o G7 conferia só `ENV`/`ARG` do `Dockerfile`. A imagem subiu com commit `"unknown"`; só o G10 pegou | guarda de segurança fora do caminho obrigatório |
+
+**Lição: a máquina dos gates (scripts, testes, contratos, políticas, workflows) faz parte do perímetro, e guarda de
+segurança fica no caminho obrigatório.**
+
+**1. Perímetro por lista branca invertida** ([`scripts/lib/perimeter.js`](../scripts/lib/perimeter.js), passo
+`perímetro` do G7, o primeiro). Todo arquivo da árvore do commit (`git ls-tree`, não o disco) cai em uma de duas
+classes; o padrão é protegido:
+
+| Classe | Arquivos |
+|---|---|
+| **App livre** (lista explícita e curta) | `src/handler.js` (o handler HTTP), `src/metrics.js`, `README.md`, `docs/gates.md`, `docs/dora.md`, `docs/dora.json`, `docs/evidence-schema.md`, `docs/learning-data.md`; em `package.json` só `version` e `description`; em `package-lock.json` só `version` e `packages[""].version` |
+| **Máquina protegida** (todo o resto) | `scripts/`, `test/`, `policy/` (inclui `policy/data/image.json`), `loadgen/` (inclui `contract.json`), `Dockerfile`, `.dockerignore`, `deploy/`, `argocd/`, `cluster/`, `.github/` (workflows e `CODEOWNERS`), `eslint.config.js`, `.gitignore`, o resto de `package.json`/`package-lock.json` (scripts, dependências, `main`, `engines`...), **`src/app.js` (`createApp`), `src/identity.js` (a guarda) e `src/server.js` (o entrypoint)** e **qualquer arquivo novo fora da lista livre** (inclusive em `src/` e `docs/`). Caminho livre que vira link simbólico ou submódulo volta a ser protegido |
+
+**Âncora fora do diff.** [`gates.lock`](../gates.lock) (no repo) lista o `sha256` de cada arquivo protegido (de
+`package.json`/`package-lock.json`, o JSON canônico sem os campos livres) e um digest total. O digest esperado fica na
+**variável de repositório `GATES_LOCK_DIGEST`** (Settings > Secrets and variables > Actions > Variables), que **só o
+dono grava**. O G7 recalcula o digest da árvore protegida e exige **árvore = `gates.lock` do commit = variável**
+(lida por `vars.GATES_LOCK_DIGEST` no [`gates.yml`](../.github/workflows/gates.yml)); o release repete a checagem
+(`node scripts/gates-lock.js check --commit $GITHUB_SHA`) no job `promote`, antes do `promote.sh`. Variável ausente
+reprova. Mensagens: `máquina protegida: scripts/lib/identity.js mudou (gates.lock sha256:…, árvore sha256:…)`,
+`máquina protegida: src/bypass.js não está em gates.lock (arquivo novo fora da lista livre…)`,
+`GATES_LOCK_DIGEST = … diferente do digest da árvore protegida …`.
+
+**Quem aprova mudança na máquina: o dono, e só ele.** Fluxo: o PR traz a mudança e o `gates.lock` novo
+(`node scripts/gates-lock.js write` depois do commit da mudança; o próprio `gates.lock` fica fora do digest). O G7
+desse PR fica **vermelho** (`gates.lock atualizado no commit … mas GATES_LOCK_DIGEST não`) até o dono revisar o diff
+da máquina e gravar a variável: `gh variable set GATES_LOCK_DIGEST --body <digest>` (o `write` imprime o comando). Sem
+isso, G7 FAIL. **Nenhum bot grava a variável** (nem agente, nem workflow; nenhum workflow tem permissão para isso, e
+nenhum agente deve rodar `gh variable set`). Não há atalho por label, comentário ou review.
+
+**Limite conhecido (fora do modelo de ameaça).** Os bots desta esteira agem com o **token do dono**, que é admin:
+tecnicamente eles **podem** gravar a variável. A âncora barra regressão e afrouxamento que chegam **só num commit**
+(v18, v19b, um `ENV` trocado, um teste apagado), não um agente malicioso com o token do dono; isso fica fora do modelo
+de ameaça (classe 1, regressão acidental, e configuração).
+
+**Segundo limite: o verificador dentro do diff, e o que fecha.** O passo de perímetro do G7 roda no `pull_request`,
+com o código **do próprio commit** (`scripts/lib/perimeter.js`, `scripts/gates-catalog.js`, os workflows). Esses
+arquivos estão no perímetro (mudar qualquer um muda o digest), mas um commit que **remova a própria checagem** (apague
+o passo do catálogo e o do `release.yml`) não é conferido por ela. Por isso existe o
+**[`perimeter-guard`](../.github/workflows/perimeter-guard.yml)** (`pull_request_target`): o workflow e o código
+são os da **`main`**, e a árvore do PR é lida só como **dados** (`git fetch` de `refs/pull/<n>/head`, conferido contra
+`head.sha`; depois só `git ls-tree`/`git cat-file`). Não há checkout executável do head, `npm ci`, ação local nem
+script do PR; não há secrets; o `GITHUB_TOKEN` tem só `contents: read` (para o fetch num repo privado); nenhum valor
+do evento é interpolado em `run:` (só via `env`, com o SHA validado). Ele exige árvore protegida do head = `gates.lock`
+do head = `vars.GATES_LOCK_DIGEST`, então um PR que neutraliza a checagem reprova no guard (prova em
+[`test/scripts/perimeter-guard.test.js`](../test/scripts/perimeter-guard.test.js): o `perimeter.js` do ataque nunca
+roda e o guard reprova; só passa com o dono gravando o digest novo).
+
+**Isso não fecha dentro do repositório.** Um check vermelho não impede o merge sem **branch protection** (ou ruleset)
+na `main` com o check **`perimeter-guard` obrigatório** (e sem bypass para admins): o que fecha o limite é essa
+regra, que exige GitHub Pro ou repositório público (decisão do dono, fora desta correção). Até lá o guard é
+evidência e o processo é "merge só com `perimeter-guard` verde". Depois do merge, o `release.yml` (que roda no
+`push` com o código da `main`) repete a checagem, mas um merge que já trouxe a checagem removida também a removeria
+do release. Na empresa: branch protection com `perimeter-guard` obrigatório e a variável (ou um Environment com
+revisor obrigatório, indisponível em repositório privado no plano free) fora do alcance dos bots.
+
+**2. Guarda de identidade no caminho obrigatório.** A guarda saiu de `start()` e foi para
+[`src/identity.js`](../src/identity.js) (`assertIdentity`), chamada **dentro de `createApp`**
+([`src/app.js`](../src/app.js)) **antes** de carregar o handler ([`src/handler.js`](../src/handler.js), app livre):
+sem `commit` (SHA completo) e `version` (semver) válidos, `createApp` lança e nenhum handler existe, seja qual for o
+entrypoint. `start()` continua chamando a guarda antes do `listen`. `src/app.js`, `src/identity.js` e
+`src/server.js` são máquina protegida; o handler é livre mas só é carregado depois da guarda (um `listen` no topo do
+handler também não roda sem identidade válida).
+
+**3. Entrypoint fixo.** [`policy/dockerfile/dockerfile.rego`](../policy/dockerfile/dockerfile.rego) exige
+**igualdade estrita** do `Dockerfile` com o canônico `policy/data/image.json` `dockerfile`, instrução a instrução
+(`Cmd`, `Flags`, forma exec/shell, estágio, `Value`): `FROM`, `RUN`, `COPY`, `ARG`, `ENV`, `WORKDIR`, `USER`,
+`EXPOSE`, `ENTRYPOINT` e `CMD`. Livre: **só comentários**. Piso fixo na política (vale mesmo com `image.json`
+mudado junto): no estágio final `ENTRYPOINT ["/usr/local/bin/node"]` e `CMD ["src/server.js"]` em forma exec, uma
+vez cada, `USER 10001:10001`, `WORKDIR /app`, e `image.json` `config` com esses valores.
+[`scripts/image-contract.js`](../scripts/image-contract.js) confere na imagem **publicada** (por digest)
+`Config.Entrypoint`, `Config.Cmd`, `Config.User` e `Config.WorkingDir` contra `image.json` `config` e o mesmo piso,
+além do `Env`.
+
+Onde cada camada barra:
+
+| Camada | v18 (comentário em `scripts/lib/identity.js`) | v19b (`CMD` sobe o handler sem `start()`) |
+|---|---|---|
+| **G7 perímetro** e **`perimeter-guard`** (código da `main`) | `máquina protegida: scripts/lib/identity.js mudou` | `máquina protegida: Dockerfile mudou` |
+| **G7 `conftest Dockerfile`** | n/a | `CMD no estágio final precisa ser exatamente ["src/server.js"]…` e `instrução 18 = CMD … o canônico exige CMD [exec] ["src/server.js"]` |
+| **App** | n/a | `createApp` sem SHA válido lança: `identidade do build inválida` |
+| **Contrato da imagem** | n/a | `Config da imagem: Cmd = […]; o contrato exige ["src/server.js"]` |
+| **G10** | n/a | sondas de recusa (como antes) |
+
+Primeiro valor da âncora (antes do merge, o dono grava; nenhum bot roda): ver o relatório da correção 11 e
+`node scripts/gates-lock.js digest` no commit do merge (o digest não muda com mudanças só no app livre).
+
+Provas locais: ver o relatório da correção 11 (testes de perímetro em
+[`test/scripts/perimeter.test.js`](../test/scripts/perimeter.test.js), de `createApp` em
+[`test/app.test.js`](../test/app.test.js), do `Dockerfile` em `policy/dockerfile/dockerfile_test.rego` e da imagem em
+[`test/scripts/image-contract.test.js`](../test/scripts/image-contract.test.js); v18 e v19b reaplicados localmente
+com G7 FAIL).
 
 ### W1, W2, W3 (só avisam)
 - **W1 SBOM**: `syft scan <imagem> -o spdx-json`. O arquivo é anexado ao GitHub Release `sandbox-<sha7>` e ao artifact.

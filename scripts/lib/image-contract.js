@@ -62,4 +62,32 @@ function checkImageEnv(envList, { sha, canonical }) {
   return { ok: errors.length === 0, errors: [...new Set(errors)], observed: { NODE_ENV: map.NODE_ENV, GIT_SHA: map.GIT_SHA, keys: Object.keys(map) } };
 }
 
-module.exports = { DATA_FILE, PLACEHOLDER, loadCanonical, parseEnv, checkImageEnv };
+// piso fixo (correção 11): vale mesmo se image.json mudar junto com o Dockerfile
+const FLOOR_CONFIG = { Entrypoint: ['/usr/local/bin/node'], Cmd: ['src/server.js'], User: '10001:10001', WorkingDir: '/app' };
+
+/**
+ * Correção 11 (revalidação 10, v19b/634ab4c): o CMD trocado subia o handler sem a
+ * guarda de identidade e a checagem da imagem só olhava o Env. Agora a config da
+ * imagem publicada também precisa ter Entrypoint, Cmd, User e WorkingDir iguais a
+ * policy/data/image.json config (a mesma fonte do G7) e ao piso fixo.
+ *
+ * checkImageConfig(config, { sha, canonical }) -> { ok, errors, observed }
+ *   config  Config da imagem ({ Env, Cmd, Entrypoint, User, WorkingDir })
+ */
+function checkImageConfig(config, { sha, canonical }) {
+  const cfg = config || {};
+  const env = checkImageEnv(cfg.Env, { sha, canonical });
+  const errors = [...env.errors];
+  const want = (canonical && canonical.config) || {};
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  for (const [k, floor] of Object.entries(FLOOR_CONFIG)) {
+    if (!same(want[k], floor)) errors.push(`policy/data/image.json config.${k} = ${JSON.stringify(want[k])}; o piso exige ${JSON.stringify(floor)}`);
+    // imagem sem Cmd/Entrypoint vem como null ou ausente: só a lista exata passa
+    const got = cfg[k] === undefined ? null : cfg[k];
+    if (!same(got, floor)) errors.push(`Config da imagem: ${k} = ${JSON.stringify(got)}; o contrato exige ${JSON.stringify(floor)} (entrypoint fixo, policy/data/image.json config)`);
+  }
+  const observed = { ...env.observed, Entrypoint: cfg.Entrypoint, Cmd: cfg.Cmd, User: cfg.User, WorkingDir: cfg.WorkingDir };
+  return { ok: errors.length === 0, errors: [...new Set(errors)], observed };
+}
+
+module.exports = { DATA_FILE, PLACEHOLDER, FLOOR_CONFIG, loadCanonical, parseEnv, checkImageEnv, checkImageConfig };
