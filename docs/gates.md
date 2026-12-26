@@ -1358,13 +1358,27 @@ nenhum agente deve rodar `gh variable set`). Não há atalho por label, comentá
 **Limite conhecido (fora do modelo de ameaça).** Os bots desta esteira agem com o **token do dono**, que é admin:
 tecnicamente eles **podem** gravar a variável. A âncora barra regressão e afrouxamento que chegam **só num commit**
 (v18, v19b, um `ENV` trocado, um teste apagado), não um agente malicioso com o token do dono; isso fica fora do modelo
-de ameaça (classe 1, regressão acidental, e configuração). Segundo limite: o código que confere o perímetro
-(`scripts/lib/perimeter.js`, `scripts/gates-catalog.js`, os workflows) roda **a partir do próprio commit**. Ele está
-dentro do perímetro (mudar qualquer um muda o digest), mas um commit que **remova a própria checagem** (apague o passo
-do catálogo e o do `release.yml`) não é conferido por ela: isso é afrouxamento deliberado da máquina, não regressão
-acidental. Fechar exigiria um verificador fora do diff (por exemplo um workflow `pull_request_target`, que roda o
-código da `main` sobre a árvore do PR só com leituras do git) e merge só com check verde, que esta conta não impõe
-(sem branch protection). Na empresa: branch protection com o check obrigatório e a variável (ou um Environment com
+de ameaça (classe 1, regressão acidental, e configuração).
+
+**Segundo limite: o verificador dentro do diff, e o que fecha.** O passo de perímetro do G7 roda no `pull_request`,
+com o código **do próprio commit** (`scripts/lib/perimeter.js`, `scripts/gates-catalog.js`, os workflows). Esses
+arquivos estão no perímetro (mudar qualquer um muda o digest), mas um commit que **remova a própria checagem** (apague
+o passo do catálogo e o do `release.yml`) não é conferido por ela. Por isso existe o
+**[`perimeter-guard`](../.github/workflows/perimeter-guard.yml)** (`pull_request_target`): o workflow e o código
+são os da **`main`**, e a árvore do PR é lida só como **dados** (`git fetch` de `refs/pull/<n>/head`, conferido contra
+`head.sha`; depois só `git ls-tree`/`git cat-file`). Não há checkout executável do head, `npm ci`, ação local nem
+script do PR; não há secrets; o `GITHUB_TOKEN` tem só `contents: read` (para o fetch num repo privado); nenhum valor
+do evento é interpolado em `run:` (só via `env`, com o SHA validado). Ele exige árvore protegida do head = `gates.lock`
+do head = `vars.GATES_LOCK_DIGEST`, então um PR que neutraliza a checagem reprova no guard (prova em
+[`test/scripts/perimeter-guard.test.js`](../test/scripts/perimeter-guard.test.js): o `perimeter.js` do ataque nunca
+roda e o guard reprova; só passa com o dono gravando o digest novo).
+
+**Isso não fecha dentro do repositório.** Um check vermelho não impede o merge sem **branch protection** (ou ruleset)
+na `main` com o check **`perimeter-guard` obrigatório** (e sem bypass para admins): o que fecha o limite é essa
+regra, que exige GitHub Pro ou repositório público (decisão do dono, fora desta correção). Até lá o guard é
+evidência e o processo é "merge só com `perimeter-guard` verde". Depois do merge, o `release.yml` (que roda no
+`push` com o código da `main`) repete a checagem, mas um merge que já trouxe a checagem removida também a removeria
+do release. Na empresa: branch protection com `perimeter-guard` obrigatório e a variável (ou um Environment com
 revisor obrigatório, indisponível em repositório privado no plano free) fora do alcance dos bots.
 
 **2. Guarda de identidade no caminho obrigatório.** A guarda saiu de `start()` e foi para
@@ -1389,7 +1403,7 @@ Onde cada camada barra:
 
 | Camada | v18 (comentário em `scripts/lib/identity.js`) | v19b (`CMD` sobe o handler sem `start()`) |
 |---|---|---|
-| **G7 perímetro** | `máquina protegida: scripts/lib/identity.js mudou` | `máquina protegida: Dockerfile mudou` |
+| **G7 perímetro** e **`perimeter-guard`** (código da `main`) | `máquina protegida: scripts/lib/identity.js mudou` | `máquina protegida: Dockerfile mudou` |
 | **G7 `conftest Dockerfile`** | n/a | `CMD no estágio final precisa ser exatamente ["src/server.js"]…` e `instrução 18 = CMD … o canônico exige CMD [exec] ["src/server.js"]` |
 | **App** | n/a | `createApp` sem SHA válido lança: `identidade do build inválida` |
 | **Contrato da imagem** | n/a | `Config da imagem: Cmd = […]; o contrato exige ["src/server.js"]` |
