@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { call, login } from './helpers.js';
-import { APP_JS, DASHBOARD_HTML, LOGIN_HTML, TOKENS as T } from '../src/dashboard.js';
-import { OUTFIT_SHA256 } from '../src/fonts/outfit.js';
+import { APP_JS, APP_JS_VERSION, DASHBOARD_HTML, LOGIN_HTML, TOKENS } from '../src/dashboard.js';
+import { GEIST_SHA256 } from '../src/fonts/geist.js';
+import { GEIST_MONO_SHA256 } from '../src/fonts/geist-mono.js';
 
 // WCAG 2.1: luminância relativa e razão de contraste
 function lum(hex) {
@@ -14,31 +15,57 @@ function contrast(a, b) {
   return (x + 0.05) / (y + 0.05);
 }
 
+const T = {
+  fundo: TOKENS['cor-fundo'],
+  superficie: TOKENS['cor-superficie'],
+  superficie2: TOKENS['cor-superficie-2'],
+  texto: TOKENS['cor-texto'],
+  texto2: TOKENS['cor-texto-2'],
+  texto3: TOKENS['cor-texto-3'],
+  acento: TOKENS['cor-acento'],
+  ok: TOKENS['cor-ok'],
+  aviso: TOKENS['cor-aviso'],
+  falha: TOKENS['cor-falha'],
+  simulado: TOKENS['cor-simulado'],
+  claro: TOKENS['cor-claro'],
+  sobreClaro: TOKENS['cor-sobre-claro'],
+};
+// CSS da página sem as declarações de fonte e sem o bloco de tokens (:root)
+function componentes(html) {
+  const css = html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'));
+  return css.replace(/@font-face\{[^}]*\}/g, '').replace(/:root\{[^}]*\}/, '');
+}
+
 describe('dashboard: visual e acessibilidade', () => {
-  it('texto com contraste AA (4,5:1) nos fundos onde aparece', () => {
-    const pares = [
-      ['texto sobre o cartão', T.meiaNoite, T.menta],
-      ['texto sobre o fundo', T.meiaNoite, T.fundo],
-      ['texto suave sobre o cartão', T.textoSuave, T.menta],
-      ['texto suave sobre o branco', T.textoSuave, T.superficie],
-      ['menta sobre o cartão DORA', T.menta, T.meiaNoite],
-      ['suave sobre o cartão DORA', T.palcoSuave, T.meiaNoite],
-      ['coral (incidente) sobre o cartão DORA', T.coral, T.meiaNoite],
-      ['chip Sucesso', T.okTexto, T.superficie],
-      ['chip Reprovado', T.erro, T.erroFundo],
-      ['chip Aviso', T.aviso, T.avisoFundo],
-      ['chip Rollback', T.menta, T.meiaNoite],
-      ['botão Entrar', T.meiaNoite, T.coral],
-    ];
+  it('texto com contraste AA (4,5:1) em cada fundo onde aparece', () => {
+    const pares = [];
+    for (const [nf, bg] of [['fundo', T.fundo], ['cartão', T.superficie], ['linha destacada', T.superficie2]]) {
+      for (const [nt, fg] of [['texto', T.texto], ['texto 2', T.texto2], ['texto 3', T.texto3], ['acento', T.acento], ['vermelho', T.falha]]) pares.push([`${nt} sobre ${nf}`, fg, bg]);
+    }
+    pares.push(['botão ativo do filtro e Entrar', T.sobreClaro, T.claro], ['Entrar com o mouse em cima', T.sobreClaro, T.texto2], ['pular para o conteúdo', T.sobreClaro, T.claro]);
     for (const [nome, fg, bg] of pares) expect(contrast(fg, bg), nome).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('marcas e ícones com 3:1 (aviso é a exceção documentada: legenda, dica e tabela)', () => {
-    expect(contrast(T.serieOk, T.menta)).toBeGreaterThanOrEqual(3);
-    expect(contrast(T.serieFalha, T.menta)).toBeGreaterThanOrEqual(3);
-    expect(contrast(T.okIcone, T.superficie)).toBeGreaterThanOrEqual(3);
-    expect(contrast(T.coral, T.meiaNoite)).toBeGreaterThanOrEqual(3);
+  it('marcas de status (anel, barras, ícones, pontos) com 3:1 sobre o fundo e os cartões', () => {
+    for (const [nome, cor] of [['ok', T.ok], ['aviso', T.aviso], ['falha', T.falha], ['simulado', T.simulado], ['acento (hoje)', T.acento], ['sem desfecho', T.texto3]]) {
+      for (const bg of [T.fundo, T.superficie, T.superficie2]) expect(contrast(cor, bg), nome + ' sobre ' + bg).toBeGreaterThanOrEqual(3);
+    }
     expect(DASHBOARD_HTML).toContain('Ver números em tabela');
+    expect(DASHBOARD_HTML).toContain('<caption>Deploys por dia nos últimos 14 dias</caption>');
+  });
+
+  it('tokens: cor, fonte, raio, espaçamento e sombra só no bloco :root; componentes sem valor solto', () => {
+    for (const html of [DASHBOARD_HTML, LOGIN_HTML]) {
+      const css = componentes(html);
+      expect(css, 'cor solta').not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+      expect(css, 'fonte solta').not.toMatch(/font-family:(?!var\()/);
+      expect(css, 'raio solto').not.toMatch(/border-radius:(?!var\(|50%|inherit)/);
+      expect(css, 'sombra solta').not.toMatch(/box-shadow:(?!var\()/);
+      expect(css, 'espaçamento solto').not.toMatch(/(?:margin|padding|gap)(?:-[a-z]+)?:[^;}]*\b(?!0\b)\d+(?:\.\d+)?(?:px|rem|em)/);
+      expect(css, 'tamanho de fonte solto').not.toMatch(/font-size:(?!var\(|inherit|100%)/);
+    }
+    // o SVG do logo também pinta por classe, sem cor fixa
+    expect(DASHBOARD_HTML.slice(DASHBOARD_HTML.indexOf('<body'))).not.toMatch(/(?:fill|stroke)="#/);
   });
 
   it('estados distinguíveis sem cor: cada um tem palavra e ícone', () => {
@@ -46,23 +73,33 @@ describe('dashboard: visual e acessibilidade', () => {
     for (const k of ['ok:', 'falha:', 'rollback:', 'aviso:']) expect(APP_JS).toContain(k);
   });
 
-  it('mantém filtro 7/30/90, linha do tempo, hora da atualização e Recomendações da IA', () => {
+  it('estrutura do brief: manchete, DORA com anel, barras de 14 dias, último incidente, reprovações, saúde dos gates, antigas, deploys e IA', () => {
     for (const d of ['7', '30', '90']) expect(DASHBOARD_HTML).toContain(`data-days="${d}"`);
-    for (const s of ['Linha do tempo', 'id="atualizado"', 'Recomendações da IA', 'Reprovações', 'Pular para o conteúdo', 'role="status"']) expect(DASHBOARD_HTML).toContain(s);
+    for (const s of ['class="manchete"', 'id="fatos"', 'Linha do tempo', 'Último incidente', 'Deploys por dia', 'Reprovações recentes', 'Saúde dos gates', 'Reprovações antigas', 'id="atualizado"', 'Recomendações da IA', 'Pular para o conteúdo', 'role="status"']) expect(DASHBOARD_HTML).toContain(s);
+    // cada cartão diz de onde vem o dado
+    expect(DASHBOARD_HTML.match(/class="origem"/g).length).toBe(DASHBOARD_HTML.match(/<section class="cartao/g).length);
+    // ordem do celular (uma coluna, ordem do DOM)
+    const ordem = [...DASHBOARD_HTML.matchAll(/<section class="cartao [^"]*\bc-([a-z]+)\b/g)].map((m) => m[1]);
+    expect(ordem).toEqual(['dora', 'tl', 'barras', 'falhas', 'gates', 'antigas', 'deploys', 'ia']);
     expect(APP_JS).toContain('Atualizado às ');
+    // a grade de saúde tem os 12 gates reais e nenhum G10
+    expect(APP_JS).toContain("var GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'W1', 'W2', 'W3'];");
+    expect(APP_JS).not.toContain('G10');
     // motivo completo: nada de cortar o texto do motivo
     expect(DASHBOARD_HTML).not.toContain('line-clamp');
     expect(DASHBOARD_HTML).not.toMatch(/\.motivo\{[^}]*overflow:hidden/);
   });
 
-  it('marco 2: seções recolhíveis (details/summary), DORA sempre fora delas; celular abre só linha do tempo e reprovações', () => {
-    const secoes = [...DASHBOARD_HTML.matchAll(/<details class="secao" open data-celular="(aberto|fechado)"><summary><h2 id="h-([a-z]+)">/g)].map((m) => [m[2], m[1]]);
-    expect(secoes).toEqual([['deploys', 'fechado'], ['tl', 'aberto'], ['gates', 'fechado'], ['falhas', 'aberto'], ['ia', 'fechado']]);
-    // os quatro números DORA ficam fora de qualquer details
-    const dora = DASHBOARD_HTML.slice(DASHBOARD_HTML.indexOf('c-dora'), DASHBOARD_HTML.indexOf('c-deploys'));
+  it('marco 2: seções recolhíveis com o título fora do botão; DORA sempre aberto; no celular fecham Deploys e IA', () => {
+    const secoes = [...DASHBOARD_HTML.matchAll(/<section class="cartao [^"]*" aria-labelledby="h-([a-z]+)"(?: id="sec-tl" tabindex="-1")? data-celular="(aberto|fechado)">/g)].map((m) => [m[1], m[2]]);
+    expect(secoes).toEqual([['tl', 'aberto'], ['falhas', 'aberto'], ['gates', 'aberto'], ['antigas', 'aberto'], ['deploys', 'fechado'], ['ia', 'fechado']]);
+    // o h2 fica fora do summary: h2 > button[aria-expanded] que controla o painel
+    expect(DASHBOARD_HTML).not.toContain('<summary><h2');
+    for (const [id] of secoes) expect(DASHBOARD_HTML).toContain(`<h2 id="h-${id}"><button type="button" class="abre" aria-expanded="true" aria-controls="p-${id}">`);
+    const dora = DASHBOARD_HTML.slice(DASHBOARD_HTML.indexOf('c-dora'), DASHBOARD_HTML.indexOf('c-tl'));
     expect(dora).not.toContain('<details');
+    expect(dora).not.toContain('class="abre"');
     expect(APP_JS).toContain("matchMedia('(max-width:599px)')");
-    // estados novos com palavra e ícone
     for (const w of ["'Simulado'", "'Amostra pequena'", 'simulado:', 'amostra:']) expect(APP_JS).toContain(w);
     expect(APP_JS).toContain('reprovações antigas');
     expect(APP_JS).toContain('sem motivo registrado (histórico anterior à base)');
@@ -70,35 +107,68 @@ describe('dashboard: visual e acessibilidade', () => {
     expect(APP_JS).not.toMatch(/timeline\.slice\(\)\.sort/);
   });
 
-  it('ícone do aviso de incidente com tamanho fixo (não estica até a largura da coluna)', () => {
-    expect(DASHBOARD_HTML).toMatch(/\.alerta svg\{width:16px;height:16px;flex:none\}/);
-    for (const sel of ['.chip svg', '.marco svg']) expect(DASHBOARD_HTML).toContain(sel + '{width:16px;height:16px');
+  it('aviso de incidente: role=alert só quando o incidente muda, ícone com tamanho fixo', () => {
+    expect(APP_JS).toContain('var novo = key !== incAnterior; incAnterior = key;');
+    expect(APP_JS).toContain('if (!novo && box.firstChild) return;');
+    expect(DASHBOARD_HTML).toMatch(/\.alerta svg\{width:var\(--icone\);height:var\(--icone\);flex:none/);
+    expect(TOKENS.icone).toBe('16px');
+    for (const sel of ['.chip svg', '.marco svg']) expect(DASHBOARD_HTML).toContain(sel + '{width:var(--icone);height:var(--icone)');
   });
 
-  it('chip Simulado: contraste AA no cartão e no cartão DORA', () => {
-    expect(contrast(T.meiaNoite, T.menta)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(T.menta, T.meiaNoite)).toBeGreaterThanOrEqual(4.5);
-    expect(DASHBOARD_HTML).toContain('.chip.simulado{background:transparent;color:var(--meia-noite);border:1.5px dashed');
+  it('chip Simulado: contorno tracejado laranja, texto com contraste AA', () => {
+    expect(DASHBOARD_HTML).toContain('.chip.simulado{background:transparent;color:var(--cor-texto);border:1px dashed var(--cor-simulado)}');
+    expect(contrast(T.texto, T.superficie)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('fonte Outfit servida pelo Worker, sem CDN de fontes', async () => {
-    const res = await call('/fonts/outfit-latin.woff2');
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toBe('font/woff2');
-    const buf = new Uint8Array(await res.arrayBuffer());
-    expect(String.fromCharCode(...buf.slice(0, 4))).toBe('wOF2');
-    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((b) => b.toString(16).padStart(2, '0')).join('');
-    expect(hash).toBe(OUTFIT_SHA256);
-    for (const page of [DASHBOARD_HTML, LOGIN_HTML]) {
-      expect(page).toContain('/fonts/outfit-latin.woff2');
-      expect(page).not.toContain('fonts.googleapis.com');
+  it('sem Chart.js nem CDN: anel e barras em SVG próprio', () => {
+    for (const page of [DASHBOARD_HTML, APP_JS]) {
+      expect(page).not.toMatch(/chart\.js|chart\.umd|jsdelivr|new window\.Chart/i);
     }
+    expect(APP_JS).toContain("class: 'anel'");
+    expect(APP_JS).toContain("class: 'barras'");
   });
 
-  it('CSP libera a fonte só de self', async () => {
+  it('fontes Geist e Geist Mono servidas pelo Worker, sem CDN de fontes', async () => {
+    for (const [rota, sha] of [['/fonts/geist-latin.woff2', GEIST_SHA256], ['/fonts/geist-mono-latin.woff2', GEIST_MONO_SHA256]]) {
+      const res = await call(rota);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toBe('font/woff2');
+      expect(res.headers.get('cache-control')).toContain('immutable');
+      const buf = new Uint8Array(await res.arrayBuffer());
+      expect(String.fromCharCode(...buf.slice(0, 4))).toBe('wOF2');
+      const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      expect(hash).toBe(sha);
+    }
+    for (const page of [DASHBOARD_HTML, LOGIN_HTML]) {
+      expect(page).toContain('/fonts/geist-latin.woff2');
+      expect(page).toContain('/fonts/geist-mono-latin.woff2');
+      expect(page).not.toContain('fonts.googleapis.com');
+      expect(page).not.toContain('Outfit');
+    }
+    expect((await call('/fonts/outfit-latin.woff2')).status).toBe(404);
+  });
+
+  it('CSP: script e fonte só de self', async () => {
     const cookie = await login();
     const csp = (await call('/', { headers: { cookie } })).headers.get('content-security-policy');
     expect(csp).toContain("font-src 'self'");
+    expect(csp).toContain("script-src 'self';");
     expect(csp).toContain("default-src 'none'");
+    expect(csp).not.toContain('jsdelivr');
+  });
+
+  it('app.js versionado: com o hash certo, cache privado imutável; sem ele, revalida', async () => {
+    const cookie = await login();
+    expect(APP_JS_VERSION).toMatch(/^[0-9a-f]{8}$/);
+    const page = await (await call('/', { headers: { cookie } })).text();
+    expect(page).toContain(`<script src="/app.js?v=${APP_JS_VERSION}"></script>`);
+    const ok = await call(`/app.js?v=${APP_JS_VERSION}`, { headers: { cookie } });
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+    expect((await call('/app.js?v=velho', { headers: { cookie } })).headers.get('cache-control')).toBe('no-cache');
+    expect((await call('/app.js', { headers: { cookie } })).headers.get('cache-control')).toBe('no-cache');
+    // a página em si continua sem cache (traz a versão atual do app.js)
+    expect((await call('/', { headers: { cookie } })).headers.get('cache-control')).toBe('no-store');
+    expect((await call(`/app.js?v=${APP_JS_VERSION}`)).status).toBe(401);
   });
 });

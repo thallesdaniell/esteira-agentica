@@ -7,7 +7,7 @@
  *   GET  /login, POST /login, POST /logout
  *   GET  /api/dora|deploys|deploys/:id|deploys/:id/deliveries|gates|ai|meta   (?days=7|30|90)
  *   GET  /healthz
- *   GET  /fonts/outfit-latin.woff2   fonte dos títulos (pública, OFL)
+ *   GET  /fonts/geist-latin.woff2, /fonts/geist-mono-latin.woff2   fontes Geist (públicas, OFL)
  */
 import schema from '../schema/event.v1.json';
 import { createValidator } from './lib/validate.js';
@@ -15,11 +15,13 @@ import { fromArgoNotification } from './lib/events.js';
 import { insertEvents } from './store.js';
 import { aiApi, deliveriesApi, deployTimelineApi, deploysApi, doraApi, gatesApi, metaApi, periodDays } from './api.js';
 import { canRead, createSession, hasWriteToken, loginBlocked, loginClient, recordLoginFailure, safeEqual, sessionCookie } from './auth.js';
-import { APP_JS, DASHBOARD_HTML, LOGIN_HTML } from './dashboard.js';
-import { outfitWoff2 } from './fonts/outfit.js';
+import { APP_JS, APP_JS_VERSION, DASHBOARD_HTML, LOGIN_HTML } from './dashboard.js';
+import { geistWoff2 } from './fonts/geist.js';
+import { geistMonoWoff2 } from './fonts/geist-mono.js';
 
 // (só o default export: o runtime trata todo export nomeado como handler)
 const MAX_BATCH = 500;
+const FONTS = { '/fonts/geist-latin.woff2': geistWoff2, '/fonts/geist-mono-latin.woff2': geistMonoWoff2 };
 const MAX_BODY_BYTES = 1024 * 1024;
 const validate = createValidator(schema);
 
@@ -29,7 +31,7 @@ const SECURITY_HEADERS = {
   'x-frame-options': 'DENY',
 };
 const CSP =
-  "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 function json(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), {
@@ -151,9 +153,8 @@ export default {
       if (pathname === '/healthz') return json({ status: 'ok' });
       if (pathname === '/events' && method === 'POST') return await postEvents(request, env);
       if (pathname === '/hooks/argo-rollouts' && method === 'POST') return await argoHook(request, env);
-      if (pathname === '/fonts/outfit-latin.woff2' && method === 'GET') {
-        return new Response(outfitWoff2(), { headers: { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=31536000, immutable', ...SECURITY_HEADERS } });
-      }
+      const font = method === 'GET' && FONTS[pathname];
+      if (font) return new Response(font(), { headers: { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=31536000, immutable', ...SECURITY_HEADERS } });
       if (pathname === '/login' && method === 'GET') return html(LOGIN_HTML);
       if (pathname === '/login' && method === 'POST') return await login(request, env);
       if (pathname === '/logout' && method === 'POST') {
@@ -165,7 +166,10 @@ export default {
           return pathname === '/' ? new Response(null, { status: 303, headers: { location: '/login', ...SECURITY_HEADERS } }) : json({ error: 'não autorizado' }, 401);
         }
         if (pathname === '/app.js') {
-          return new Response(APP_JS, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS } });
+          // A página pede /app.js?v=<hash do conteúdo>: com o hash certo, cache privado imutável
+          // (cada deploy muda o hash); sem ele, revalida sempre.
+          const cache = url.searchParams.get('v') === APP_JS_VERSION ? 'private, max-age=31536000, immutable' : 'no-cache';
+          return new Response(APP_JS, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': cache, ...SECURITY_HEADERS } });
         }
         return html(DASHBOARD_HTML.replace('__AUTH_MODE__', env.AUTH_MODE || 'password'));
       }

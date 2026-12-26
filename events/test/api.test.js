@@ -141,9 +141,10 @@ describe('GET /api/gates, /api/ai, /api/meta', () => {
 
   it('dashboard: HTML com os blocos e app.js', async () => {
     const page = await (await call('/', { headers: { cookie } })).text();
-    for (const s of ['DORA', 'Deploys', 'Gates', 'Recomendações da IA', 'chart.umd.min.js', 'integrity=']) expect(page).toContain(s);
+    for (const s of ['DORA', 'Deploys', 'Saúde dos gates', 'Recomendações da IA', '/app.js?v=']) expect(page).toContain(s);
+    expect(page).not.toContain('chart.umd.min.js');
     const js = await (await call('/app.js', { headers: { cookie } })).text();
-    expect(js).toContain('Sem dados até a Entrega 2.');
+    expect(js).toContain('Sem dados até a Entrega 2');
   });
 });
 
