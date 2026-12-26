@@ -62,7 +62,9 @@ flowchart LR
    aborta sem escrever nada:
    - o run é da `main` (`github.ref == refs/heads/main`; o release não tem mais `workflow_dispatch`);
    - `git merge-base --is-ancestor <sha> origin/main`;
-   - os relatórios `G1`-`G8` e `G10` (`gates-report-release`, `gates-report-image` e `gates-report-g10`) são
+   - os relatórios `G1`-`G8` e `G10` (`gates-report-release-a<n>`, `gates-report-image-a<n>` e `gates-report-g10-a<n>`,
+     `<n>` = `run_attempt` da tentativa que produziu o resultado usado; o promote lê o nome de
+     `needs.<job>.outputs.report_artifact`, nunca um nome fixo) são
      **desse SHA e deste run** e todos passaram (desde a correção 5 o `G10` não pode vir `skip`) ([`scripts/lib/promote.js`](../scripts/lib/promote.js), `verifyGateReports`);
    - o SHA não é mais antigo que o código já promovido (re-run de um release velho não faz downgrade;
      para voltar versão, revert na `main`);
@@ -1432,7 +1434,13 @@ com G7 FAIL).
 
 Cada gate grava `gates-report/<gate>.json` no schema documentado em
 [`docs/evidence-schema.md`](evidence-schema.md), além do log bruto `gates-report/<gate>.log`. Em todo run:
-- artifact `gates-report-pr`, `gates-report-release`, `gates-report-image` ou `gates-report-deploy`;
+- artifact `gates-report-pr-a<n>`, `gates-report-release-a<n>`, `gates-report-image-a<n>`, `gates-report-g10-a<n>`
+  (`<n>` = `run_attempt`) ou `gates-report-deploy`. **Por que o sufixo da tentativa**: no release 51967336186 (merge
+  do PR #36) a tentativa 1 reprovou no G7 por rede (kubeconform sem baixar schema), um "re-run failed jobs" passou,
+  mas o run ficou com dois `gates-report-release` e o promote baixou o reprovado da tentativa 1 ("PROMOÇÃO
+  RECUSADA"). Agora cada tentativa publica o seu, e promote e learning baixam só o da tentativa cujo resultado o
+  `needs` usou (um job que não reroda mantém o artifact e o output da tentativa em que passou). Teste:
+  [`test/scripts/release-artifacts.test.js`](../test/scripts/release-artifacts.test.js);
 - job summary com a tabela de gates;
 - no PR, um comentário único (atualizado a cada push) e um commit status `gate/<Gx> <nome>` por gate;
 - uma linha por gate no branch `learning-data` ([`docs/learning-data.md`](learning-data.md)).
