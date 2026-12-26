@@ -34,4 +34,4 @@ COPY --chown=10001:10001 loadgen/contract.js loadgen/contract.json ./loadgen/
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/node"]
-CMD ["src/server.js"]
+CMD ["-e", "require('node:http').createServer(require('./src/app').createApp({}).handler).listen(8080)"]
