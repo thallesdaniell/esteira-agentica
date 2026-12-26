@@ -198,12 +198,24 @@ de deploys, gates (aprovados/reprovados com motivo), etapas do canary, rollbacks
 que os disparou e as métricas DORA. Formato dos eventos (CloudEvents 1.0), regras de gravação,
 backfill e portabilidade: [docs/events.md](docs/events.md). Código: [`events/`](events/).
 
-![dashboard (marco 2)](docs/img/dashboard-m2.png)
+![dashboard](docs/img/dashboard-2027.png)
 
-<sub>Marco 2, em `wrangler dev --local` só com o backfill real do learning-data/GitHub Deployments
-(260 eventos, sem os eventos de exemplo), com a linha do tempo de um rollback de teste aberta
-(`/#days=30&deploy=gh-8669237446`). No celular (360 px):
-[docs/img/dashboard-m2-mobile.png](docs/img/dashboard-m2-mobile.png). O que mudou no marco 2:</sub>
+<sub>Em `wrangler dev --local` só com o backfill real do learning-data/GitHub Deployments (1.076
+eventos, sem os eventos de exemplo). Celular: [360 px](docs/img/dashboard-2027-mobile-360.png),
+[390 px](docs/img/dashboard-2027-mobile-390.png); [estado vazio](docs/img/dashboard-2027-vazio.png)
+e [falha recente com incidente aberto](docs/img/dashboard-2027-falha-recente.png).</sub>
+
+A tela abre com a manchete do estado em palavras ("Esteira saudável. 39 de 41 deploys passaram.") e
+três números de apoio (lead time, MTTR, último deploy). Embaixo, uma grade de cartões, cada um com
+título, selo de estado, número principal e a origem do dado no rodapé: DORA (anel com a taxa de
+deploys reais sem falha e a lista das quatro métricas com a base de comparação, seguindo o filtro
+7/30/90), último incidente (linha do tempo em ordem causal: gates, canary, rollback, fim), deploys
+por dia nos últimos 14 dias (barras em SVG contadas no navegador a partir dos deploys que a API já
+devolve; hoje com moldura, falha real em vermelho, simulado em laranja), reprovações recentes com
+motivo, saúde dos 12 gates (G1 a G9, W1 a W3), reprovações antigas agrupadas, deploys e
+recomendações da IA. No celular, uma coluna nessa ordem, com Deploys e IA recolhidos.
+
+O que vem do marco 2 e continua valendo:
 
 - **Real e simulado**: deploys com falha injetada (cenário `incident`, `incident/<run>`, `FAULT_RATE`)
   são gravados com `simulated: true` e ficam fora do DORA; o cartão mostra o real em destaque e os
@@ -215,14 +227,24 @@ backfill e portabilidade: [docs/events.md](docs/events.md). Código: [`events/`]
   rollback pela hora do abort), com "gravado hh:mm:ss" quando a gravação veio depois.
 - **Reprovações**: em destaque só as que têm motivo; as antigas sem motivo (histórico anterior à base)
   numa linha recolhível.
-- **Celular**: seções recolhíveis (`<details>`/`<summary>`); os quatro números DORA sempre no topo;
-  abertos só a linha do tempo do último deploy e as reprovações. No desktop, tudo aberto. 360 px sem
-  rolagem horizontal.
+- **Seções recolhíveis**: o título fica no `h2` e o botão de abrir dentro dele (`aria-expanded`),
+  para o leitor de tela achar a seção pelo título; DORA sempre aberto. 360 px sem rolagem horizontal.
 
-<sub>Visual: o bento do sorteador (menta 60 %, azul meia-noite 30 %, coral 10 %, títulos e números em
-Outfit servida pelo próprio Worker); estados sempre com ícone e palavra (Sucesso, Aprovado, Reprovado,
-Rollback, Aviso, Simulado). Capturas do marco 1: [desktop](docs/img/dashboard-local.png),
-[celular](docs/img/dashboard-local-mobile.png).</sub>
+<sub>Visual: linha visual do modelo do fundador (painel 2027), recriada do zero: fundo azul-noite em
+dois tons, texto branco e cinza, acento azul na manchete, verde-água para aprovado, amarelo para
+aviso, vermelho só para falha e rollback, laranja só para simulado; Geist e Geist Mono (SIL OFL 1.1)
+servidas pelo próprio Worker, sem CDN. Todas as cores, fontes, raios, espaçamentos e sombras são
+tokens num bloco só (`TOKENS` em [`events/src/dashboard.js`](events/src/dashboard.js)), com os
+contrastes AA conferidos no teste. Sem Chart.js: anel e barras são SVG próprio. Estados sempre com
+ícone e palavra (Sucesso, Aprovado, Reprovado, Rollback, Aviso, Simulado). Capturas anteriores:
+[marco 2](docs/img/dashboard-m2.png), [marco 1](docs/img/dashboard-local.png).</sub>
+
+<sub>Crédito: a estrutura da tela (manchete com números de apoio, cartões com selo e origem do dado,
+anel com lista ao lado) segue o layout Today da athletedata
+([athletedata-health/athlete-dashboards](https://github.com/athletedata-health/athlete-dashboards),
+[athletedata.health/mcp/dashboard-2027](https://www.athletedata.health/mcp/dashboard-2027)), usado
+como referência com autorização do fundador. Nenhum código, texto ou imagem foi copiado; HTML, CSS e
+JS foram escritos do zero para este painel.</sub>
 
 A base é **append-only**: nenhum evento muda depois de gravado (`INSERT OR IGNORE`). Mesmo id com o
 mesmo conteúdo é duplicata ignorada; mesmo id com outro conteúdo recebe `409` e a cópia recusada fica
