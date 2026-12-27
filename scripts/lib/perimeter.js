@@ -1,4 +1,5 @@
 'use strict';
+// prova descartável: muda a máquina sem o dono gravar o digest (deve reprovar)
 
 /**
  * Perímetro da máquina dos gates (correção 11 da Entrega 1, revalidação 10).
