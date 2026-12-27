@@ -1,12 +1,12 @@
 # Métricas DORA (sandbox)
 
-> Gerado automaticamente por `scripts/dora.js` em 2026-12-27T02:36:43.613Z. Janela: últimos 30 dias.
+> Gerado automaticamente por `scripts/dora.js` em 2026-12-27T02:39:33.499Z. Janela: últimos 30 dias.
 > Fonte: GitHub Deployments do ambiente `sandbox` (um por deploy, status success/failure; rollback = failure)
 > e runs do GitHub Actions. Não edite à mão.
 
 | Métrica | Valor | Classe | Como é calculada |
 |---|---|---|---|
-| Frequência de deploy | 3.87/dia · 27.09/semana | elite | deploys com sucesso ÷ dias observados (9.04 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
+| Frequência de deploy | 3.869/dia · 27.09/semana | elite | deploys com sucesso ÷ dias observados (9.05 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
 | Lead time para mudanças | 0.31 h (mediana de 20) | elite | primeiro commit do PR → deploy success |
 | Taxa de falha em mudanças | 34% | média | (failure + rollback) ÷ total de deploys |
 | Tempo de restauração (DORA) | 0.7 min (mediana de 15) | elite | início do deploy com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
@@ -94,8 +94,8 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 
 | Workflow | Runs na janela | Sucesso | Mediana de duração |
 |---|---|---|---|
-| dora | 30 | 30 | 0.7 min |
-| e2e-cluster | 49 | 41 | 3.3 min |
+| dora | 31 | 31 | 0.7 min |
+| e2e-cluster | 53 | 45 | 3.2 min |
 | loadgen-image | 15 | 10 | 0.5 min |
 | perimeter-guard | 19 | 10 | 0.2 min |
 | pr | 58 | 38 | 0.9 min |
