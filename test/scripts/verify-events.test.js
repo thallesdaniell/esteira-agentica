@@ -21,6 +21,8 @@ const env = {
   GITHUB_RUN_ID: '777',
   GITHUB_RUN_ATTEMPT: '2',
   EVENTS_WORKFLOW: 'release.yml',
+  // o job de gates do PR exporta GATE_PR; o e2e (release) não tem PR, e o context do Argo também não
+  GATE_PR: '',
 };
 const run = (e) => (...a) => spawnSync(process.execPath, [path.join(root, 'scripts/emit-event.js'), ...a], { encoding: 'utf8', env: e });
 
