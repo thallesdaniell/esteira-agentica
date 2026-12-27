@@ -2,15 +2,19 @@
 'use strict';
 
 /**
- * Lê GitHub Deployments (ambiente sandbox) e runs do Actions e gera
+ * Lê as promoções assinadas de env/sandbox e os runs do Actions que elas citam e gera
  * docs/dora.md e docs/dora.json.
  *
+ *   git fetch origin +refs/heads/env/sandbox:refs/remotes/origin/env/sandbox
  *   GITHUB_TOKEN=... GITHUB_REPOSITORY=dono/repo node scripts/dora.js [--window 30] [--out docs]
+ *        [--env-ref origin/env/sandbox]
  *        [--learning-file data/deploys.jsonl | --learning-ref origin/learning-data] [--no-learning]
  *
- * A medição de cada deploy vem do artefato do run que o fez (lib/dora-source.js,
- * correção 13) e os deploys de teste, de policy/data/dora-simulated.json. O learning-data é cache e é obrigatório (falha fechada): se divergir da
- * fonte, o DORA falha dizendo a entrada. --no-learning só para diagnóstico.
+ * Um deploy = um commit de env/sandbox assinado pela chave atual do release
+ * (lib/promotions.js, correção 14); desfecho, medição e horários vêm do artefato do run que
+ * ele cita (lib/dora-source.js). A API de Deployments não é lida. Os deploys de teste vêm de
+ * policy/data/dora-simulated.json. O learning-data é cache e é obrigatório (falha fechada): se
+ * divergir da fonte, o DORA falha dizendo a entrada. --no-learning só para diagnóstico.
  */
 
 const fs = require('node:fs');
@@ -19,9 +23,8 @@ const { gh, ghBuffer, paginate } = require('./github');
 const { spawnSync } = require('node:child_process');
 const { computeDora, renderDoraMarkdown, summarizeRuns, applySimulated } = require('./lib/dora');
 const { parseJsonl } = require('./lib/learning');
-const { ARTIFACT, terminal, MARKS_FILE, parseMarks, runIdOf, readSource, compareLearning, applySource } = require('./lib/dora-source');
-
-const ENVIRONMENT = process.env.DORA_ENVIRONMENT || 'sandbox';
+const { ARTIFACT, MARKS_FILE, parseMarks, readSource, compareLearning, applyLimit } = require('./lib/dora-source');
+const { readPromotions } = require('./lib/promotions');
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -61,25 +64,19 @@ async function firstCommitOfPr(repo, sha, cache) {
   return result;
 }
 
-/** Fonte de cada deploy com desfecho: Map deployment_id -> { run_id, status, measured_value, verified }. */
-async function loadSources(repo, deployments, runs, windowDays) {
+/** Desfecho de cada promoção assinada, na mesma ordem (lib/dora-source.js readSource). */
+async function loadDeploys(repo, promotions, runs, windowDays) {
   const runById = new Map(runs.map((r) => [r.id, r]));
-  const byRun = new Map();
-  for (const a of await paginate(`/repos/${repo}/actions/artifacts?name=${ARTIFACT}`, 'artifacts', { max: 10000 })) {
-    const id = a.workflow_run && a.workflow_run.id;
-    byRun.set(id, [...(byRun.get(id) || []), a]);
-  }
-  const todo = deployments.filter(terminal);
-  const sources = new Map();
+  const deploys = new Array(promotions.length);
   const errors = [];
+  const todo = [...promotions.entries()];
   const worker = async () => {
-    for (let d = todo.shift(); d; d = todo.shift()) {
+    for (let next = todo.shift(); next; next = todo.shift()) {
+      const [i, p] = next;
       try {
-        const id = runIdOf(d, repo);
-        const run = runById.get(id) || (await gh('GET', `/repos/${repo}/actions/runs/${id}`, null, { allow404: true }));
-        const s = await readSource(d, { repo, run, artifacts: byRun.get(id) || [], download: (a) => ghBuffer(`/repos/${repo}/actions/artifacts/${a.id}/zip`), windowDays });
-        if (!s.verified) console.log(`fora da janela e com artefato expirado, não conferido: deployment ${d.id}`);
-        sources.set(d.id, s);
+        const run = runById.get(p.run_id) || (await gh('GET', `/repos/${repo}/actions/runs/${p.run_id}`, null, { allow404: true }));
+        const artifacts = run ? await paginate(`/repos/${repo}/actions/runs/${p.run_id}/artifacts?name=${ARTIFACT}`, 'artifacts') : [];
+        deploys[i] = await readSource(p, { repo, run, artifacts, download: (a) => ghBuffer(`/repos/${repo}/actions/artifacts/${a.id}/zip`), windowDays });
       } catch (err) {
         errors.push(err.message);
       }
@@ -87,7 +84,7 @@ async function loadSources(repo, deployments, runs, windowDays) {
   };
   await Promise.all(Array.from({ length: 8 }, worker));
   if (errors.length) throw new Error(`fonte do DORA ilegível:\n  - ${errors.sort().join('\n  - ')}`);
-  return sources;
+  return deploys;
 }
 
 async function main() {
@@ -97,20 +94,14 @@ async function main() {
   const outDir = arg('out', 'docs');
 
   const learning = loadLearning();
-  const raw = await paginate(`/repos/${repo}/deployments?environment=${encodeURIComponent(ENVIRONMENT)}`);
-  const deployments = [];
-  for (const d of raw) {
-    const statuses = await paginate(`/repos/${repo}/deployments/${d.id}/statuses`);
-    // o sha do código-fonte vai no payload (a imagem); ref/sha do deployment é o mesmo commit
-    const sha = (d.payload && d.payload.source_sha) || d.sha;
-    deployments.push({ id: d.id, sha, created_at: d.created_at, run_url: d.payload && d.payload.run_url, statuses });
-  }
+  const { promotions, ignored } = readPromotions({ ref: arg('env-ref', 'origin/env/sandbox') });
+  if (!promotions.length) throw new Error('nenhuma promoção assinada pela chave atual do release em env/sandbox');
 
   const cache = new Map();
   const firstCommitBySha = {};
-  for (const d of deployments) {
-    const first = await firstCommitOfPr(repo, d.sha, cache);
-    if (first) firstCommitBySha[d.sha] = first;
+  for (const { source_commit: sha } of promotions) {
+    const first = await firstCommitOfPr(repo, sha, cache);
+    if (first) firstCommitBySha[sha] = first;
   }
 
   const since = new Date(Date.now() - windowDays * 86400000).toISOString().slice(0, 10);
@@ -118,17 +109,19 @@ async function main() {
 
   const maxErrorRate = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'policy', 'data', 'g9.json'), 'utf8')).g9.max_error_rate;
   const marks = parseMarks(fs.readFileSync(path.join(__dirname, '..', MARKS_FILE), 'utf8'));
-  const sources = await loadSources(repo, deployments, runs, windowDays);
+  const deploys = await loadDeploys(repo, promotions, runs, windowDays);
   if (learning) {
-    const diff = compareLearning(sources, learning, marks);
+    const diff = compareLearning(deploys, learning, marks);
     if (diff.length) throw new Error(`learning-data diverge da fonte (artefato do run e ${MARKS_FILE}):\n  - ${diff.join('\n  - ')}`);
   }
-  const applied = applySimulated(applySource(deployments, sources, { maxErrorRate }), marks);
-  for (const x of applied.excluded) console.log(`fora do DORA: deployment ${x.id} (${String(x.sha).slice(0, 7)}): ${x.reason}`);
-  const dora = computeDora({ deployments: applied.deployments, firstCommitBySha, windowDays });
+  const applied = applySimulated(applyLimit(deploys, { maxErrorRate }), marks);
+  const noOutcome = deploys.filter((d) => !d.status).map(({ commit, run_id, reason }) => ({ commit, run_id, reason }));
+  for (const x of applied.excluded) console.log(`fora do DORA: promoção ${x.id.slice(0, 12)} (${x.sha.slice(0, 7)}): ${x.reason}`);
+  for (const x of [...ignored, ...noOutcome]) console.log(`fora do DORA: commit ${x.commit.slice(0, 12)} de env/sandbox: ${x.reason}`);
+  const dora = computeDora({ deploys: applied.deploys, firstCommitBySha, windowDays });
   dora.excluded = applied.excluded;
   dora.learning = learning ? { records: learning.length } : null;
-  dora.source = { artifact: ARTIFACT, verified: [...sources.values()].filter((s) => s.verified).length, unverified: [...sources.values()].filter((s) => !s.verified).length };
+  dora.source = { branch: 'env/sandbox', artifact: ARTIFACT, promotions: promotions.length, verified: deploys.filter((d) => d.verified).length, unverified: deploys.filter((d) => d.verified === false).length, ignored, no_outcome: noOutcome };
   dora.pipeline = summarizeRuns(runs, { windowDays });
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'dora.json'), JSON.stringify(dora, null, 2) + '\n');

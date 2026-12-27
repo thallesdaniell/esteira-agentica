@@ -47,7 +47,7 @@ test('perimeter-guard: nada do PR é executado e nenhum valor do evento é inter
   for (const r of runBlocks) assert.ok(!r.includes('${{'), `interpolação em run: ${r.slice(0, 60)}`);
   assert.match(body, /\[\[ "\$HEAD_SHA" =~ \^\[0-9a-f\]\{40\}\$ \]\]/, 'SHA validado');
   assert.match(body, /git fetch --no-tags --depth=1 origin "\+refs\/pull\/\$\{PR_NUMBER\}\/head:refs\/perimeter-guard\/head"/);
-  assert.match(body, /run: node scripts\/gates-lock\.js check --commit "\$HEAD_SHA"/);
+  assert.match(body, /run: node scripts\/gates-lock\.js check --commit "\$HEAD_SHA" --pr "\$PR_NUMBER"$/m);
   assert.match(body, /GATES_LOCK_DIGEST: \$\{\{ vars\.GATES_LOCK_DIGEST \}\}/);
 });
 
