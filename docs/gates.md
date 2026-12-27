@@ -71,7 +71,7 @@ flowchart LR
      `<n>` = `run_attempt` da tentativa que produziu o resultado usado; o promote lê o nome de
      `needs.<job>.outputs.report_artifact`, nunca um nome fixo) são
      **desse SHA e deste run** e todos passaram (desde a correção 5 o `G10` não pode vir `skip`) ([`scripts/lib/promote.js`](../scripts/lib/promote.js), `verifyGateReports`);
-   - os rulesets ativos são os versionados (`scripts/rulesets-check.js`, correção 12; desligada até os rulesets existirem);
+   - os rulesets ativos são os versionados (`scripts/rulesets-check.js`, correção 12; ainda desligada por `drift_check`);
    - o SHA não é mais antigo que o código já promovido (re-run de um release velho não faz downgrade;
      para voltar versão, revert na `main`);
    - a chave do secret é a mesma da chave pública versionada.
@@ -1437,9 +1437,35 @@ assinatura válida e o Argo CD aplicou: ele confere **quem** assinou, não se a 
 de downgrade só existe no `promote`, e quem move o branch direto não passa por ela.
 
 **Rulesets.** Um por branch, com os payloads versionados em [`.github/rulesets/`](../.github/rulesets): `env/sandbox`,
-`learning-data`, `dora` e `incident/*`. Todos com `enforcement: active`, `bypass_actors: []` (vale para admin) e duas
-regras: `non_fast_forward` (sem force push) e `deletion` (sem exclusão).
-Estado: **pendente**. Os rulesets são criados com o ok do dono; os ids e os runs das provas entram aqui.
+`learning-data`, `dora` e `incident/*`. Todos com `enforcement: active`, `bypass_actors: []` (vale para admin) e as regras
+`non_fast_forward` (sem force push) e `deletion` (sem exclusão). Os três primeiros têm também `creation`. **Ativos desde
+2026-12-27**:
+
+| Branch | Id | Regras |
+|---|---|---|
+| `env/sandbox` | 30599586 | `non_fast_forward`, `deletion`, `creation` |
+| `learning-data` | 30599588 | `non_fast_forward`, `deletion`, `creation` |
+| `dora` | 30599591 | `non_fast_forward`, `deletion`, `creation` |
+| `incident/*` | 30599593 | `non_fast_forward`, `deletion` |
+
+**Por que `creation`.** O GitHub deixa um admin **renomear** um branch mesmo com as outras duas regras. Sem `creation`,
+renomear `env/sandbox` e criar o nome de novo na T1 refazia o replay sem editar o ruleset, e a checagem de deriva não
+acusaria (ataque reproduzido num branch de teste). Com ela, o nome não pode ser recriado por push, pela API nem
+renomeando outro branch para ele. Em `incident/*` a regra não entra, porque o e2e cria um branch por run.
+
+**Limite do rename.** Um admin ainda pode renomear `env/sandbox` para outro nome. Isso não põe nada no cluster: o Argo CD
+lê `env/sandbox`, deixa de achar a revisão e mantém o que já aplicou. Mas **trava as promoções**, porque o `promote` não
+consegue recriar o branch. Conserto: o dono desliga o ruleset, renomeia de volta, religa e fixa de novo. O mesmo vale
+para `learning-data` e `dora`: se sumirem, os scripts não os recriam sozinhos.
+
+**Provas (2026-12-27).** As de recusa rodaram em branches de teste com um ruleset de regras idênticas, sem tocar
+`env/sandbox`; o ruleset e os branches de teste foram apagados.
+- Force push da T1 (`8240c75`) sobre a T4 (`1d09945`), por git e pela API, e exclusão: recusados (`GH013`).
+- Rename seguido de recriação do nome na T1: aceito sem `creation`, recusado com ela.
+- Fast-forward sem assinatura e com chave efêmera: aceito pelo GitHub e recusado pelo Argo CD (e2e 52045277057 e
+  52045279818). A promoção `facf490`, assinada pela chave revogada `5FD637A1ABDCB542`, também foi recusada (52045282693).
+  A privada dessa chave foi perdida, então não dá para assinar um commit novo com ela.
+- Com os rulesets ativos: `dora` publicou (52045567308) e o e2e `incident` criou `incident/52045289087-a1` (52045289087).
 
 **A barreira contra replay é o ruleset, e basta uma.** Só com fast-forward, todo topo novo de `env/sandbox` descende do
 topo atual. A promoção T1 é ancestral da T4, então apontar o branch para ela nunca é fast-forward. O que ainda entra é
@@ -1459,11 +1485,10 @@ bypass, alvo (`ref_name`) ou regras diferentes reprovam, e nada é promovido. Er
   `updated_at` (e apagar e recriar troca o `id`) e reprova até o dono conferir e fixar de novo, inclusive um ruleset
   desligado e religado. A fixação está no perímetro (`gates.lock` e `GATES_LOCK_DIGEST`), sem outra variável. Um token
   com leitura de administração no release foi recusado: seria mais um secret com poder.
-- **Provas antes de ligar**, num ruleset real: edição só de bypass muda o `updated_at`; edição de alvo também;
-  apagar e recriar troca o `id`. Se a edição só de bypass não mudar o `updated_at`, a flag não é ligada. Estado:
-  **pendente**, os rulesets ainda não existem.
-- **Liga e desliga.** `drift_check` em `policy/data/rulesets.json`: `off` agora, porque os rulesets ainda não existem; o
-  release passa com um aviso. Um segundo PR, logo depois de criá-los, grava as fixações e muda para `on`. O arquivo está
+- **Provado num ruleset real de teste (2026-12-27):** edição só de bypass muda o `updated_at`; edição de alvo também;
+  apagar e recriar troca o `id`. Lido sem token de admin, o `bypass_actors` veio ausente com o bypass ativo.
+- **Liga e desliga.** `drift_check` em `policy/data/rulesets.json`: `off` por enquanto; o release passa com um aviso. As
+  fixações já estão gravadas, e um segundo PR muda para `on`. O arquivo está
   no perímetro, então desligar exige o digest do dono. Valor ausente ou inválido reprova.
 - **Limite.** A checagem **detecta, não impede**: roda só no release, então uma edição feita entre dois releases não
   gera alerta e só o release seguinte acusa.
@@ -1475,10 +1500,10 @@ código no perímetro para repetir o que o git já garante.
 
 | Branch | Quem escreve | Quem lê | O que protege | O que sobra |
 |---|---|---|---|---|
-| `env/sandbox` | só o job `promote` do `release.yml` (commit assinado, em cima do topo atual) | Argo CD (`targetRevision: env/sandbox`) | ruleset (sem replay, sem exclusão) + `signatureKeys` do AppProject (só a chave do release, `997B73D42BED2261`) | Quem tem escrita pode empurrar um commit **sem assinatura** por cima: não chega ao cluster, mas o Argo CD fica em `ComparisonError` até a próxima promoção. Cura: um release novo ou o re-run do job `promote` do último. **Secret legível** por workflow de qualquer branch do repo (sem Environment com revisor). |
+| `env/sandbox` | só o job `promote` do `release.yml` (commit assinado, em cima do topo atual) | Argo CD (`targetRevision: env/sandbox`) | ruleset (sem replay, sem exclusão, sem recriação) + `signatureKeys` do AppProject (só a chave do release, `997B73D42BED2261`) | Quem tem escrita pode empurrar um commit **sem assinatura** por cima: não chega ao cluster, mas o Argo CD fica em `ComparisonError` até a próxima promoção. Cura: um release novo ou o re-run do job `promote` do último. **Secret legível** por workflow de qualquer branch do repo (sem Environment com revisor). |
 | `learning-data` | `scripts/learning-append.js` (`pr.yml`, `release.yml`, `e2e-cluster.yml`) | só `scripts/dora.js`; nenhum gate | ruleset: o histórico não é reescrito nem apagado | Registro falso acrescentado distorce o DORA e fica visível no histórico; não aprova nem promove nada. |
 | `dora` | `dora.yml` | pessoas e o dashboard | ruleset; o conteúdo é regenerado a cada execução | Edição manual vale até a execução seguinte. |
-| `incident/<run>-a<tentativa>` | cenário `incident` do e2e (promoção atual + `FAULT_RATE` alto, chave **efêmera**) | só o kind do próprio run | ruleset (evidência preservada); a chave efêmera só é confiável naquele kind | Os branches se acumulam: apagar exige desligar o ruleset. Qualquer um com escrita pode criar outro. |
+| `incident/<run>-a<tentativa>` | cenário `incident` do e2e (promoção atual + `FAULT_RATE` alto, chave **efêmera**) | só o kind do próprio run; nenhum gate, promote ou métrica lê estes branches | ruleset (evidência preservada); a chave efêmera só é confiável naquele kind | Guarda a evidência de cada run e **não é fonte de deploy**: um replay aqui não tem efeito. Os branches se acumulam, porque apagar exige desligar o ruleset. Qualquer um com escrita pode criar outro. |
 
 **O que mudou no código para tudo ser fast-forward.**
 - `promote`, `learning-append.js` e `dora.yml` já empurravam sem force, sobre o topo remoto, e tentam de novo se

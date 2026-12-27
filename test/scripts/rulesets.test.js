@@ -124,6 +124,7 @@ test('alvo diferente reprova (include, exclude e target)', async () => {
 
 test('regra a menos reprova', async () => {
   fails(await drift((r) => (r.rules = r.rules.filter((x) => x.type !== 'non_fast_forward'))), /rules/);
+  fails(await drift((r) => (r.rules = r.rules.filter((x) => x.type !== 'creation'))), /rules/);
   fails(await drift((r) => (r.rules = [])), /rules/);
 });
 
