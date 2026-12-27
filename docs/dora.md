@@ -1,6 +1,6 @@
 # Métricas DORA (sandbox)
 
-> Gerado automaticamente por `scripts/dora.js` em 2026-12-27T05:59:19.859Z. Janela: últimos 30 dias.
+> Gerado automaticamente por `scripts/dora.js` em 2026-12-27T16:18:22.324Z. Janela: últimos 30 dias.
 > Fonte: promoções assinadas pela chave do release em `env/sandbox` (uma por deploy), os passos do job deploy e o
 > artefato do run que cada uma cita. A API de Deployments não entra na conta: só exibição. Não edite à mão.
 
@@ -104,7 +104,7 @@ GitHub Deployments em failure na janela sem falha correspondente numa promoção
 
 | Workflow | Runs na janela | Sucesso | Mediana de duração |
 |---|---|---|---|
-| dora | 36 | 36 | 0.7 min |
+| dora | 37 | 37 | 0.7 min |
 | e2e-cluster | 63 | 54 | 3.1 min |
 | loadgen-image | 15 | 10 | 0.5 min |
 | perimeter-guard | 28 | 19 | 0.2 min |
