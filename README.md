@@ -215,9 +215,10 @@ backfill e portabilidade: [docs/events.md](docs/events.md). Código: [`events/`]
 ![dashboard](docs/img/dashboard-2027.png)
 
 <sub>Em `wrangler dev --local` só com o backfill real (`origin/learning-data` e `origin/dora:docs/dora.json`,
-1.273 eventos, com o G10, sem os eventos de exemplo), na integração com a `main` de 26/12. Celular: [390 px](docs/img/dashboard-2027-mobile-390.png).
-Capturas do visual anterior (painel 2027): [360 px](docs/img/dashboard-2027-mobile-360.png), [estado vazio](docs/img/dashboard-2027-vazio.png)
-e [falha recente com incidente aberto](docs/img/dashboard-2027-falha-recente.png); saúde dos gates com o
+1.273 eventos, com o G10, sem os eventos de exemplo), na integração com a `main` de 26/12. Celular:
+[360 px](docs/img/dashboard-2027-mobile-360.png), [390 px](docs/img/dashboard-2027-mobile-390.png);
+[estado vazio](docs/img/dashboard-2027-vazio.png) e [falha recente com incidente aberto](docs/img/dashboard-2027-falha-recente.png)
+(esta com os eventos de exemplo); saúde dos gates com o
 último estado de cada um ([desktop](docs/img/dashboard-2027-gates.png), [390 px](docs/img/dashboard-2027-gates-mobile-390.png)).</sub>
 
 A tela abre com a manchete do estado em palavras ("Esteira saudável. 39 de 41 deploys passaram.") e
