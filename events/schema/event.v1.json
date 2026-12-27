@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/thallesdaniell/esteira-agentica/events/schema/event.v1.json",
+  "title": "Evento da esteira (CloudEvents 1.0, schemaversion 1)",
+  "description": "Envelope CloudEvents 1.0 (formato JSON) + dados de cada tipo. Usado pelo Worker (POST /events) e pelos testes do repositório. Documentação: docs/events.md.",
+  "type": "object",
+  "required": ["specversion", "id", "source", "type", "time", "subject", "datacontenttype", "env", "schemaversion", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "specversion": { "const": "1.0" },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$" },
+    "source": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "type": {
+      "enum": [
+        "pipeline.gate.finished",
+        "pipeline.run.finished",
+        "deploy.started",
+        "deploy.canary.step",
+        "deploy.canary.measured",
+        "deploy.rollback",
+        "deploy.finished"
+      ]
+    },
+    "time": { "type": "string", "format": "date-time" },
+    "subject": { "$ref": "#/$defs/sha" },
+    "datacontenttype": { "const": "application/json" },
+    "deployid": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$" },
+    "runid": { "type": "integer", "minimum": 1 },
+    "runattempt": { "type": "integer", "minimum": 1 },
+    "pr": { "type": "integer", "minimum": 1 },
+    "simulated": {
+      "description": "Extensão opcional: true quando a falha foi injetada de propósito (cenário incident do e2e, deploy a partir de incident/<run>, FAULT_RATE). Ausente (ou false) = real. Os emissores só gravam quando true. Aditiva: schemaversion continua 1.",
+      "type": "boolean"
+    },
+    "env": { "const": "sandbox" },
+    "schemaversion": { "const": "1" },
+    "data": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "pipeline.gate.finished" } } },
+      "then": { "properties": { "data": { "$ref": "#/$defs/gateFinished" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "pipeline.run.finished" } } },
+      "then": { "properties": { "data": { "$ref": "#/$defs/runFinished" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "deploy.started" } } },
+      "then": { "required": ["deployid"], "properties": { "data": { "$ref": "#/$defs/deployStarted" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "deploy.canary.step" } } },
+      "then": { "required": ["deployid"], "properties": { "data": { "$ref": "#/$defs/canaryStep" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "deploy.canary.measured" } } },
+      "then": { "required": ["deployid"], "properties": { "data": { "$ref": "#/$defs/canaryMeasured" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "deploy.rollback" } } },
+      "then": { "required": ["deployid"], "properties": { "data": { "$ref": "#/$defs/rollback" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "deploy.finished" } } },
+      "then": { "required": ["deployid"], "properties": { "data": { "$ref": "#/$defs/deployFinished" } } }
+    }
+  ],
+  "$defs": {
+    "sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "isoOrNull": { "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }] },
+    "urlOrNull": { "anyOf": [{ "type": "string", "format": "uri", "maxLength": 1000 }, { "type": "null" }] },
+    "rateOrNull": { "anyOf": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "null" }] },
+    "secondsOrNull": { "anyOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] },
+    "gateFinished": {
+      "type": "object",
+      "required": ["gate", "status", "reason", "measured", "threshold", "error_signature", "duration_s", "stage", "evidence_url"],
+      "properties": {
+        "gate": { "type": "string", "pattern": "^(G[1-9]|G10|W[1-3])$" },
+        "status": { "enum": ["pass", "fail", "warn", "skip"] },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "measured": { "anyOf": [{ "type": "number" }, { "type": "null" }] },
+        "threshold": { "anyOf": [{ "type": "number" }, { "type": "string", "maxLength": 300 }, { "type": "null" }] },
+        "error_signature": { "anyOf": [{ "type": "string", "pattern": "^[0-9a-f]{16}$" }, { "type": "null" }] },
+        "duration_s": { "$ref": "#/$defs/secondsOrNull" },
+        "stage": { "enum": ["pr", "release", "deploy", "local"] },
+        "evidence_url": { "$ref": "#/$defs/urlOrNull" },
+        "name": { "type": "string" },
+        "blocking": { "type": "boolean" },
+        "unit": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "tool_error": { "type": "boolean" },
+        "log_url": { "$ref": "#/$defs/urlOrNull" },
+        "deploy_commit": { "anyOf": [{ "$ref": "#/$defs/sha" }, { "type": "null" }] },
+        "occurred_at": {
+          "description": "Momento do fato quando difere do time (gravação). G9: hora em que a AnalysisRun falhou; no histórico importado, o instante do abort.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "backfill": { "type": "boolean" }
+      }
+    },
+    "runFinished": {
+      "type": "object",
+      "required": ["workflow", "conclusion", "duration_s"],
+      "properties": {
+        "workflow": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "conclusion": { "enum": ["success", "failure", "cancelled", "skipped", "timed_out", "neutral", "action_required"] },
+        "duration_s": { "$ref": "#/$defs/secondsOrNull" },
+        "run_url": { "$ref": "#/$defs/urlOrNull" },
+        "event": { "type": "string" },
+        "jobs": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "deployStarted": {
+      "type": "object",
+      "required": ["version", "image_digest", "source_commit", "deploy_commit"],
+      "properties": {
+        "version": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "image_digest": { "anyOf": [{ "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }, { "type": "null" }] },
+        "image": { "anyOf": [{ "type": "string", "maxLength": 300 }, { "type": "null" }] },
+        "source_commit": { "$ref": "#/$defs/sha" },
+        "deploy_commit": { "anyOf": [{ "$ref": "#/$defs/sha" }, { "type": "null" }] },
+        "scenario": { "type": "string" },
+        "github_deployment_id": { "type": "integer" },
+        "backfill": { "type": "boolean" }
+      }
+    },
+    "eventId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$" },
+    "canaryStep": {
+      "description": "Fato comum às duas fontes (Argo Rollouts notifications e runner): corpo idêntico, sem campos extras.",
+      "type": "object",
+      "required": ["step", "weight", "analysis_status", "threshold"],
+      "additionalProperties": false,
+      "properties": {
+        "step": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "weight": { "enum": [20, 50, 100] },
+        "analysis_status": { "enum": ["successful", "failed", "error", "inconclusive"] },
+        "threshold": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "canaryMeasured": {
+      "description": "Medição do runner numa etapa; aponta para o deploy.canary.step (step_event_id).",
+      "type": "object",
+      "required": ["step", "weight", "error_rate", "healthz", "step_event_id"],
+      "additionalProperties": false,
+      "properties": {
+        "step": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "weight": { "enum": [20, 50, 100] },
+        "error_rate": { "$ref": "#/$defs/rateOrNull" },
+        "healthz": { "enum": ["ok", "fail", null] },
+        "threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+        "analysis_status": { "enum": ["successful", "failed", "error", "inconclusive"] },
+        "analysis_run": { "type": "string", "maxLength": 253 },
+        "step_event_id": { "$ref": "#/$defs/eventId" }
+      }
+    },
+    "rollback": {
+      "description": "Fato comum às duas fontes; time = instante do abort. Taxa de erro e restored_at vão no deploy.finished.",
+      "type": "object",
+      "required": ["trigger", "threshold", "from_version", "to_version"],
+      "additionalProperties": false,
+      "properties": {
+        "trigger": { "const": "G9" },
+        "threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+        "from_version": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "to_version": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "backfill": { "type": "boolean" }
+      }
+    },
+    "deployFinished": {
+      "type": "object",
+      "required": ["result", "lead_time_s", "restored_at"],
+      "properties": {
+        "result": { "enum": ["success", "failure", "aborted"] },
+        "lead_time_s": { "$ref": "#/$defs/secondsOrNull" },
+        "restored_at": { "$ref": "#/$defs/isoOrNull" },
+        "started_at": { "$ref": "#/$defs/isoOrNull" },
+        "duration_s": { "$ref": "#/$defs/secondsOrNull" },
+        "error_rate": { "$ref": "#/$defs/rateOrNull" },
+        "version": { "type": "string" },
+        "source_commit": { "$ref": "#/$defs/sha" },
+        "github_deployment_id": { "anyOf": [{ "type": "integer" }, { "type": "null" }] },
+        "log_url": { "$ref": "#/$defs/urlOrNull" },
+        "rollback_event_id": { "$ref": "#/$defs/eventId" },
+        "observed_by": { "enum": ["e2e", "backfill"] },
+        "backfill": { "type": "boolean" }
+      }
+    }
+  }
+}

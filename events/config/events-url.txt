@@ -1,0 +1,11 @@
+# URL pública da base de eventos (Worker "esteira-events", events/wrangler.toml).
+# Único lugar com essa URL: os workflows que enviam eventos (gates, pr, release,
+# e2e-cluster) leem daqui via scripts/events-url.sh, e o events/scripts/deploy.sh
+# falha se ela divergir do subdomínio workers.dev que a API da Cloudflare devolve.
+# Não é segredo (o Bearer EVENTS_TOKEN é que protege a escrita).
+#
+# Enquanto houver o marcador <subdominio>, os workflows pulam o envio com ::warning::
+# (os eventos ficam no artifact events-pending-*) e o deploy se recusa a publicar.
+# Preencha com o subdomínio da conta (Workers & Pages → visão geral), ex.:
+#   https://esteira-events.minha-conta.workers.dev
+https://esteira-events.thallesdaniell.workers.dev

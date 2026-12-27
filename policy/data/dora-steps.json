@@ -5,6 +5,7 @@
     "before_apply": [
       "Set up job",
       "Run actions/checkout@v7",
+      "URL da base de eventos (events/config/events-url.txt; placeholder → pula o envio com aviso)",
       "Run actions/setup-node@v7",
       "Cache do conftest (política do G7 sobre argocd/)",
       "Instalar conftest (scripts/check-argocd.sh)",
@@ -14,6 +15,7 @@
     ],
     "from_apply": [
       "E2E (aplica a imagem nova)",
+      "Verificar a base de eventos (runner + Argo Rollouts notifications)",
       "Run actions/upload-artifact@v7"
     ],
     "undivided": {

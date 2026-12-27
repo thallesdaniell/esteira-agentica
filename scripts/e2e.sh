@@ -48,7 +48,10 @@
 #   all     (padrão) tudo num passo só.
 # Variáveis: SCENARIO, EXPECT (success|refused; refused só com smoke), TARGET_REF,
 #   BASE_REF, EXPECT_COMMIT (SHA do release; canary), FAULT_RATE (0.6), RECORD=1 (GitHub
-#   Deployment + learning-data), ENV_BRANCH (env/sandbox), GITHUB_TOKEN (ver bootstrap.sh),
+#   Deployment + learning-data + base de eventos), ENV_BRANCH (env/sandbox), GITHUB_TOKEN (ver bootstrap.sh),
+#   EVENTS_URL/EVENTS_TOKEN (base de eventos, docs/events.md; sem elas os eventos ficam em
+#   events-pending/*.ndjson para reenvio), EVENTS_SIMULATED (ligada sozinha no incident, em
+#   alvo incident/<run> e com FAULT_RATE != 0 no alvo: eventos com simulated=true),
 #   RELEASE_PUBKEY_FILE / ALLOW_TEST_KEY (teste local com chave própria).
 set -euo pipefail
 
@@ -86,6 +89,8 @@ log() { printf '\n==> [%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 kc() { kubectl -n "$NS" "$@"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 summary() { [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && printf '%s\n' "$@" >> "$GITHUB_STEP_SUMMARY"; return 0; }
+# base de eventos: nunca derruba o e2e (emit-event.js sai com 0 e guarda NDJSON se a base falhar)
+emit() { [[ "$RECORD" == "1" ]] || return 0; node "$ROOT/scripts/emit-event.js" "$@" || echo "aviso: emit-event $1 falhou (ignorado)"; }
 G=(git -c gpg.format=openpgp -c gpg.program=gpg -c user.name=esteira-e2e -c user.email=esteira-bot@users.noreply.github.com)
 
 # keyring só com a chave pública do release: verify-commit = "assinado pelo release"
@@ -182,6 +187,15 @@ case "$SCENARIO" in
     ;;
   *) echo "SCENARIO inválido: $SCENARIO" >&2; exit 2 ;;
 esac
+
+# Falha injetada de propósito (cenário incident, alvo incident/<run> ou FAULT_RATE != 0 no alvo):
+# todos os eventos deste run levam simulated=true (docs/events.md); o DORA separa real de simulado.
+TARGET_FAULT_RATE="$(git show "$TARGET:deploy/rollout.yaml" 2>/dev/null | awk '/name: FAULT_RATE/{getline; gsub(/[^0-9.]/, "", $0); print; exit}')"
+if [[ "$SCENARIO" == "incident" || "${TARGET_REF:-}" == incident/* || "${TARGET_REF:-}" == */incident/* ]] \
+  || awk -v r="${TARGET_FAULT_RATE:-0}" 'BEGIN{exit !(r+0 > 0)}'; then
+  export EVENTS_SIMULATED=1
+  log "eventos marcados como simulados (cenário=$SCENARIO, alvo=${TARGET_REF:-$TARGET}, FAULT_RATE=${TARGET_FAULT_RATE:-0})"
+fi
 
 # código-fonte (main) e imagem vêm do promotion.json do commit de ambiente
 SOURCE_SHA="$(promo "${TARGET}" source_commit)"; [[ -z "$SOURCE_SHA" && -n "$BASE" ]] && SOURCE_SHA="$(promo "$BASE" source_commit)"
@@ -383,6 +397,9 @@ if [[ -z "$BASE" ]]; then
     # primeiro deploy (sem versão anterior): registra direto como success
     DEP_ID="$(node scripts/record-deployment.js start --sha "$SOURCE_SHA" --image "$TARGET_IMAGE" --deploy-commit "$TARGET" --description "primeiro deploy ${SOURCE_SHA:0:7}")"
     node scripts/record-deployment.js finish --id "$DEP_ID" --state success --description "primeiro deploy: Healthy (sem canary)"
+    DEPLOY_ID="$(node scripts/emit-event.js deploy-id --run-id "${GITHUB_RUN_ID:-local}" --deploy-commit "$TARGET")"
+    emit deploy-started --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" --image "$TARGET_IMAGE" --scenario first
+    emit deploy-finished --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --result success --lead-time auto --github-deployment-id "$DEP_ID"
     node scripts/learning-append.js deploy --status success --commit "$SOURCE_SHA" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" \
       --deployment-id "$DEP_ID" --image "$TARGET_IMAGE" --out "$REPORT_DIR/deploy.json" || echo "aviso: learning-data indisponível"
   fi
@@ -394,6 +411,23 @@ fi
 STABLE_HASH="$(kc get rollout web -o jsonpath='{.status.stableRS}')"
 STARTED_AT="$(now)"
 DEP_ID=""
+# deployid = run + commit de promoção: o MESMO que o job promote calculou no release
+DEPLOY_ID="$(node scripts/emit-event.js deploy-id --run-id "${GITHUB_RUN_ID:-local}" --deploy-commit "$TARGET")"
+[[ -n "${GITHUB_OUTPUT:-}" ]] && echo "deploy_id=$DEPLOY_ID" >> "$GITHUB_OUTPUT"
+if [[ "$RECORD" == "1" ]]; then
+  # chamado pelo release, o deploy.started já foi gravado pelo job promote (mesmo id, outro corpo:
+  # gravar de novo daria 409, a base é append-only); incident/dispatch manual grava aqui
+  if [[ "${EVENTS_WORKFLOW:-}" != "release.yml" ]]; then
+    emit deploy-started --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" --image "$TARGET_IMAGE" --scenario "$SCENARIO"
+  fi
+  if [[ -n "${EVENTS_URL:-}" ]] && kubectl -n argo-rollouts get configmap argo-rollouts-notification-configmap >/dev/null 2>&1; then
+    # o Argo Rollouts notifications passa a mandar este deployid com o MESMO repo/workflow/run do runner:
+    # deploy.canary.step e deploy.rollback das duas fontes saem com o mesmo id e o mesmo corpo
+    CTX="$(node scripts/emit-event.js argo-context --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" --stable-commit "$BASE")"
+    kubectl -n argo-rollouts patch configmap argo-rollouts-notification-configmap --type merge \
+      -p "$(node -e 'console.log(JSON.stringify({data:{context:process.argv[1]}}))' "$CTX")" >/dev/null || true
+  fi
+fi
 if [[ "$RECORD" == "1" ]]; then
   DEP_ID="$(node scripts/record-deployment.js start --sha "$SOURCE_SHA" --image "$TARGET_IMAGE" --deploy-commit "$TARGET" --description "$SCENARIO ${TARGET:0:7}")"
   log "GitHub Deployment $DEP_ID criado (in_progress)"
@@ -443,6 +477,7 @@ log "Argo CD passa a acompanhar $ARGO_REVISION (= ${TARGET:0:12}; simula o auto-
 kubectl -n argocd patch application web --type merge -p "{\"spec\":{\"source\":{\"targetRevision\":\"$ARGO_REVISION\"}}}"
 
 OUTCOME=""
+EMITTED_RUNS=0
 deadline=$(( $(date +%s) + 900 ))
 while (( $(date +%s) < deadline )); do
   cur="$(kc get rollout web -o jsonpath='{.status.currentPodHash}')"
@@ -453,6 +488,13 @@ while (( $(date +%s) < deadline )); do
   ready_canary="$(kc get rs -l "rollouts-pod-template-hash=$cur" -o jsonpath='{.items[0].status.readyReplicas}' 2>/dev/null || true)"
   sigerr="$(app_field errors)"
   echo "  [$(date -u +%H:%M:%S)] phase=$phase passo=$step pods-canary-prontos=${ready_canary:-0}/5 estável=$stable canary=$cur abort=${abort:-false}${sigerr:+ ERRO Argo: $sigerr}$([[ $CHECK_IDENTITY == 1 ]] && echo " identidade=$IDENTITY")"
+  # cada análise concluída vira um deploy.canary.step (com a taxa de erro medida), enquanto roda
+  done_runs="$(kc get analysisrun -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}' 2>/dev/null | grep -cE '^(Successful|Failed|Error|Inconclusive)$' || true)"
+  if [[ "$RECORD" == "1" && "${done_runs:-0}" -gt "$EMITTED_RUNS" ]]; then
+    kc get analysisrun -o json > "$REPORT_DIR/analysisruns-live.json" 2>/dev/null \
+      && emit canary --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --runs "$REPORT_DIR/analysisruns-live.json" --since "$STARTED_AT" &
+    EMITTED_RUNS="$done_runs"
+  fi
   if [[ "$abort" == "true" ]]; then OUTCOME=failure; break; fi
   # correção 9: identidade do canary ANTES do passo de 100%; não confirmada até lá = abort
   if [[ "$CHECK_IDENTITY" == "1" && "$IDENTITY" == "pending" && -n "$cur" && "$cur" != "$STABLE_HASH" && "${ready_canary:-0}" -ge 1 ]]; then identity_canary "$cur"; fi
@@ -519,6 +561,20 @@ fi
 
 if [[ "$RECORD" == "1" ]]; then
   node scripts/record-deployment.js finish --id "$DEP_ID" --state "$OUTCOME" --description "$DESC"
+  wait || true # envios de etapas do canary ainda em andamento
+  # G9 (gates-report/G9.json) + etapas finais do canary + rollback + fim do deploy, todos com o mesmo deployid
+  mkdir -p "$REPORT_DIR/g9-only" && cp "$REPORT_DIR/G9.json" "$REPORT_DIR/g9-only/"
+  emit gates --dir "$REPORT_DIR/g9-only" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET"
+  emit canary --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --runs "$REPORT_DIR/analysisruns.json" --since "$STARTED_AT"
+  if [[ "$LEARN" == "rollback" ]]; then
+    # mesmo fato que o Argo Rollouts notifications manda (on-rollout-aborted); taxa e restored_at vão no deploy.finished
+    emit rollback --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --threshold 0.05 \
+      --from "${TARGET:0:12}" --to "${BASE:0:12}" --aborted-at "$ABORTED_AT"
+    ROLLBACK_FLAG="--rollback"
+  fi
+  RESULT="$([[ "$OUTCOME" == success ]] && echo success || { [[ "${ROLLED_BACK:-0}" == 1 ]] && echo aborted || echo failure; })"
+  emit deploy-finished --deploy-id "$DEPLOY_ID" --source-commit "$SOURCE_SHA" --result "$RESULT" --lead-time auto \
+    --started-at "$STARTED_AT" --restored-at "$RESTORED_AT" --github-deployment-id "$DEP_ID" --error-rate "${G9_VALUE}" ${ROLLBACK_FLAG:-}
   node scripts/learning-append.js gates --dir "$REPORT_DIR" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" || echo "aviso: learning-data indisponível"
   node scripts/learning-append.js deploy --status "$LEARN" --commit "$SOURCE_SHA" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" --value "${G9_VALUE}" \
     --message "$([[ $LEARN == success ]] || { [[ $IDENTITY == fail ]] && echo "rollback $G9_ERRORS" || echo "rollback G9: $G9_ERRORS"; })" --deployment-id "$DEP_ID" --image "$TARGET_IMAGE" \

@@ -73,4 +73,23 @@ async function currentJobUrl(env = process.env) {
   }
 }
 
-module.exports = { gh, ghBuffer, paginate, currentJobUrl, token };
+/** Data do primeiro commit do PR que levou este commit para a main (lead time DORA). */
+async function firstCommitOfPr(repo, sha, cache = new Map()) {
+  if (cache.has(sha)) return cache.get(sha);
+  let result = null;
+  try {
+    const pulls = await gh('GET', `/repos/${repo}/commits/${sha}/pulls`, null, { allow404: true });
+    const pr = (pulls || []).find((p) => p.merged_at) || (pulls || [])[0];
+    if (pr) {
+      const commits = await paginate(`/repos/${repo}/pulls/${pr.number}/commits`);
+      const dates = commits.map((c) => Date.parse(c.commit.author.date)).filter(Number.isFinite);
+      if (dates.length) result = new Date(Math.min(...dates)).toISOString();
+    }
+  } catch (err) {
+    console.warn(`aviso: sem PR para ${sha.slice(0, 7)} (${err.message.slice(0, 80)})`);
+  }
+  cache.set(sha, result);
+  return result;
+}
+
+module.exports = { gh, ghBuffer, paginate, currentJobUrl, token, firstCommitOfPr };

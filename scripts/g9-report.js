@@ -42,6 +42,8 @@ const report = buildReport({
   logFile: path.join(REPORT_DIR, 'G9.log'),
 });
 report.analysis_steps = result.steps;
+// hora em que a análise falhou (AnalysisRun): a linha do tempo ordena a reprovação por ela, não pela gravação
+if (result.failed_at) report.occurred_at = result.failed_at;
 // correção 5: cada medição com o erro visto pelo loadgen (cliente) e o informado pelo app, lado a lado
 report.g9 = { max_divergence: result.max_divergence, max_divergence_ratio: result.max_divergence_ratio, divergence_tolerance: { abs: canon.max_divergence, rel: canon.max_divergence_relative }, pairs: result.pairs };
 fs.mkdirSync(REPORT_DIR, { recursive: true });

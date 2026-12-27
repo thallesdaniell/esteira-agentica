@@ -10,6 +10,8 @@ e só nas exceções.
   canary com Argo Rollouts e análise via Prometheus (G9), tudo num cluster kind.
 - Registro: cada deploy é um commit assinado em `env/sandbox`, fonte das métricas [DORA](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md) (branch `dora`); o GitHub Deployment é só exibição.
 - Aprendizado: cada gate e cada deploy viram uma linha JSON no branch `learning-data`.
+- Eventos: gates, deploys, etapas do canary e rollbacks vão também para uma base única (Cloudflare D1) com
+  dashboard privado ([docs/events.md](docs/events.md)).
 
 ## Fluxo
 
@@ -31,6 +33,7 @@ flowchart LR
   direto["push direto sem assinatura<br/>(main ou env/sandbox)"] -.->|"ComparisonError GIT/GPG"| argo
   ok & rb --> dora["dora.yml → branch dora"]
   prwf & rel & canary -.-> ld[("branch learning-data")]
+  prwf & rel & canary -.->|eventos| ev[("base de eventos (D1)<br/>+ dashboard")]
 ```
 
 Sem branch protection (repositório privado em conta gratuita, a API devolve 403), o GitHub não impede
@@ -177,12 +180,17 @@ O canary com 60% de erro reprova na primeira análise (20%). O Argo Rollouts abo
 versão estável, e o GitHub Deployment (environment `e2e`) fica `failure` (`rollback G9 aborted_at=... restored_at=...`).
 É um teste, sem promoção assinada: **não entra no DORA**. Num release de verdade, do início do deploy até `restored_at` é o **tempo de restauração (DORA)**; até o próximo deploy com
 sucesso é o **tempo até a correção** (os dois aparecem separados no [DORA](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md)).
+Esse deploy é **simulado** (falha injetada de propósito): os eventos dele saem com `simulated: true`
+e ficam fora das métricas DORA reais, que mostram o rollback de teste à parte
+([docs/events.md](docs/events.md#real-e-simulado)).
 
 ## DORA
 
 [`dora.yml`](.github/workflows/dora.yml) roda todo dia (e sob demanda) `scripts/dora.js`, que lê as
 promoções assinadas de `env/sandbox`, os passos do job deploy e o artefato do run que cada uma cita ([fonte](docs/gates.md#fonte-do-dora-correções-13-a-15)) e regenera
-[docs/dora.md](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md) e [docs/dora.json](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.json) do branch `dora` (o `dora.yml` publica só lá, nunca na `main`):
+[docs/dora.md](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md) e [docs/dora.json](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.json) do branch `dora` (o `dora.yml` publica só lá, nunca na `main`).
+Com `--source events` o mesmo script lê a base de eventos (`GET /api/dora`,
+[docs/events.md](docs/events.md#dora)), só para comparar. Métricas:
 - frequência de deploy: deploys com sucesso ÷ dias **realmente observados** (do primeiro deploy até
   agora, mínimo 1 dia, máximo a janela), por dia e por semana;
 - lead time (primeiro commit do PR até o deploy com sucesso);
@@ -196,6 +204,237 @@ A classificação (elite/alta/média/baixa) e as faixas usadas estão escritas n
 [docs/dora.md](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md#classificação) (branch `dora`).
 
 Para rodar à mão, depois de `git fetch origin`: `GITHUB_REPOSITORY=thallesdaniell/esteira-agentica GH_TOKEN=$(gh auth token) node scripts/dora.js`.
+
+## Base de eventos e dashboard
+
+Uma base só (Cloudflare D1), fora do cluster efêmero, gravada enquanto a esteira roda, com uma tela
+de deploys, gates (aprovados/reprovados com motivo), etapas do canary, rollbacks com a taxa de erro
+que os disparou e as métricas DORA. Formato dos eventos (CloudEvents 1.0), regras de gravação,
+backfill e portabilidade: [docs/events.md](docs/events.md). Código: [`events/`](events/).
+
+![dashboard](docs/img/dashboard-2027.png)
+
+<sub>Em `wrangler dev --local` só com o backfill real (`origin/learning-data` e `origin/dora:docs/dora.json`,
+1.273 eventos, com o G10, sem os eventos de exemplo), na integração com a `main` de 26/12. Celular:
+[360 px](docs/img/dashboard-2027-mobile-360.png), [390 px](docs/img/dashboard-2027-mobile-390.png);
+[estado vazio](docs/img/dashboard-2027-vazio.png) e [falha recente com incidente aberto](docs/img/dashboard-2027-falha-recente.png)
+(esta com os eventos de exemplo); saúde dos gates com o
+último estado de cada um ([desktop](docs/img/dashboard-2027-gates.png), [390 px](docs/img/dashboard-2027-gates-mobile-390.png)).</sub>
+
+A tela abre com a manchete do estado em palavras ("Esteira saudável. 39 de 41 deploys passaram.") e
+três números de apoio (lead time, MTTR, último deploy). Embaixo, uma grade de cartões, cada um com
+título, selo de estado, número principal e a origem do dado no rodapé: DORA (anel com a taxa de
+deploys reais sem falha e a lista das quatro métricas com a base de comparação, seguindo o filtro
+7/30/90), último incidente (linha do tempo em ordem causal: gates, canary, rollback, fim), deploys
+por dia nos últimos 14 dias (barras em SVG contadas no navegador a partir dos deploys que a API já
+devolve; hoje com moldura, falha real em vermelho, simulado em laranja), reprovações recentes com
+motivo, saúde dos 13 gates (G1 a G10, W1 a W3, com o último estado real de cada um; simulados à parte), reprovações antigas agrupadas, deploys e
+recomendações da IA. No celular, uma coluna nessa ordem, com Deploys e IA recolhidos.
+
+O que vem do marco 2 e continua valendo:
+
+- **Real e simulado**: deploys com falha injetada (cenário `incident`, `incident/<run>`, `FAULT_RATE`)
+  são gravados com `simulated: true` e ficam fora do DORA; o cartão mostra o real em destaque e os
+  simulados à parte ("Taxa de falha real 0 %", "4 rollbacks de teste, fora da taxa"), e cada deploy
+  simulado tem o chip **Simulado** (contorno tracejado, ícone e palavra).
+- **Amostra pequena**: com menos de 14 dias observados ou menos de 10 deploys reais, "amostra pequena
+  (N deploys em D dias)" no lugar de Elite/Alta/Média/Baixa ([docs/dora.md do branch `dora`](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md)).
+- **Ordem causal** na linha do tempo: pela hora do fato (o G9 pela hora em que a análise falhou, o
+  rollback pela hora do abort), com "gravado hh:mm:ss" quando a gravação veio depois.
+- **Reprovações**: em destaque só as que têm motivo; as antigas sem motivo (histórico anterior à base)
+  numa linha recolhível.
+- **Seções recolhíveis**: o título fica no `h2` e o botão de abrir dentro dele (`aria-expanded`),
+  para o leitor de tela achar a seção pelo título; DORA sempre aberto. 360 px sem rolagem horizontal.
+
+<sub>Visual: tema Vantage da skill [Hallmark](https://github.com/Nutlope/hallmark) (MIT): fundo
+azul-preto, molduras só nos cantos, um único sinal lima para seleção e medida, aço para aprovado,
+amarelo para aviso, vermelho só para falha e rollback, laranja só para simulado; Geologica (SIL OFL 1.1)
+servida pelo próprio Worker, sem CDN. Cinco gráficos com os dados que a tela já carrega: taxa de erro
+por deploy, etapas do incidente, reprovações por dia e gate, duração dos deploys e execuções por gate. Todas as cores, fontes, raios, espaçamentos e sombras são
+tokens num bloco só (`TOKENS` em [`events/src/dashboard.js`](events/src/dashboard.js)), com os
+contrastes AA conferidos no teste. Sem Chart.js: todos os gráficos são SVG próprio. Estados sempre com
+ícone e palavra (Sucesso, Aprovado, Reprovado, Rollback, Aviso, Simulado). Capturas anteriores:
+[marco 2](docs/img/dashboard-m2.png), [marco 1](docs/img/dashboard-local.png).</sub>
+
+<sub>Crédito do tema: **Vantage**, da skill Hallmark
+([github.com/Nutlope/hallmark](https://github.com/Nutlope/hallmark)), licença MIT, Copyright (c) 2026
+Hallmark contributors. Texto da licença (o `LICENSE` do repositório Nutlope/hallmark, sem alteração),
+também em [NOTICE](NOTICE):</sub>
+
+<details>
+<summary>Licença MIT do Hallmark</summary>
+
+```text
+MIT License
+
+Copyright (c) 2026 Hallmark contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+</details>
+
+<sub>Crédito: a estrutura da tela (manchete com números de apoio, cartões com selo e origem do dado,
+anel com lista ao lado) segue o layout Today da athletedata
+([athletedata-health/athlete-dashboards](https://github.com/athletedata-health/athlete-dashboards),
+[athletedata.health/mcp/dashboard-2027](https://www.athletedata.health/mcp/dashboard-2027)), usado
+como referência com autorização do fundador. Nenhum código, texto ou imagem da athletedata foi copiado.</sub>
+
+A base é **append-only**: nenhum evento muda depois de gravado (`INSERT OR IGNORE`). Mesmo id com o
+mesmo conteúdo é duplicata ignorada; mesmo id com outro conteúdo recebe `409` e a cópia recusada fica
+registrada, sem sobrescrever. Informação que chega depois (taxa de erro de cada etapa, `restored_at`
+do rollback) vira evento novo que aponta para o primeiro; o dashboard e o DORA juntam os eventos por
+`deployid`. Regras completas em [docs/events.md](docs/events.md#regra-de-gravação-append-only).
+
+Os gates continuam decidindo sozinhos: falha ao gravar um evento nunca reprova nem libera deploy.
+`scripts/emit-event.js` tenta 4 vezes com backoff; se não der, grava NDJSON (artifact
+`events-pending-*` + aviso no job summary) e o job `events` do mesmo run reenvia.
+
+### Rodar localmente (sem conta nenhuma)
+
+```bash
+cd events && npm ci
+npm test                      # 62 testes no runtime de Workers (vitest + miniflare); npm run coverage
+cp .dev.vars.example .dev.vars                       # EVENTS_TOKEN e DASHBOARD_PASSWORD locais
+npm run migrate:local
+npm run dev                                          # http://127.0.0.1:8787 (senha do .dev.vars)
+# outro terminal, na raiz do repo:
+git fetch origin learning-data
+EVENTS_URL=http://127.0.0.1:8787 EVENTS_TOKEN=dev-token-troque node scripts/backfill-events.js   # rode 2x: 0 novos
+EVENTS_URL=http://127.0.0.1:8787 EVENTS_TOKEN=dev-token-troque node events/scripts/sample-events.js   # 1x por base
+EVENTS_URL=http://127.0.0.1:8787 EVENTS_TOKEN=dev-token-troque node scripts/verify-events.js \
+  --deploy-id 900000003-555555555555 --scenario incident --timeout-s 0   # incidente de exemplo: as duas fontes
+```
+
+Na raiz, `npm test` cobre emissor, reenvio, backfill e a equivalência do DORA (node --test).
+
+### Publicar (fase de publicação: depende do dono)
+
+Tudo no plano gratuito, sem cartão. Se algum passo pedir cartão, pare: nada aqui precisa dele.
+O dono não roda wrangler, não cria D1 nem variável: grava 4 secrets no repositório, informa o
+subdomínio workers.dev, e o workflow `events-deploy.yml` (script `events/scripts/deploy.sh`) faz o resto.
+
+1. **Conta Cloudflare** (grátis, só e-mail): <https://dash.cloudflare.com/sign-up>. Anote o *Account ID*
+   (Workers & Pages → visão geral). Abrir **Workers & Pages** uma vez registra o subdomínio
+   `<conta>.workers.dev`; sem ele o workflow falha dizendo isso. **Informe esse subdomínio** (passo 4).
+2. **API token** em *My Profile → API Tokens → Create Custom Token*, escopo na conta, só com
+   *Account → Workers Scripts: Edit* e *Account → D1: Edit*.
+3. **Os 4 secrets do repositório**:
+   ```bash
+   R=thallesdaniell/esteira-agentica
+   gh secret set CLOUDFLARE_API_TOKEN  --repo $R          # cola o token do passo 2
+   gh secret set CLOUDFLARE_ACCOUNT_ID --repo $R          # Account ID do passo 1
+   openssl rand -hex 32 | gh secret set EVENTS_TOKEN --repo $R   # Bearer de ingestão (Worker e workflows)
+   gh secret set DASHBOARD_PASSWORD    --repo $R          # frase longa; trocar invalida as sessões
+   ```
+   `EVENTS_TOKEN` é o mesmo secret que `gates.yml`, `pr.yml`, `release.yml` e `e2e-cluster.yml`
+   usam para enviar eventos, então o valor do Worker e o dos workflows não divergem.
+4. **URL da base no repo** (não é segredo; um único arquivo): a última linha de
+   [`events/config/events-url.txt`](events/config/events-url.txt) é
+   `https://esteira-events.thallesdaniell.workers.dev` (o `name` do `events/wrangler.toml` + o
+   subdomínio do passo 1); se o subdomínio ou o nome mudar, troque essa linha num commit. `gates.yml`, `pr.yml`,
+   `release.yml` e `e2e-cluster.yml` leem a URL desse arquivo (`scripts/events-url.sh`). Enquanto
+   ele tiver um marcador como `<subdominio>`, os workflows pulam o envio com `::warning::` sem falhar (os
+   eventos ficam no artifact `events-pending-*`; o backfill do passo 6 recupera o histórico) e o
+   deploy se recusa a publicar.
+5. **Deploy pelo Actions**: `gh workflow run events-deploy.yml --repo $R` (ou push na `main` mudando
+   `events/`). O job roda os testes e depois, de forma idempotente:
+   - falha com mensagem clara se faltar algum dos 4 secrets (diz qual) ou se a conta não tiver
+     subdomínio workers.dev (consulta `GET /accounts/<id>/workers/subdomain`, sem pergunta interativa);
+   - falha com `::error::` se `events/config/events-url.txt` ainda for placeholder ou divergir de
+     `https://<name>.<subdomínio>.workers.dev` (diz a linha exata a commitar), para não publicar num
+     lugar e enviar eventos para outro;
+   - acha o D1 `esteira-events` por nome (`wrangler d1 list --json`) e cria se não existir
+     (`wrangler d1 create`); o id vai para o `wrangler.toml` só na cópia do runner;
+   - aplica as migrações (`wrangler d1 migrations apply esteira-events --remote`);
+   - grava `EVENTS_TOKEN` e `DASHBOARD_PASSWORD` no Worker (`wrangler secret put`, valor por stdin,
+     mascarado; nada de `set -x`);
+   - publica (`wrangler deploy`) e escreve a URL no job summary.
+
+Testes: `node --test test/scripts/events-deploy.test.js` (wrangler e curl falsos: D1 existe, D1 não
+existe, secret faltando, subdomínio ausente, URL do arquivo coincide/diverge/placeholder, nenhum
+valor no log) e `node --test test/scripts/events-url.test.js` (leitura do arquivo e workflows
+emissores com placeholder e com URL preenchida).
+
+6. **Backfill** (uma vez): `git fetch origin && EVENTS_URL=$(scripts/events-url.sh) EVENTS_TOKEN=<valor do secret> GITHUB_REPOSITORY=thallesdaniell/esteira-agentica node scripts/backfill-events.js`.
+7. **Conferir**: abrir o dashboard e entrar; abrir um PR e ver os gates chegarem.
+8. **Validar as duas fontes do canary** (Argo Rollouts notifications + observador do runner; hoje só o runner,
+    ver [Duas fontes do canary](docs/events.md#duas-fontes-do-canary)) no kind
+    do e2e, com o Worker publicado:
+    ```bash
+    gh workflow run e2e-cluster.yml --repo thallesdaniell/esteira-agentica -f scenario=canary -f verify_events=true
+    gh workflow run e2e-cluster.yml --repo thallesdaniell/esteira-agentica -f scenario=incident -f verify_events=true
+    ```
+    O passo "Verificar a base de eventos" mostra, no log e no job summary, a tabela de cada evento do
+    deploy com o canal da primeira cópia (`api` = runner, `argo-hook` = Argo) e as repetições, e
+    ✅/❌ para: chegaram eventos do runner; chegaram eventos do Argo; a mesma etapa (canary) ou o
+    rollback (incident) chegou pelas duas e a segunda foi ignorada como duplicata; nenhum conflito.
+    Fica vermelho se algum item falhar. Não é gate: o release não usa `verify_events`.
+
+### Login: senha agora, Access depois
+
+Decisão do CTO: **senha** (`AUTH_MODE = "password"`) por padrão; **Cloudflare Access** fica para
+depois (o token do deploy não tem permissão de Access). Os dois caminhos estão implementados e testados.
+
+**Caminho 1, senha** (`AUTH_MODE = "password"`, o padrão). `DASHBOARD_PASSWORD` é secret do Worker,
+gravado pelo deploy a partir do secret do repo (passo 3). Login correto gera cookie de sessão assinado (HMAC-SHA256, 7 dias) com `HttpOnly`,
+`Secure`, `SameSite=Strict`; comparação da senha em tempo constante. **Limite de tentativas**: 5 erros
+do mesmo IP (`CF-Connecting-IP`) em 15 minutos bloqueiam aquele IP, e 50 erros no total bloqueiam
+todo login (contra tentativa distribuída); enquanto bloqueado, a resposta é `429` com `Retry-After`
+e nem a senha certa é conferida. As falhas ficam na tabela `login_failures` (apagadas depois de 1
+dia). Testes em `events/test/auth.test.js` ("limite de tentativas").
+
+**Caminho 2, Cloudflare Access (depois)** (Zero Trust Free, até 50 usuários, login por código no e-mail).
+*Zero Trust → Access → Applications → Self-hosted*, domínio do Worker, política "Allow" só com o
+e-mail do dono e método *One-time PIN*; crie uma segunda aplicação (ou regra *Bypass*) para os
+caminhos `/events`, `/hooks/*` e `/healthz` (protegidos pelo Bearer). Depois: `AUTH_MODE = "access"`
+em `wrangler.toml`, `ACCESS_TEAM_DOMAIN` (`<time>.cloudflareaccess.com`) e `ACCESS_AUD`
+(Application Audience tag) como vars, e `wrangler deploy`. O Worker confere o JWT
+`Cf-Access-Jwt-Assertion` (assinatura RS256, audience, emissor, validade) e desliga o `/login`;
+`dora.js` no CI continua usando o Bearer. Testado localmente com chaves geradas no teste
+(`events/test/auth.test.js`); falta testar com um time real.
+
+### Custo zero
+
+| Recurso | Limite do plano gratuito* | Uso estimado |
+|---|---|---|
+| Workers Free | 100.000 requisições/dia, 10 ms de CPU por requisição | ~50-100 POSTs/dia da esteira + ~6 GETs por carga do dashboard; CPU de cada rota fica em poucos ms |
+| D1 Free: escrita | 100.000 linhas escritas/dia (índices contam) | ~13 eventos por PR, ~25 por release com canary; 30 runs/dia ≈ 600 eventos ≈ 3.000 linhas com índices (3%) |
+| D1 Free: leitura | 5 milhões de linhas lidas/dia | ~15-20 mil linhas por carga do dashboard (janela de 30 dias); 30 cargas/dia ≈ 600 mil (12%). O dashboard atualiza a cada 5 min e só com a aba visível |
+| D1 Free: armazenamento | 5 GB | ~1 KB por evento: 1 milhão de eventos ≈ 1 GB (anos de uso) |
+| Cloudflare Access (opcional) | Zero Trust Free, 50 usuários | 1 usuário |
+| GitHub Actions | 2.000 min/mês (repo privado) | +1 job `events` por run (≤ 1 min), ver tabela abaixo |
+
+<sub>* Limites da página de preços da Cloudflare na data desta entrega; confira de novo na publicação.
+Passar do limite gratuito **não gera cobrança** (sem cartão, a requisição recebe erro); se a base
+recusar, os eventos vão para NDJSON e nada na esteira muda.</sub>
+
+### Minutos com a base de eventos
+
+| Execução | Antes | Com a base | Medido |
+|---|---|---|---|
+| `pr` | 1 (1 job) | 2 (gates + job `events`, ~15 s) | pendente (fase de publicação) |
+| `release` com canary | 10 | 10 (job `learning` vira `events`; passo novo no promote, segundos) | pendente (fase de publicação) |
+| `release` bloqueado por gate | 2 | 2 | pendente (fase de publicação) |
+| `e2e-cluster` manual (incident/unsigned) | 4 | 5 (+ job `events`) | pendente (fase de publicação) |
+| `e2e-cluster` com `verify_events` (canary/incident) | – | +0,5 a 3 (espera as notificações do Argo, até 3 min) | pendente (fase de publicação) |
+| `events-deploy` (só em mudança de `events/`) | – | 1 (npm ci + 47 testes + deploy) | pendente (fase de publicação) |
 
 ## Evidência desta entrega
 
@@ -249,9 +488,10 @@ ou em push que mexa na infraestrutura; release ignora mudanças só em docs.
 src/                 app (server, handler, métricas)
 loadgen/             medidor EXTERNO do G9 (imagem própria, fixada por digest no canônico; CODEOWNERS)
 test/                testes (node --test), incluindo os scripts da esteira
-scripts/             gate.js, gates-catalog.js, promote.sh/promote.js, learning-append.js, dora.js,
-                     record-deployment.js, rollback-times.js, bootstrap.sh, e2e.sh, install-tools.sh;
-                     lógica pura em scripts/lib/
+scripts/             gate.js, gates-catalog.js, promote.sh/promote.js, emit-event.js, backfill-events.js,
+                     learning-append.js, dora.js, record-deployment.js, rollback-times.js, bootstrap.sh,
+                     e2e.sh, install-tools.sh; lógica pura em scripts/lib/
+events/              base de eventos: Worker (ingestão, API, dashboard), schema, migração D1, testes vitest
 deploy/              manifests (Rollout, Services, AnalysisTemplate, loadgen); na main com digest
                      placeholder do app (o loadgen tem o digest dele fixado), copiados para env/sandbox
                      com o digest real do app pelo promote
@@ -259,7 +499,7 @@ argocd/              Application (segue env/sandbox), AppProject (signatureKeys)
 cluster/             values dos charts (Argo CD, Rollouts, Prometheus)
 policy/              política OPA do G7 + testes (igualdade estrita: deploy/, argocd/, cluster/; presença);
                      policy/data/ com os documentos canônicos (g9.json gera a tabela do G9 em docs/gates.md)
-docs/                gates.md, evidence-schema.md, learning-data.md (dora.md e dora.json ficam no branch dora)
+docs/                gates.md, evidence-schema.md, events.md, learning-data.md (dora.md e dora.json ficam no branch dora)
 ```
 
 ## Próximas entregas
@@ -268,5 +508,5 @@ docs/                gates.md, evidence-schema.md, learning-data.md (dora.md e d
   quando um gate falha, explica a causa, propõe a correção ou abre um PR. Os gates continuam sendo
   quem decide; a IA não libera deploy.
 - **Entrega 3: incidente e aprendizado.** No rollback do G9, um agente correlaciona `analysis_steps`,
-  métricas e o diff da mudança, redige o pós-incidente e usa o histórico do branch `learning-data`
+  métricas e o diff da mudança, redige o pós-incidente e usa o histórico da base de eventos ([docs/events.md](docs/events.md), que já importou o `learning-data`)
   (assinaturas de erro recorrentes, reruns, testes instáveis) para sugerir melhorias na própria esteira.

@@ -20,6 +20,8 @@
 #      por digest e faz um commit ASSINADO (GPG);
 #   5. e2e: kind efêmero + Argo CD + canary (G9); antes do passo de 100% o canary
 #      precisa responder commit = github.sha (correção 9), senão abort + rollback.
+#   6. events: grava gates (G1-G10, W1-W3), deploy e run na base de eventos
+#      (docs/events.md) e reenvia o que ficou pendente. Nunca decide nada.
 # Sem workflow_dispatch: só um push na main dispara (e o promote ainda confere
 # github.ref). Risco residual e recomendação: docs/gates.md.
 name: release
@@ -64,6 +66,7 @@ jobs:
       image: ${{ steps.push.outputs.image }}
       digest: ${{ steps.push.outputs.digest }}
       report_artifact: ${{ steps.report.outputs.name }}
+      evidence_url: ${{ steps.evidence.outputs.artifact-url }}
     env:
       GATE_STAGE: release
       GATE_JOB_NAME: imagem + G8
@@ -119,6 +122,7 @@ jobs:
         if: always()
         run: echo "name=gates-report-image-a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
+        id: evidence
         if: always()
         with:
           name: ${{ steps.report.outputs.name }}
@@ -151,6 +155,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       report_artifact: ${{ steps.report.outputs.name }}
+      evidence_url: ${{ steps.evidence.outputs.artifact-url }}
     env:
       GATE_STAGE: release
       GITHUB_TOKEN: ${{ github.token }}   # imagePullSecret do GHCR no kind (packages: read)
@@ -183,6 +188,7 @@ jobs:
         if: always()
         run: echo "name=gates-report-g10-a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
+        id: evidence
         if: always()
         with:
           name: ${{ steps.report.outputs.name }}
@@ -209,6 +215,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: URL da base de eventos (events/config/events-url.txt; placeholder → pula o envio com aviso)
+        run: bash scripts/events-url.sh --github-env
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -263,6 +271,24 @@ jobs:
             --target "${GITHUB_SHA}" --prerelease \
             --title "sandbox ${GITHUB_SHA::7}" \
             --notes "Imagem ${{ needs.image.outputs.image }} aprovada em G1-G8 (run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) e promovida para env/sandbox (${{ steps.promote.outputs.deploy_sha }}). SBOM SPDX anexado (W1)."
+      # Base de eventos: deploy.started (deployid = run + commit de promoção; o e2e usa o mesmo)
+      - name: Base de eventos (deploy.started)
+        if: steps.promote.outputs.changed == 'true'
+        continue-on-error: true
+        env:
+          EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
+          DEPLOY_SHA: ${{ steps.promote.outputs.deploy_sha }}
+          IMAGE_REF: ${{ needs.image.outputs.image }}
+        run: |
+          id="$(node scripts/emit-event.js deploy-id --run-id "$GITHUB_RUN_ID" --deploy-commit "$DEPLOY_SHA")"
+          node scripts/emit-event.js deploy-started --deploy-id "$id" --source-commit "$GITHUB_SHA" --deploy-commit "$DEPLOY_SHA" --image "$IMAGE_REF" --scenario release
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: events-pending-promote
+          path: events-pending/
+          retention-days: 30
+          if-no-files-found: ignore
 
   e2e:
     name: deploy (Argo CD + canary)
@@ -275,8 +301,10 @@ jobs:
       base_ref: ${{ needs.promote.outputs.base_sha }}
       record: true
       environment: sandbox   # GitHub Deployment do deploy de verdade (só exibição, correção 14)
+      caller: release
       # correção 9: identidade do canary = SHA deste release (do CI, nunca da imagem)
       expected_commit: ${{ github.sha }}
+    secrets: inherit    # EVENTS_TOKEN (base de eventos)
 
   learning:
     name: dados de aprendizado (gates do release)
@@ -318,3 +346,80 @@ jobs:
             [[ -d "$d" ]] || continue
             node scripts/learning-append.js gates --dir "$d" --source-commit "$GITHUB_SHA" --deploy-commit "${DEPLOY_COMMIT:-}"
           done
+
+  # Base de eventos (docs/events.md): um pipeline.gate.finished por gate do release,
+  # da imagem e do G10 (já com o deploy_commit, se houve promoção), reenvio do que
+  # ficou pendente (NDJSON dos outros jobs) e pipeline.run.finished. Nunca reprova o release.
+  events:
+    name: base de eventos
+    needs: [gates, image, g10, promote, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    env:
+      EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: URL da base de eventos (events/config/events-url.txt; placeholder → pula o envio com aviso)
+        run: bash scripts/events-url.sh --github-env
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # mesmos artifacts do job learning: só os das tentativas que o run usou
+      - uses: actions/download-artifact@v8
+        if: needs.gates.outputs.report_artifact != ''
+        continue-on-error: true
+        with:
+          name: ${{ needs.gates.outputs.report_artifact }}
+          path: reports/release
+      - uses: actions/download-artifact@v8
+        if: needs.image.outputs.report_artifact != ''
+        continue-on-error: true
+        with:
+          name: ${{ needs.image.outputs.report_artifact }}
+          path: reports/image
+      - uses: actions/download-artifact@v8
+        if: needs.g10.outputs.report_artifact != ''
+        continue-on-error: true
+        with:
+          name: ${{ needs.g10.outputs.report_artifact }}
+          path: reports/g10
+      - name: Gates do release, da imagem e do G10 (source_commit = SHA da main; deploy_commit = promoção, se houve)
+        env:
+          DEPLOY_COMMIT: ${{ needs.promote.outputs.deploy_sha }}
+          EVIDENCE_RELEASE: ${{ needs.gates.outputs.evidence_url }}
+          EVIDENCE_IMAGE: ${{ needs.image.outputs.evidence_url }}
+          EVIDENCE_G10: ${{ needs.g10.outputs.evidence_url }}
+        run: |
+          [[ -d reports/release ]] && node scripts/emit-event.js gates --dir reports/release \
+            --source-commit "$GITHUB_SHA" --deploy-commit "${DEPLOY_COMMIT:-}" --evidence-url "${EVIDENCE_RELEASE:-}"
+          [[ -d reports/image ]] && node scripts/emit-event.js gates --dir reports/image \
+            --source-commit "$GITHUB_SHA" --deploy-commit "${DEPLOY_COMMIT:-}" --evidence-url "${EVIDENCE_IMAGE:-}"
+          [[ -d reports/g10 ]] && node scripts/emit-event.js gates --dir reports/g10 \
+            --source-commit "$GITHUB_SHA" --deploy-commit "${DEPLOY_COMMIT:-}" --evidence-url "${EVIDENCE_G10:-}"
+          true
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: events-pending-*
+          path: events-pending
+      - name: Reenviar eventos pendentes
+        run: node scripts/emit-event.js resend --dir events-pending
+      - name: pipeline.run.finished
+        run: |
+          results='gates=${{ needs.gates.result }},image=${{ needs.image.result }},g10=${{ needs.g10.result }},promote=${{ needs.promote.result }},e2e=${{ needs.e2e.result }}'
+          conclusion=success
+          [[ "$results" == *=cancelled* ]] && conclusion=cancelled
+          [[ "$results" == *=failure* ]] && conclusion=failure
+          started="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --jq .run_started_at || true)"
+          node scripts/emit-event.js run-finished --workflow release.yml --conclusion "$conclusion" --started-at "$started" --jobs "$results"
+      - name: Eventos que continuam pendentes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: events-pending-retry
+          path: events-pending/
+          retention-days: 30
+          if-no-files-found: ignore

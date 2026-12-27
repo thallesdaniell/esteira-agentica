@@ -1,0 +1,88 @@
+# NÃO APLICADO. Template do Argo Rollouts notifications guardado para quando o dono
+# aprovar a entrada em cluster/ (correção 11: cluster/ só com os arquivos de
+# policy/data/g9.json tree_whitelist e igual a policy/data/cluster.json). Até lá
+# o canary chega só pelo runner (scripts/e2e.sh). Ver docs/events.md, Duas fontes do canary.
+#
+# Argo Rollouts notifications -> base de eventos (POST /hooks/argo-rollouts do
+# Worker, docs/events.md). Aplicado pelo scripts/bootstrap.sh SÓ quando
+# EVENTS_URL e EVENTS_TOKEN existem no ambiente; o token vira o Secret
+# argo-rollouts-notification-secret (chave events-token) dentro do cluster e
+# nunca é gravado no repositório.
+#
+# O Worker converte cada notificação em evento com o MESMO id e o MESMO corpo
+# que o observador do runner (scripts/e2e.sh) grava para o mesmo fato:
+# deploy.canary.step (etapa + resultado da análise) e deploy.rollback (abort).
+# A base é append-only (INSERT OR IGNORE): a segunda cópia é ignorada como
+# duplicata e fica registrada em event_repeats com o canal (argo-hook | api).
+# O deploy.finished e as medições (taxa de erro, /healthz) são só do runner.
+# Verificação com as duas fontes: scripts/verify-events.js (README).
+#
+# "context" é preenchido pelo e2e (scripts/e2e.sh) com o deployid do run logo
+# antes de o canary começar; com deployId vazio o Worker ignora a notificação
+# (ex.: a sincronização da versão base). simulated: "true" no cenário incident
+# (falha injetada): os eventos saem com simulated=true, igual aos do runner.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argo-rollouts-notification-configmap
+  namespace: argo-rollouts
+data:
+  context: |
+    deployId: ""
+    runId: ""
+    runAttempt: ""
+    repository: ""
+    workflow: ""
+    sourceCommit: ""
+    deployCommit: ""
+    stableCommit: ""
+    simulated: ""
+  service.webhook.esteira-events: |
+    url: $events-url
+    headers:
+      - name: Authorization
+        value: Bearer $events-token
+      - name: Content-Type
+        value: application/json
+  template.esteira-step-completed: |
+    webhook:
+      esteira-events:
+        method: POST
+        path: /hooks/argo-rollouts
+        body: |
+          {"trigger":"on-rollout-step-completed","rollout":{{toJson .rollout.metadata.name}},"namespace":{{toJson .rollout.metadata.namespace}},"context":{{toJson .context}},"status":{"currentStepIndex":{{if .rollout.status.currentStepIndex}}{{.rollout.status.currentStepIndex}}{{else}}null{{end}},"phase":{{toJson .rollout.status.phase}},"message":{{toJson .rollout.status.message}},"abort":{{toJson .rollout.status.abort}},"abortedAt":{{toJson .rollout.status.abortedAt}},"stableRS":{{toJson .rollout.status.stableRS}},"currentPodHash":{{toJson .rollout.status.currentPodHash}}},"steps":{{toJson .rollout.spec.strategy.canary.steps}}}
+  template.esteira-analysis-failed: |
+    webhook:
+      esteira-events:
+        method: POST
+        path: /hooks/argo-rollouts
+        body: |
+          {"trigger":"on-analysis-run-failed","rollout":{{toJson .rollout.metadata.name}},"namespace":{{toJson .rollout.metadata.namespace}},"context":{{toJson .context}},"status":{"currentStepIndex":{{if .rollout.status.currentStepIndex}}{{.rollout.status.currentStepIndex}}{{else}}null{{end}},"phase":{{toJson .rollout.status.phase}},"message":{{toJson .rollout.status.message}},"abort":{{toJson .rollout.status.abort}},"abortedAt":{{toJson .rollout.status.abortedAt}},"stableRS":{{toJson .rollout.status.stableRS}},"currentPodHash":{{toJson .rollout.status.currentPodHash}}},"steps":{{toJson .rollout.spec.strategy.canary.steps}}}
+  template.esteira-analysis-error: |
+    webhook:
+      esteira-events:
+        method: POST
+        path: /hooks/argo-rollouts
+        body: |
+          {"trigger":"on-analysis-run-error","rollout":{{toJson .rollout.metadata.name}},"namespace":{{toJson .rollout.metadata.namespace}},"context":{{toJson .context}},"status":{"currentStepIndex":{{if .rollout.status.currentStepIndex}}{{.rollout.status.currentStepIndex}}{{else}}null{{end}},"phase":{{toJson .rollout.status.phase}},"message":{{toJson .rollout.status.message}},"abort":{{toJson .rollout.status.abort}},"abortedAt":{{toJson .rollout.status.abortedAt}},"stableRS":{{toJson .rollout.status.stableRS}},"currentPodHash":{{toJson .rollout.status.currentPodHash}}},"steps":{{toJson .rollout.spec.strategy.canary.steps}}}
+  template.esteira-aborted: |
+    webhook:
+      esteira-events:
+        method: POST
+        path: /hooks/argo-rollouts
+        body: |
+          {"trigger":"on-rollout-aborted","rollout":{{toJson .rollout.metadata.name}},"namespace":{{toJson .rollout.metadata.namespace}},"context":{{toJson .context}},"status":{"currentStepIndex":{{if .rollout.status.currentStepIndex}}{{.rollout.status.currentStepIndex}}{{else}}null{{end}},"phase":{{toJson .rollout.status.phase}},"message":{{toJson .rollout.status.message}},"abort":{{toJson .rollout.status.abort}},"abortedAt":{{toJson .rollout.status.abortedAt}},"stableRS":{{toJson .rollout.status.stableRS}},"currentPodHash":{{toJson .rollout.status.currentPodHash}}},"steps":{{toJson .rollout.spec.strategy.canary.steps}}}
+  # Os gatilhos nativos do Argo Rollouts (on-rollout-step-completed etc.) já
+  # existem no controller; aqui só ligamos cada um ao template acima.
+  trigger.on-rollout-step-completed: |
+    - send: [esteira-step-completed]
+  trigger.on-analysis-run-failed: |
+    - send: [esteira-analysis-failed]
+  trigger.on-analysis-run-error: |
+    - send: [esteira-analysis-error]
+  trigger.on-rollout-aborted: |
+    - send: [esteira-aborted]
+  # Assinatura padrão: vale para todo Rollout (sem anotação no deploy/).
+  subscriptions: |
+    - recipients: [esteira-events]
+      triggers: [on-rollout-step-completed, on-analysis-run-failed, on-analysis-run-error, on-rollout-aborted]

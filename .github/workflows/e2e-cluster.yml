@@ -44,9 +44,13 @@ on:
         type: string
         default: '0.6'
       record:
-        description: registrar GitHub Deployment (environment e2e, fora do DORA) e learning-data
+        description: registrar GitHub Deployment (environment e2e, fora do DORA), learning-data e base de eventos
         type: boolean
         default: true
+      verify_events:
+        description: conferir na base publicada que o canary/rollback chegou pelo runner E pelo Argo Rollouts notifications e que a duplicata foi ignorada (canary/incident; precisa da URL em events/config/events-url.txt e do secret EVENTS_TOKEN)
+        type: boolean
+        default: false
       g10_skip_g7:
         description: g10 - instalar a configuração SEM o G7 (defesa em profundidade)
         type: boolean
@@ -75,6 +79,10 @@ on:
       environment:
         type: string
         default: e2e
+      caller:
+        description: workflow que chamou (release); vazio = este workflow grava o próprio pipeline.run.finished
+        type: string
+        default: ''
       # correção 9: SHA do release (github.sha de quem chamou); o canary precisa
       # responder esse commit antes do passo de 100% (scripts/identity.js)
       expected_commit:
@@ -125,6 +133,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: URL da base de eventos (events/config/events-url.txt; placeholder → pula o envio com aviso)
+        run: bash scripts/events-url.sh --github-env
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -164,6 +174,7 @@ jobs:
           BASE_REF: ${{ inputs.base_ref }}
         run: scripts/e2e.sh
       - name: E2E (aplica a imagem nova)
+        id: e2e
         if: inputs.scenario != 'g10'
         env:
           E2E_PHASE: ${{ inputs.scenario == 'canary' && 'deploy' || 'all' }}
@@ -177,11 +188,66 @@ jobs:
           FAULT_RATE: ${{ inputs.fault_rate || '0.6' }}
           DEPLOYMENT_ENVIRONMENT: ${{ inputs.environment || 'e2e' }}
           RECORD: ${{ (inputs.record && contains(fromJSON('["canary","incident"]'), inputs.scenario || 'smoke')) && '1' || '0' }}
+          # base de eventos (docs/events.md): e2e + Argo Rollouts notifications (token vira Secret só no kind)
+          EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
+          EVENTS_WORKFLOW: ${{ inputs.caller != '' && format('{0}.yml', inputs.caller) || 'e2e-cluster.yml' }}
         run: scripts/e2e.sh
+      # Só no dispatch manual com verify_events: falha (vermelho) se as duas fontes não forem confirmadas.
+      # Não é gate: o release não passa este input e nunca roda este passo.
+      - name: Verificar a base de eventos (runner + Argo Rollouts notifications)
+        if: always() && inputs.verify_events && steps.e2e.outputs.deploy_id != '' && env.EVENTS_URL != ''
+        env:
+          EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
+        run: node scripts/verify-events.js --deploy-id "${{ steps.e2e.outputs.deploy_id }}" --scenario "${{ inputs.scenario }}" --timeout-s 180
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: gates-report-deploy
           path: gates-report/
           retention-days: 90   # fonte do DORA (janela de 30 dias; correção 13)
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: events-pending-e2e
+          path: events-pending/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # Rodado sozinho (dispatch ou push): reenvia pendentes e grava pipeline.run.finished.
+  # Chamado pelo release, quem faz isso é o job events do release.
+  events:
+    needs: e2e
+    if: always() && inputs.caller == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    env:
+      EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: URL da base de eventos (events/config/events-url.txt; placeholder → pula o envio com aviso)
+        run: bash scripts/events-url.sh --github-env
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: events-pending-*
+          path: events-pending
+      - name: Reenviar eventos pendentes
+        run: node scripts/emit-event.js resend --dir events-pending
+      - name: pipeline.run.finished
+        run: |
+          started="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --jq .run_started_at || true)"
+          node scripts/emit-event.js run-finished --workflow e2e-cluster.yml --conclusion "${{ needs.e2e.result }}" --started-at "$started" --jobs "e2e=${{ needs.e2e.result }}"
+      - name: Eventos que continuam pendentes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: events-pending-retry
+          path: events-pending/
+          retention-days: 30
           if-no-files-found: ignore

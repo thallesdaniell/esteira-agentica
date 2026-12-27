@@ -1,0 +1,51 @@
+# Base de eventos (docs/events.md): testa e publica o Worker + migrações do D1.
+# Roda manualmente ou em push na main que mude events/. Sem passo manual: o script
+# events/scripts/deploy.sh acha o D1 "esteira-events" por nome (cria se faltar), aplica
+# as migrações, grava os secrets do Worker e publica (README "Publicar").
+#
+# Secrets do repo (os 4 obrigatórios; falta algum → o job falha dizendo qual):
+#   CLOUDFLARE_API_TOKEN   token Custom só com Workers Scripts: Edit e D1: Edit
+#   CLOUDFLARE_ACCOUNT_ID
+#   EVENTS_TOKEN           Bearer de ingestão (mesmo secret dos workflows que enviam eventos)
+#   DASHBOARD_PASSWORD     senha do dashboard (AUTH_MODE = "password")
+name: events-deploy
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'events/**'
+      - '.github/workflows/events-deploy.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: events-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: events
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: events/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Testes (vitest no runtime de Workers, local)
+        run: npm run coverage
+      - name: Publicar (D1, migrações, secrets do Worker, deploy)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
+          DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
+        run: bash scripts/deploy.sh

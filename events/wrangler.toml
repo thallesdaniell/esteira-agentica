@@ -1,0 +1,25 @@
+# Worker da base de eventos + dashboard (docs/events.md, README "Base de eventos e dashboard").
+# Plano gratuito: Workers Free + D1 Free, sem cartão.
+name = "esteira-events"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+# password (login com DASHBOARD_PASSWORD) ou access (Cloudflare Access na frente;
+# defina também ACCESS_TEAM_DOMAIN e ACCESS_AUD)
+AUTH_MODE = "password"
+
+# Secrets (nunca neste arquivo; o events-deploy.yml grava a partir dos secrets do repo):
+#   EVENTS_TOKEN        Bearer para POST /events e /hooks/argo-rollouts
+#   DASHBOARD_PASSWORD  senha do dashboard (AUTH_MODE=password)
+# Local: copie .dev.vars.example para .dev.vars.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "esteira-events"
+# Placeholder: no deploy, events/scripts/deploy.sh acha (ou cria) o D1 por nome e troca
+# este id só na cópia do runner. Para `wrangler dev --local` qualquer valor serve.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"

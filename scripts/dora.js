@@ -9,6 +9,7 @@
  *   GITHUB_TOKEN=... GITHUB_REPOSITORY=dono/repo node scripts/dora.js [--window 30] [--out docs]
  *        [--env-ref origin/env/sandbox]
  *        [--learning-file data/deploys.jsonl | --learning-ref origin/learning-data] [--no-learning]
+ *   EVENTS_URL=... EVENTS_TOKEN=... node scripts/dora.js --source events
  *
  * Um deploy = um commit de env/sandbox assinado pela chave atual do release
  * (lib/promotions.js, correção 14); desfecho, medição e horários vêm dos passos do job deploy e
@@ -16,11 +17,15 @@
  * Deployments só alimenta a lista dos failure fora da conta, com o motivo. Os deploys de teste vêm de
  * policy/data/dora-simulated.json. O learning-data é cache e é obrigatório (falha fechada): se
  * divergir da fonte, o DORA falha dizendo a entrada. --no-learning só para diagnóstico.
+ *
+ * --source events (com EVENTS_URL e EVENTS_TOKEN) lê a base de eventos (GET /api/dora, docs/events.md),
+ * só para comparar: ela recebeu o histórico do learning-data pelo backfill e não passa por essas
+ * conferências, então nunca é o padrão nem substitui a fonte em caso de erro.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { gh, ghBuffer, paginate } = require('./github');
+const { gh, ghBuffer, paginate, firstCommitOfPr, token } = require('./github');
 const { spawnSync } = require('node:child_process');
 const { computeDora, renderDoraMarkdown, summarizeRuns, applySimulated, classification, infraFailures } = require('./lib/dora');
 const { parseJsonl } = require('./lib/learning');
@@ -31,6 +36,14 @@ const { readPromotions } = require('./lib/promotions');
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 ? process.argv[i + 1] : fallback;
+}
+
+/** DORA calculado pela base de eventos (mesmas definições, ver events/src/lib/dora.js). */
+async function fromEvents(windowDays, env = process.env, fetchImpl = fetch) {
+  const url = `${env.EVENTS_URL.replace(/\/+$/, '')}/api/dora?days=${windowDays}`;
+  const res = await fetchImpl(url, { headers: { authorization: `Bearer ${env.EVENTS_TOKEN}`, 'user-agent': 'esteira-agentica-ci' }, signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`GET /api/dora -> HTTP ${res.status}`);
+  return res.json();
 }
 
 /** data/deploys.jsonl do learning-data: arquivo local ou ref do git (fetch antes, no dora.yml). */
@@ -45,25 +58,6 @@ function loadLearning() {
   const r = spawnSync('git', ['show', `${ref}:data/deploys.jsonl`], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   if (r.status !== 0) throw new Error(`learning-data ilegível (${ref}:data/deploys.jsonl): ${(r.stderr || '').trim()}; rode git fetch origin learning-data ou passe --learning-file`);
   return parseJsonl(r.stdout);
-}
-
-/** Data do primeiro commit do PR que levou este commit para a main. */
-async function firstCommitOfPr(repo, sha, cache) {
-  if (cache.has(sha)) return cache.get(sha);
-  let result = null;
-  try {
-    const pulls = await gh('GET', `/repos/${repo}/commits/${sha}/pulls`, null, { allow404: true });
-    const pr = (pulls || []).find((p) => p.merged_at) || (pulls || [])[0];
-    if (pr) {
-      const commits = await paginate(`/repos/${repo}/pulls/${pr.number}/commits`);
-      const dates = commits.map((c) => Date.parse(c.commit.author.date)).filter(Number.isFinite);
-      if (dates.length) result = new Date(Math.min(...dates)).toISOString();
-    }
-  } catch (err) {
-    console.warn(`aviso: sem PR para ${sha.slice(0, 7)} (${err.message.slice(0, 80)})`);
-  }
-  cache.set(sha, result);
-  return result;
 }
 
 /** fn(item) para cada item, 8 por vez, na mesma ordem; junta os erros e lança todos. */
@@ -136,12 +130,8 @@ async function failedDeployments(repo, since, runs) {
   }
 }
 
-async function main() {
-  const repo = process.env.GITHUB_REPOSITORY;
-  if (!repo) throw new Error('GITHUB_REPOSITORY ausente (ex.: thallesdaniell/esteira-agentica)');
-  const windowDays = Number(arg('window', 30));
-  const outDir = arg('out', 'docs');
-
+/** Fonte do DORA publicado: promoções assinadas + run que cada uma cita (correções 14 e 15). */
+async function fromPromotions(repo, windowDays, runs) {
   const learning = loadLearning();
   const { promotions, ignored } = readPromotions({ ref: arg('env-ref', 'origin/env/sandbox') });
   if (!promotions.length) throw new Error('nenhuma promoção assinada pela chave atual do release em env/sandbox');
@@ -152,9 +142,6 @@ async function main() {
     const first = await firstCommitOfPr(repo, sha, cache);
     if (first) firstCommitBySha[sha] = first;
   }
-
-  const since = new Date(Date.now() - windowDays * 86400000).toISOString().slice(0, 10);
-  const runs = await paginate(`/repos/${repo}/actions/runs?created=>=${since}`, 'workflow_runs', { max: 1000 });
 
   const maxErrorRate = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'policy', 'data', 'g9.json'), 'utf8')).g9.max_error_rate;
   const marks = parseMarks(fs.readFileSync(path.join(__dirname, '..', MARKS_FILE), 'utf8'));
@@ -175,7 +162,25 @@ async function main() {
   dora.classification = classification(applied.deploys);
   dora.infra_failures = infraFailures(applied.deploys, { windowDays });
   dora.uncounted_failures = uncounted(await failedDeployments(repo, Date.now() - windowDays * 86400000, runs), { promotions: deploys, ignored, marks });
-  dora.pipeline = summarizeRuns(runs, { windowDays });
+  return dora;
+}
+
+async function main() {
+  const repo = process.env.GITHUB_REPOSITORY;
+  const windowDays = Number(arg('window', 30));
+  const outDir = arg('out', 'docs');
+  const source = arg('source', 'promotions');
+  if (!['promotions', 'events'].includes(source)) throw new Error(`--source inválido: ${source} (promotions ou events)`);
+  if (source === 'promotions' && !repo) throw new Error('GITHUB_REPOSITORY ausente (ex.: thallesdaniell/esteira-agentica)');
+  if (source === 'events' && !(process.env.EVENTS_URL && process.env.EVENTS_TOKEN)) throw new Error('--source events precisa de EVENTS_URL e EVENTS_TOKEN');
+
+  let runs = null;
+  if (repo && (source === 'promotions' || token())) {
+    const since = new Date(Date.now() - windowDays * 86400000).toISOString().slice(0, 10);
+    runs = await paginate(`/repos/${repo}/actions/runs?created=>=${since}`, 'workflow_runs', { max: 1000 });
+  }
+  const dora = source === 'events' ? await fromEvents(windowDays) : await fromPromotions(repo, windowDays, runs);
+  if (runs) dora.pipeline = summarizeRuns(runs, { windowDays });
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'dora.json'), JSON.stringify(dora, null, 2) + '\n');
   fs.writeFileSync(path.join(outDir, 'dora.md'), renderDoraMarkdown(dora, { runs: dora.pipeline }));
@@ -183,10 +188,14 @@ async function main() {
   return 0;
 }
 
-main().then(
-  (code) => process.exit(code),
-  (err) => {
-    console.error(err.message);
-    process.exit(1);
-  },
-);
+if (require.main === module) {
+  main().then(
+    (code) => process.exit(code),
+    (err) => {
+      console.error(err.message);
+      process.exit(1);
+    },
+  );
+}
+
+module.exports = { fromEvents };

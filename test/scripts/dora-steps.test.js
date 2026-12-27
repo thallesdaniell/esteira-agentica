@@ -93,7 +93,8 @@ test('dora-steps.json: perímetro; incompleto, repetido ou nos dois lados é rec
 
 test('todo passo do job deploy está no lado certo: a imagem nova só entra no passo da fronteira', () => {
   const wf = read('.github/workflows/e2e-cluster.yml');
-  const body = wf.slice(wf.indexOf('    steps:\n')).split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+  // só o job e2e: o job events (base de eventos) é pulado quando o release chama
+  const body = wf.slice(wf.indexOf('    steps:\n'), wf.indexOf('\n  events:\n')).split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
   const list = body.split(/\n(?= {6}- )/).slice(1).map((s) => {
     const name = /^ {6}- name: (.+)$/m.exec(s) || /^ {8}name: (.+)$/m.exec(s);
     const uses = /uses: (\S+)/.exec(s);

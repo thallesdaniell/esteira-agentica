@@ -18,13 +18,16 @@ on:
         type: string
         default: ''
       learning:
-        description: gravar no learning-data aqui (o release grava no fim, com o deploy_commit)
+        description: gravar no learning-data e na base de eventos aqui (o release grava no fim, jobs learning e events, com o deploy_commit)
         type: boolean
         default: true
     outputs:
       report_artifact:
         description: nome do artifact de evidência DESTA tentativa (gates-report-<stage>-a<run_attempt>)
         value: ${{ jobs.gates.outputs.report_artifact }}
+      evidence_url:
+        description: URL do artifact gates-report (evidence_url dos eventos)
+        value: ${{ jobs.gates.outputs.evidence_url }}
 
 jobs:
   gates:
@@ -33,6 +36,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       report_artifact: ${{ steps.report.outputs.name }}
+      evidence_url: ${{ steps.evidence.outputs.artifact-url }}
     env:
       GATE_STAGE: ${{ inputs.stage }}
       GATE_PR: ${{ inputs.pr }}
@@ -46,6 +50,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # G6 varre o histórico completo
+      - name: URL da base de eventos (events/config/events-url.txt; placeholder → pula o envio com aviso)
+        if: inputs.learning
+        run: bash scripts/events-url.sh --github-env
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -80,6 +87,7 @@ jobs:
         if: always()
         run: echo "name=gates-report-${GATE_STAGE}-a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - name: Publicar evidência (artifact)
+        id: evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -90,5 +98,22 @@ jobs:
         if: always() && inputs.learning
         continue-on-error: true
         run: node scripts/learning-append.js gates
+      # Base de eventos (docs/events.md): um pipeline.gate.finished por gate. Nunca
+      # decide nada: se a base falhar, vira NDJSON (artifact abaixo) e o job events reenvia.
+      - name: Base de eventos (gates)
+        if: always() && inputs.learning
+        continue-on-error: true
+        env:
+          EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
+          EVENTS_EVIDENCE_URL: ${{ steps.evidence.outputs.artifact-url }}
+        run: node scripts/emit-event.js gates
+      - name: Eventos pendentes (se a base falhou)
+        if: always() && inputs.learning
+        uses: actions/upload-artifact@v7
+        with:
+          name: events-pending-gates-${{ inputs.stage }}
+          path: events-pending/
+          retention-days: 30
+          if-no-files-found: ignore
       - name: Decisão (falha se algum gate bloqueante falhou)
         run: node scripts/gate.js check

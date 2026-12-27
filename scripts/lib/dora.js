@@ -6,7 +6,7 @@
  *
  * deploys: um por promoção assinada (lib/dora-source.js readSource):
  *   [{ commit, source_commit, run_id, status: success|rollback|failure|null, started_at,
- *      finished_at, aborted_at, restored_at, inconsistent?, failures, infra, passed }]
+ *      finished_at, aborted_at, restored_at, inconsistent?, simulated?, failures, infra, passed }]
  * firstCommitBySha: { [source_commit]: ISO date do primeiro commit do PR que gerou o deploy }
  *
  * aborted_at/restored_at são os horários do Argo Rollouts (abort da análise e fim do
@@ -15,6 +15,8 @@
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
+const shared = require('../../events/src/lib/dora.js');
+const { SMALL_SAMPLE } = shared;
 
 /** Desfecho de um deploy para o cálculo; null = sem desfecho medido (fora da conta). */
 function outcome(deploy) {
@@ -34,6 +36,7 @@ function outcome(deploy) {
     started_at: deploy.started_at,
     aborted_at: deploy.aborted_at || null,
     restored_at: deploy.restored_at || null,
+    simulated: deploy.simulated === true,
   };
 }
 
@@ -110,105 +113,25 @@ function classify(metric, value) {
   }
 }
 
+/**
+ * Mesmo cálculo da base de eventos (events/src/lib/dora.js, computeDoraFromOutcomes):
+ * só deploys reais nas métricas, simulados à parte, amostra pequena pela mesma constante.
+ */
 function computeDora({ deploys, firstCommitBySha = {}, now = new Date(), windowDays = 30 }) {
-  const events = deploys
+  const outcomes = deploys
     .map(outcome)
     .filter(Boolean)
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  const since = now.getTime() - windowDays * DAY;
-  const inWindow = events.filter((e) => Date.parse(e.at) >= since);
-
-  const successes = inWindow.filter((e) => e.state === 'success');
-  const failures = inWindow.filter((e) => e.state === 'failure');
-
-  // 1. Frequência de deploy: deploys com sucesso ÷ dias REALMENTE observados:
-  //    do primeiro deploy registrado até agora, no mínimo 1 dia e no máximo a janela.
-  const first = events.length ? Math.min(...events.map((e) => Date.parse(e.started_at || e.at))) : null;
-  const observedDays = first === null ? null : Math.min(windowDays, Math.max(1, (now.getTime() - first) / DAY));
-  const deploymentFrequency = observedDays ? successes.length / observedDays : null;
-
-  // 2. Lead time: primeiro commit do PR até o deploy com sucesso.
-  const leadTimes = successes
-    .filter((e) => firstCommitBySha[e.sha])
-    .map((e) => ({ sha: e.sha, hours: (Date.parse(e.at) - Date.parse(firstCommitBySha[e.sha])) / HOUR }))
-    .filter((x) => x.hours >= 0);
-
-  // 3. Taxa de falha em mudanças: (failure + rollback) / total de deploys.
-  const changeFailureRate = inWindow.length ? failures.length / inWindow.length : null;
-
-  // 4a. Tempo de restauração (DORA): de quando o deploy com falha começou (a
-  //     versão ruim passou a receber tráfego) até o Argo Rollouts concluir o
-  //     rollback para a versão estável (restored_at). Um por deploy com falha.
-  const restores = failures
-    .filter((e) => e.restored_at)
-    .map((e) => ({ failure_id: e.id, started_at: e.started_at, restored_at: e.restored_at, hours: (Date.parse(e.restored_at) - Date.parse(e.started_at)) / HOUR }))
-    .filter((x) => x.hours >= 0);
-
-  // 4b. Tempo até a correção: do início do primeiro deploy com falha de uma
-  //     sequência até o próximo deploy success (falhas seguidas = um incidente).
-  const fixes = [];
-  let openFailure = null;
-  for (const e of events) {
-    if (e.state === 'failure' && !openFailure) openFailure = e;
-    if (e.state === 'success' && openFailure) {
-      const start = openFailure.started_at || openFailure.at;
-      if (Date.parse(openFailure.at) >= since) {
-        fixes.push({ failure_id: openFailure.id, success_id: e.id, hours: (Date.parse(e.at) - Date.parse(start)) / HOUR });
-      }
-      openFailure = null;
-    }
-  }
-
-  const leadMedian = median(leadTimes.map((x) => x.hours));
-  const restoreMedian = median(restores.map((x) => x.hours));
-  const fixMedian = median(fixes.map((x) => x.hours));
-
-  return {
-    generated_at: now.toISOString(),
-    window_days: windowDays,
-    totals: {
-      deployments: inWindow.length,
-      success: successes.length,
-      failure: failures.length,
-      rollback: failures.filter((e) => e.rollback).length,
-      inconsistent: failures.filter((e) => e.inconsistent).length,
-      open_incident: openFailure ? { since: openFailure.at, promotion: openFailure.id } : null,
-    },
-    metrics: {
-      deployment_frequency: {
-        per_day: deploymentFrequency === null ? null : round(deploymentFrequency, 3),
-        per_week: deploymentFrequency === null ? null : round(deploymentFrequency * 7, 2),
-        observed_days: observedDays === null ? null : round(observedDays, 2),
-        class: classify('deployment_frequency', deploymentFrequency),
-      },
-      lead_time_for_changes: {
-        median_hours: round(leadMedian),
-        samples: leadTimes.length,
-        class: classify('lead_time_hours', leadMedian),
-      },
-      change_failure_rate: {
-        ratio: round(changeFailureRate, 3),
-        percent: changeFailureRate === null ? null : round(changeFailureRate * 100, 1),
-        class: classify('change_failure_rate', changeFailureRate),
-      },
-      time_to_restore: {
-        median_hours: round(restoreMedian, 3),
-        median_minutes: restoreMedian === null ? null : round(restoreMedian * 60, 1),
-        samples: restores.length,
-        failures_without_restored_at: failures.filter((e) => !e.restored_at).length,
-        class: classify('time_to_restore_hours', restoreMedian),
-      },
-      time_to_fix: {
-        median_hours: round(fixMedian, 3),
-        median_minutes: fixMedian === null ? null : round(fixMedian * 60, 1),
-        samples: fixes.length,
-      },
-    },
-    events: inWindow,
-    lead_times: leadTimes.map((x) => ({ ...x, hours: round(x.hours) })),
-    restores: restores.map((x) => ({ ...x, hours: round(x.hours, 3) })),
-    fixes: fixes.map((x) => ({ ...x, hours: round(x.hours, 3) })),
-  };
+    .map((e) => {
+      const first = firstCommitBySha[e.sha];
+      const lead = e.state === 'success' && first ? (Date.parse(e.at) - Date.parse(first)) / 1000 : null;
+      return { ...e, lead_time_s: lead !== null && lead >= 0 ? lead : null };
+    });
+  const d = shared.computeDoraFromOutcomes(outcomes, { now, windowDays });
+  // inconsistente (medição da fonte, G9 "passou" acima do limite): já conta como falha; aqui só o total
+  d.totals.inconsistent = d.events.filter((e) => !e.simulated && e.inconsistent).length;
+  const open = d.totals.open_incident;
+  if (open) d.totals.open_incident = { since: open.since, promotion: open.deployment_id };
+  return d;
 }
 
 function fmt(v, suffix = '') {
@@ -251,33 +174,54 @@ function explainLines({ classification: list, infra_failures: infra, uncounted_f
   return lines;
 }
 
+function plural(n, um, varios) {
+  return `${n} ${n === 1 ? um : varios}`;
+}
+
+/** Linha "simulados: ..." (falhas injetadas de propósito; fora das métricas). */
+function simulatedLine(sim) {
+  const restore = sim.time_to_restore && sim.time_to_restore.median_minutes !== null ? `; restauração mediana ${sim.time_to_restore.median_minutes} min` : '';
+  return `Simulados (falha injetada: cenário incident, FAULT_RATE; fora das métricas): ${plural(sim.deployments, 'deploy', 'deploys')}, ${plural(sim.rollback, 'rollback de teste', 'rollbacks de teste')}${restore}.`;
+}
+
 function renderDoraMarkdown(d, { runs } = {}) {
   const m = d.metrics;
+  const sample = d.sample || {};
+  const rule = { min_days: sample.min_days ?? SMALL_SAMPLE.min_days, min_real_deploys: sample.min_real_deploys ?? SMALL_SAMPLE.min_real_deploys };
   const lines = [
     '# Métricas DORA (sandbox)',
     '',
     `> Gerado automaticamente por \`scripts/dora.js\` em ${d.generated_at}. Janela: últimos ${d.window_days} dias.`,
-    '> Fonte: promoções assinadas pela chave do release em `env/sandbox` (uma por deploy), os passos do job deploy e o',
-    '> artefato do run que cada uma cita. A API de Deployments não entra na conta: só exibição. Não edite à mão.',
+    ...(d.source === 'events'
+      ? ['> Fonte: base de eventos (`deploy.started`/`deploy.rollback`/`deploy.finished`, docs/events.md; rollback = failure). Não edite à mão.']
+      : [
+          '> Fonte: promoções assinadas pela chave do release em `env/sandbox` (uma por deploy), os passos do job deploy e o',
+          '> artefato do run que cada uma cita. A API de Deployments não entra na conta: só exibição. Não edite à mão.',
+        ]),
     '',
-    '| Métrica | Valor | Classe | Como é calculada |',
+    sample.small
+      ? `**${sample.label[0].toUpperCase()}${sample.label.slice(1)}**: com menos de ${rule.min_days} dias observados ou menos de ${rule.min_real_deploys} deploys reais a classificação não é mostrada ([regra](#amostra-pequena)).`
+      : '',
+    sample.small ? '' : null,
+    '| Métrica | Valor (real) | Classe | Como é calculada |',
     '|---|---|---|---|',
-    `| Frequência de deploy | ${fmt(m.deployment_frequency.per_day, '/dia')} · ${fmt(m.deployment_frequency.per_week, '/semana')} | ${m.deployment_frequency.class} | deploys com sucesso ÷ dias observados (${fmt(m.deployment_frequency.observed_days, ' dia(s)')}: do primeiro deploy até agora, mín. 1, máx. ${d.window_days}) |`,
+    `| Frequência de deploy | ${fmt(m.deployment_frequency.per_day, '/dia')} · ${fmt(m.deployment_frequency.per_week, '/semana')} | ${m.deployment_frequency.class} | deploys reais com sucesso ÷ dias observados (${fmt(m.deployment_frequency.observed_days, ' dia(s)')}: do primeiro deploy real até agora, mín. 1, máx. ${d.window_days}) |`,
     `| Lead time para mudanças | ${fmt(m.lead_time_for_changes.median_hours, ' h')} (mediana de ${m.lead_time_for_changes.samples}) | ${m.lead_time_for_changes.class} | primeiro commit do PR → deploy success |`,
     `| Taxa de falha em mudanças | ${fmt(m.change_failure_rate.percent, '%')} | ${m.change_failure_rate.class} | promoções com falha a partir da aplicação da imagem nova (passo do job deploy, canary abortado ou rollback), em qualquer tentativa ÷ total de promoções com desfecho |`,
-    `| Tempo de restauração (DORA) | ${fmt(m.time_to_restore.median_minutes, ' min')} (mediana de ${m.time_to_restore.samples}) | ${m.time_to_restore.class} | início do deploy com falha → rollback concluído (\`restored_at\`, registrado pelo Argo Rollouts) |`,
-    `| Tempo até a correção | ${fmt(m.time_to_fix.median_minutes, ' min')} (mediana de ${m.time_to_fix.samples}) | não classificado | início do deploy com falha → próximo deploy success |`,
+    `| Tempo de restauração (DORA) | ${fmt(m.time_to_restore.median_minutes, ' min')} (mediana de ${m.time_to_restore.samples}) | ${m.time_to_restore.class} | início do deploy real com falha → rollback concluído (\`restored_at\`, registrado pelo Argo Rollouts) |`,
+    `| Tempo até a correção | ${fmt(m.time_to_fix.median_minutes, ' min')} (mediana de ${m.time_to_fix.samples}) | não classificado | início do deploy real com falha → próximo deploy success |`,
     '',
-    `Deploys na janela: ${d.totals.deployments} (success ${d.totals.success}, failure ${d.totals.failure}, dos quais rollback ${d.totals.rollback} e inconsistentes ${d.totals.inconsistent || 0}).`,
+    `Deploys reais na janela: ${d.totals.deployments} (success ${d.totals.success}, failure ${d.totals.failure}, dos quais rollback ${d.totals.rollback} e inconsistentes ${d.totals.inconsistent || 0}).`,
+    d.simulated && d.simulated.deployments ? simulatedLine(d.simulated) : '',
     d.totals.inconsistent ? 'Inconsistente = o G9 diz que passou, mas a taxa de erro medida (artefato do run) passou do limite: conta como falha.' : '',
     d.excluded && d.excluded.length
       ? `Fora do cálculo (deploys de teste, \`policy/data/dora-simulated.json\`): ${d.excluded.map((x) => `\`${String(x.id).slice(0, 7)}\` (\`${String(x.sha).slice(0, 7)}\`, ${x.reason})`).join(', ')}.`
       : '',
     ...(d.source ? sourceLines(d.source) : []),
     m.time_to_restore.failures_without_restored_at
-      ? `${m.time_to_restore.failures_without_restored_at} falha(s) sem \`restored_at\` (registradas antes da medição pelo Argo Rollouts, ou sem rollback confirmado) ficam fora do tempo de restauração.`
+      ? `${m.time_to_restore.failures_without_restored_at} falha(s) real(is) sem \`restored_at\` (registradas antes da medição pelo Argo Rollouts, ou sem rollback confirmado) ficam fora do tempo de restauração.`
       : '',
-    d.totals.open_incident ? `**Incidente aberto** desde ${d.totals.open_incident.since} (promoção \`${d.totals.open_incident.promotion.slice(0, 7)}\`): falta um deploy success para fechar o tempo até a correção.` : 'Nenhum incidente aberto.',
+    d.totals.open_incident ? `**Incidente aberto** desde ${d.totals.open_incident.since} (${d.totals.open_incident.promotion ? `promoção \`${d.totals.open_incident.promotion.slice(0, 7)}\`` : d.totals.open_incident.deployment_id}): falta um deploy success para fechar o tempo até a correção.` : 'Nenhum incidente aberto.',
     '',
     '## Classificação',
     '',
@@ -290,15 +234,28 @@ function renderDoraMarkdown(d, { runs } = {}) {
     'O tempo até a correção é mostrado à parte e não entra na classificação: inclui o tempo de',
     'escrever, revisar e promover a correção, não só o de devolver o serviço à versão estável.',
     '',
+    '### Amostra pequena',
+    '',
+    `Com menos de **${rule.min_days} dias observados** OU menos de **${rule.min_real_deploys} deploys reais** na janela, a classe`,
+    'não é mostrada: no lugar dela vai "amostra pequena (N deploys em D dias)" (aqui, no dashboard e em',
+    '`/api/dora`). Os dois limites ficam numa constante só, `SMALL_SAMPLE` em',
+    '[`events/src/lib/dora.js`](../events/src/lib/dora.js), usada pelo Worker e por este gerador.',
+    '',
+    '### Real e simulado',
+    '',
+    'O `incident` do e2e (falha injetada, `FAULT_RATE`) não é promoção assinada e não entra na conta; os testes',
+    'do QA saem por `policy/data/dora-simulated.json`. Na base de eventos (docs/events.md) os dois são gravados com',
+    '`simulated: true` e ficam fora das quatro métricas. Provam que o rollback funciona; não são falha de mudança.',
+    '',
     '## Deploys',
     '',
     '| Início | Fim | Promoção | Commit | Desfecho | Restaurado em |',
     '|---|---|---|---|---|---|',
     ...[...d.events]
       .reverse()
-      .map((e) => `| ${e.started_at || ''} | ${e.at} | \`${String(e.id).slice(0, 7)}\` | \`${String(e.sha).slice(0, 7)}\` | ${e.state}${e.rollback ? ' (rollback)' : ''}${e.inconsistent ? ' (inconsistente)' : ''} | ${e.restored_at || ''} |`),
+      .map((e) => `| ${e.started_at || ''} | ${e.at} | \`${String(e.id).slice(0, 7)}\` | \`${String(e.sha).slice(0, 7)}\` | ${e.state}${e.rollback ? ' (rollback)' : ''}${e.inconsistent ? ' (inconsistente)' : ''}${e.simulated ? ' · simulado' : ''} | ${e.restored_at || ''} |`),
     ...explainLines(d),
-  ];
+  ].filter((l) => l !== null);
   if (runs) {
     lines.push(
       '',
@@ -331,4 +288,4 @@ function summarizeRuns(runs, { now = new Date(), windowDays = 30 } = {}) {
     .sort((a, b) => a.workflow.localeCompare(b.workflow));
 }
 
-module.exports = { CLASS_TABLE, outcome, classification, infraFailures, applySimulated, median, classify, computeDora, renderDoraMarkdown, summarizeRuns };
+module.exports = { CLASS_TABLE, SMALL_SAMPLE, outcome, classification, infraFailures, applySimulated, median, classify, computeDora, renderDoraMarkdown, summarizeRuns };

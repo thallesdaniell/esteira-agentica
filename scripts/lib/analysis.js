@@ -100,6 +100,9 @@ function summarizeAnalysisRuns(runs, { outcome, limit = ERROR_RATE_LIMIT, diverg
   const maxDivergence = worst ? worst.divergence : null;
 
   const status = outcome === 'success' ? 'pass' : 'fail';
+  // momento do fato: a primeira AnalysisRun que falhou (completedAt; sem ele, a última medição dela)
+  const failedRun = sorted.find((r) => ['Failed', 'Error'].includes(r.status && r.status.phase));
+  const failedAt = status === 'fail' && failedRun ? failedAtOf(failedRun) : null;
   if (status === 'fail' && errors.length === 0) errors.push('canary abortado (sem métrica com falha registrada)');
   const dvText = maxRatio === null ? '' : `, divergência app x loadgen máx. ${maxDivergence === null ? 'sem par' : `${(maxDivergence * 100).toFixed(2)} p.p.`} (${maxRatio.toFixed(2)}x a tolerância)`;
   return {
@@ -112,7 +115,22 @@ function summarizeAnalysisRuns(runs, { outcome, limit = ERROR_RATE_LIMIT, diverg
     steps,
     pairs,
     side_by_side: pairs.map(pairLine),
+    failed_at: failedAt,
   };
+}
+
+function failedAtOf(run) {
+  const st = run.status || {};
+  const candidates = [st.completedAt];
+  for (const m of st.metricResults || []) {
+    if (m.phase !== 'Failed' && m.phase !== 'Error') continue;
+    for (const x of m.measurements || []) candidates.push(x.finishedAt || x.startedAt);
+  }
+  const times = candidates.map((v) => Date.parse(v || '')).filter(Number.isFinite);
+  if (!times.length) return null;
+  // completedAt quando existe; senão a medição mais recente que falhou
+  const t = Number.isFinite(Date.parse(st.completedAt || '')) ? Date.parse(st.completedAt) : Math.max(...times);
+  return new Date(t).toISOString();
 }
 
 module.exports = { summarizeAnalysisRuns, numbers, pairsOf, pairLine, toleranceOf, ERROR_RATE_LIMIT, DIVERGENCE_METRIC, DIVERGENCE_DEFAULTS };

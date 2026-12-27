@@ -1,0 +1,3 @@
+# Copie para .dev.vars (ignorado pelo git) para rodar `npm run dev` localmente.
+EVENTS_TOKEN=dev-token-troque
+DASHBOARD_PASSWORD=dev-senha-troque
