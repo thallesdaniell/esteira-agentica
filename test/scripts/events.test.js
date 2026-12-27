@@ -156,7 +156,7 @@ test('falha de rede no emit-event.js NÃO quebra o job: exit 0, NDJSON gerado, a
   const pending = path.join(dir, 'pending');
   const r = spawnSync(process.execPath, [path.join(root, 'scripts/emit-event.js'), 'gates', '--dir', reports], {
     encoding: 'utf8',
-    env: { ...process.env, EVENTS_URL: 'http://127.0.0.1:9', EVENTS_TOKEN: 't', EVENTS_RETRIES: '2', EVENTS_BACKOFF_MS: '10', EVENTS_PENDING_DIR: pending, GITHUB_STEP_SUMMARY: summaryFile, GITHUB_RUN_ID: '77' },
+    env: { ...process.env, EVENTS_URL: 'http://127.0.0.1:9', EVENTS_TOKEN: 't', EVENTS_RETRIES: '2', EVENTS_BACKOFF_MS: '10', EVENTS_PENDING_DIR: pending, GITHUB_STEP_SUMMARY: summaryFile, GITHUB_RUN_ID: '77', GITHUB_RUN_ATTEMPT: '1' },
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /::warning title=eventos \(gates\)::base de eventos indisponível/);
