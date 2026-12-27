@@ -119,8 +119,8 @@ real não muda de corpo, porque o atributo só aparece quando é `true`). Quem g
 | Argo Rollouts notifications | o `context` que o e2e escreve leva `simulated: "true"`; o Worker grava o mesmo `simulated: true`, então as duas fontes continuam com o mesmo corpo |
 | Backfill | deploys, rollbacks e o G9 de runs com branch `incident/<run>` (o e2e publica um por incidente) ou com `FAULT_RATE` > 0 no commit de ambiente (`git show <commit>:deploy/rollout.yaml`); `--incident-runs` dá a lista sem git |
 
-O DORA (dashboard, `/api/dora`, `docs/dora.md`) usa só os reais e mostra os simulados à parte
-("Taxa de falha real 0 %; simulados: 4 rollbacks de teste"). Detalhes em [dora.md](dora.md#real-e-simulado).
+O DORA (dashboard, `/api/dora`, `docs/dora.md` do branch `dora`) usa só os reais e mostra os simulados à parte
+("Taxa de falha real 0 %; simulados: 4 rollbacks de teste"). Detalhes no [dora.md do branch `dora`](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md).
 
 ### Ordem causal na linha do tempo
 
@@ -467,11 +467,16 @@ gravado e a cópia recusada já está em `event_repeats`; o emissor só avisa (`
 ## Backfill
 
 ```bash
-git fetch origin learning-data
+git fetch origin learning-data dora
 EVENTS_URL=$(scripts/events-url.sh) EVENTS_TOKEN=... GITHUB_TOKEN=... GITHUB_REPOSITORY=thallesdaniell/esteira-agentica \
-  node scripts/backfill-events.js --deployments github     # ou --deployments-json docs/dora.json (offline)
+  node scripts/backfill-events.js --deployments github     # ou, offline, sem --deployments: origin/dora:docs/dora.json
 node scripts/backfill-events.js --out backfill.ndjson     # só gera o arquivo
 ```
+
+Offline (sem `--deployments github`), os GitHub Deployments vêm do `docs/dora.json` do branch `dora`
+(`git show origin/dora:docs/dora.json`; outro ref com `--dora-ref`, um arquivo com `--deployments-json`).
+Desde o PR #41 `docs/dora.*` não existe mais na `main`. Sem o ref, o backfill avisa e segue só com o
+learning-data.
 
 Ids determinísticos: rodar de novo não duplica (testado em `test/scripts/backfill.test.js` e
 `events/test/backfill.test.js`). Se o código do backfill mudar a ponto de gerar outro corpo para um
@@ -528,15 +533,16 @@ evento novo.
 Só deploys **reais** entram nas métricas (os `simulated` ficam em `simulated` na resposta) e, com
 amostra pequena (menos de 14 dias observados ou menos de 10 deploys reais, constante `SMALL_SAMPLE` em
 [`events/src/lib/dora.js`](../events/src/lib/dora.js)), a classe dá lugar a "amostra pequena (N deploys
-em D dias)" (a faixa calculada fica em `band`). Mesmas definições de antes (ver [dora.md](dora.md)), agora a partir dos eventos, juntados por
+em D dias)" (a faixa calculada fica em `band`). Mesmas definições de antes (ver o [dora.md do branch `dora`](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md)), agora a partir dos eventos, juntados por
 `deployid`: o `deploy.finished` mais recente decide o desfecho e traz `started_at`/`restored_at`; o
 `deploy.rollback` dá o instante do abort; frequência = sucessos ÷ dias observados (do
 primeiro deploy até agora, mín. 1, máx. a janela); lead time = mediana de `lead_time_s`; taxa de
 falha = (`failure` + `aborted`) ÷ total; restauração = início do deploy com falha até `restored_at`.
 `test/scripts/backfill.test.js` confere que o cálculo pelos eventos dá o mesmo resultado que o
-cálculo antigo pelos GitHub Deployments. `docs/dora.md` continua gerado (`dora.yml`), lendo
-`/api/dora` quando `EVENTS_URL`/`EVENTS_TOKEN` existem e caindo para os GitHub Deployments se a base
-não responder.
+cálculo antigo pelos GitHub Deployments. `docs/dora.md` continua gerado pelo `dora.yml` e publicado só
+no branch `dora`. O `scripts/dora.js` lê `/api/dora` quando `EVENTS_URL`/`EVENTS_TOKEN` existem e cai
+para os GitHub Deployments (com o learning-data obrigatório) se a base não responder. O `dora.yml` da
+`main` não passa essas variáveis, então hoje publica pela fonte GitHub Deployments.
 
 ## Portabilidade
 

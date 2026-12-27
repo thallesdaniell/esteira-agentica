@@ -156,3 +156,23 @@ test('DORA dos eventos = DORA do scripts/lib/dora.js para os mesmos deploys (mes
   assert.equal(neu.metrics.lead_time_for_changes.samples, old.metrics.lead_time_for_changes.samples);
   assert.ok(Math.abs(neu.metrics.lead_time_for_changes.median_hours - old.metrics.lead_time_for_changes.median_hours) <= 0.01);
 });
+
+// ---------------------------------------------- dora.json no branch dora (PR #41)
+test('backfill offline lê docs/dora.json do branch dora (origin/dora), não da main', () => {
+  const { readDoraJson, parseDoraJson } = require('../../scripts/backfill-events');
+  const calls = [];
+  const fixture = fs.readFileSync(path.join(fx, 'dora-deployments.json'), 'utf8');
+  const show = (ref) => (calls.push(ref), { status: 0, stdout: fixture });
+  const text = readDoraJson({}, show);
+  assert.deepEqual(calls, ['origin/dora:docs/dora.json']);
+  const parsed = parseDoraJson(text);
+  assert.equal(parsed.deployments.length, dora.events.length);
+  assert.deepEqual(parsed.leadHoursBySha, leadHoursBySha);
+  readDoraJson({ 'dora-ref': 'upstream/dora' }, show);
+  assert.equal(calls.at(-1), 'upstream/dora:docs/dora.json');
+  // ref ausente: avisa e segue só com o learning-data
+  assert.equal(readDoraJson({}, () => ({ status: 128, stderr: 'fatal: invalid object name' })), null);
+  assert.deepEqual(parseDoraJson(null), { deployments: [], leadHoursBySha: {}, firstCommitBySha: {} });
+  // arquivo explícito continua valendo e não consulta o git
+  assert.equal(readDoraJson({ 'deployments-json': path.join(fx, 'dora-deployments.json') }, () => assert.fail('não deveria ler o git')), fixture);
+});

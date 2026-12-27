@@ -7,7 +7,7 @@
  * de novo não duplica nada.
  *
  *   node scripts/backfill-events.js [--learning-ref origin/learning-data | --learning-dir <pasta com data/*.jsonl>]
- *        [--deployments github | --deployments-json docs/dora.json]
+ *        [--deployments github | --deployments-json <arquivo dora.json> | --dora-ref origin/dora]
  *        [--out backfill.ndjson]      # só grava o NDJSON (sem enviar)
  *        [--incident-runs <run>,<run> | --incident-runs none]
  *
@@ -18,6 +18,9 @@
  *
  * Envio: EVENTS_URL + EVENTS_TOKEN (lotes de 500, retry; falha -> NDJSON em events-pending/).
  * --deployments github precisa de GITHUB_TOKEN e GITHUB_REPOSITORY.
+ * Sem --deployments nem --deployments-json, lê docs/dora.json do branch dora
+ * (git show origin/dora:docs/dora.json; desde o PR #41 docs/dora.* não existe
+ * na main). Rode git fetch origin dora antes.
  */
 
 const fs = require('node:fs');
@@ -64,9 +67,31 @@ async function readDeployments(args) {
     }
     return { deployments, firstCommitBySha, leadHoursBySha: {} };
   }
-  const file = args['deployments-json'] || 'docs/dora.json';
-  if (!fs.existsSync(file)) return { deployments: [], leadHoursBySha: {}, firstCommitBySha: {} };
-  const dora = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return parseDoraJson(readDoraJson(args));
+}
+
+/** docs/dora.json: --deployments-json (arquivo) ou o branch dora (--dora-ref, padrão origin/dora). */
+function readDoraJson(args, show = (ref) => spawnSync('git', ['show', ref], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })) {
+  if (args['deployments-json']) {
+    const file = args['deployments-json'];
+    if (!fs.existsSync(file)) {
+      console.log(`aviso: ${file} não existe; sem GitHub Deployments no backfill`);
+      return null;
+    }
+    return fs.readFileSync(file, 'utf8');
+  }
+  const ref = `${args['dora-ref'] || 'origin/dora'}:docs/dora.json`;
+  const r = show(ref);
+  if (r.status !== 0) {
+    console.log(`aviso: ${ref} indisponível (${(r.stderr || '').trim().slice(0, 120)}); rode git fetch origin dora; sem GitHub Deployments no backfill`);
+    return null;
+  }
+  return r.stdout;
+}
+
+function parseDoraJson(text) {
+  if (!text) return { deployments: [], leadHoursBySha: {}, firstCommitBySha: {} };
+  const dora = JSON.parse(text);
   const leadHoursBySha = Object.fromEntries((dora.lead_times || []).map((x) => [x.sha, x.hours]));
   return { deployments: dora.events || [], leadHoursBySha, firstCommitBySha: {} };
 }
@@ -143,4 +168,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { buildBackfill, discoverSimulated, main };
+module.exports = { buildBackfill, discoverSimulated, readDoraJson, parseDoraJson, main };

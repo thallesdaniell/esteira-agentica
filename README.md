@@ -237,7 +237,7 @@ O que vem do marco 2 e continua valendo:
   simulados à parte ("Taxa de falha real 0 %", "4 rollbacks de teste, fora da taxa"), e cada deploy
   simulado tem o chip **Simulado** (contorno tracejado, ícone e palavra).
 - **Amostra pequena**: com menos de 14 dias observados ou menos de 10 deploys reais, "amostra pequena
-  (N deploys em D dias)" no lugar de Elite/Alta/Média/Baixa ([docs/dora.md](docs/dora.md#amostra-pequena)).
+  (N deploys em D dias)" no lugar de Elite/Alta/Média/Baixa ([docs/dora.md do branch `dora`](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md)).
 - **Ordem causal** na linha do tempo: pela hora do fato (o G9 pela hora em que a análise falhou, o
   rollback pela hora do abort), com "gravado hh:mm:ss" quando a gravação veio depois.
 - **Reprovações**: em destaque só as que têm motivo; as antigas sem motivo (histórico anterior à base)
