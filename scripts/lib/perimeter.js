@@ -235,3 +235,5 @@ function readLockAt(commit = 'HEAD', cwd) {
 }
 
 module.exports = { LOCK_FILE, VAR_NAME, APPROVED_NAME, parseApproved, FREE_FILES, FREE_JSON_FIELDS, classify, stripFreeFields, treeEntries, computeLock, lockText, check, pullErrors, gateResult, readLockAt };
+
+// qa e15 achado B: alteração descartável, PR fechado sem merge
