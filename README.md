@@ -200,9 +200,9 @@ backfill e portabilidade: [docs/events.md](docs/events.md). Código: [`events/`]
 
 ![dashboard](docs/img/dashboard-2027.png)
 
-<sub>Em `wrangler dev --local` só com o backfill real do learning-data/GitHub Deployments (1.076
-eventos, sem os eventos de exemplo). Celular: [360 px](docs/img/dashboard-2027-mobile-360.png),
-[390 px](docs/img/dashboard-2027-mobile-390.png); [estado vazio](docs/img/dashboard-2027-vazio.png)
+<sub>Em `wrangler dev --local` só com o backfill real do learning-data/GitHub Deployments (1.135
+eventos, sem os eventos de exemplo). Celular: [390 px](docs/img/dashboard-2027-mobile-390.png).
+Capturas do visual anterior (painel 2027): [360 px](docs/img/dashboard-2027-mobile-360.png), [estado vazio](docs/img/dashboard-2027-vazio.png)
 e [falha recente com incidente aberto](docs/img/dashboard-2027-falha-recente.png); saúde dos gates com o
 último estado de cada um ([desktop](docs/img/dashboard-2027-gates.png), [390 px](docs/img/dashboard-2027-gates-mobile-390.png)).</sub>
 
@@ -241,12 +241,15 @@ contrastes AA conferidos no teste. Sem Chart.js: todos os gráficos são SVG pr�
 ícone e palavra (Sucesso, Aprovado, Reprovado, Rollback, Aviso, Simulado). Capturas anteriores:
 [marco 2](docs/img/dashboard-m2.png), [marco 1](docs/img/dashboard-local.png).</sub>
 
+<sub>Crédito do tema: **Vantage**, da skill Hallmark
+([github.com/Nutlope/hallmark](https://github.com/Nutlope/hallmark)), licença MIT, Copyright (c) 2026
+Hallmark contributors. Texto da licença em [NOTICE](NOTICE).</sub>
+
 <sub>Crédito: a estrutura da tela (manchete com números de apoio, cartões com selo e origem do dado,
 anel com lista ao lado) segue o layout Today da athletedata
 ([athletedata-health/athlete-dashboards](https://github.com/athletedata-health/athlete-dashboards),
 [athletedata.health/mcp/dashboard-2027](https://www.athletedata.health/mcp/dashboard-2027)), usado
-como referência com autorização do fundador. Nenhum código, texto ou imagem foi copiado; HTML, CSS e
-JS foram escritos do zero para este painel.</sub>
+como referência com autorização do fundador. Nenhum código, texto ou imagem da athletedata foi copiado.</sub>
 
 A base é **append-only**: nenhum evento muda depois de gravado (`INSERT OR IGNORE`). Mesmo id com o
 mesmo conteúdo é duplicata ignorada; mesmo id com outro conteúdo recebe `409` e a cópia recusada fica
