@@ -7,7 +7,9 @@ exige aprovação do dono (CODEOWNERS).
 
 ## Onde fica o ponto de bloqueio
 
-O repositório é **privado numa conta gratuita**. Tentamos configurar branch protection e rulesets
+**Atualização (2026-12-27):** o repositório é **público** e a `main` tem **branch protection ativa** (ver
+[Branch protection da `main`](#branch-protection-da-main-ativa-desde-2026-12-27)). O texto abaixo descreve a fase em que o
+repositório era **privado numa conta gratuita**. Naquela época tentamos configurar branch protection e rulesets
 pela API e o GitHub recusou nos dois casos:
 
 ```
@@ -16,8 +18,10 @@ POST /repos/thallesdaniell/esteira-agentica/rulesets
 -> 403 "Upgrade to GitHub Pro or make this repository public to enable this feature."
 ```
 
-Consequência: o GitHub não impede o merge de um PR vermelho, nem um push direto na `main` ou em
-qualquer outro branch. Por isso o cluster **não lê a `main`**.
+Consequência na época: o GitHub não impedia o merge de um PR vermelho nem um push direto na `main` ou em
+qualquer outro branch. Por isso o cluster **não lê a `main`**, e isso continua valendo: o Argo CD só segue
+`env/sandbox`, assinado pelo promote. Hoje a `main` exige PR com `perimeter-guard` e `gates / G1-G7` verdes,
+mas os outros branches (`env/sandbox`, `learning-data`, `dora`, `incident/*`) seguem sem proteção.
 
 ### Por que mudou (reprovação do teste 5 da Entrega 1)
 
@@ -501,7 +505,13 @@ app só confere (conferência cruzada e regra do G10 de o app informar >= 50% do
 
 ### Risco residual (conta gratuita) e recomendação para a empresa
 
-Sem branch protection nem environments protegidos, **quem tem escrita no repositório ainda pode**:
+Desde 2026-12-27 a **`main`** é protegida (PR obrigatório, `perimeter-guard` e `gates / G1-G7` obrigatórios e
+atualizados, valendo para admin, sem force push e sem exclusão). Isso fecha os itens abaixo **que passam pela
+`main`**: PR vermelho e push direto na `main` não entram mais. Também fecha o caso de mudar a máquina sem o
+digest gravado pelo dono, porque o `perimeter-guard` reprova e o merge fica bloqueado. Itens que **não** passam
+pela `main` continuam valendo: branches de ambiente sem proteção, secret de repositório legível por workflow
+de qualquer branch e ausência de Environment com revisor. Com o restante desta lista,
+**quem tem escrita no repositório ainda pode**:
 - editar o `release.yml` (ou criar outro workflow) num branch qualquer e ler o secret
   `RELEASE_GPG_PRIVATE_KEY` num run desse branch; com a chave, assinar um commit e fazer push em
   `env/sandbox`. Secrets de repositório ficam disponíveis para qualquer workflow que roda no próprio
@@ -1383,13 +1393,55 @@ do head = `vars.GATES_LOCK_DIGEST`, então um PR que neutraliza a checagem repro
 [`test/scripts/perimeter-guard.test.js`](../test/scripts/perimeter-guard.test.js): o `perimeter.js` do ataque nunca
 roda e o guard reprova; só passa com o dono gravando o digest novo).
 
-**Isso não fecha dentro do repositório.** Um check vermelho não impede o merge sem **branch protection** (ou ruleset)
-na `main` com o check **`perimeter-guard` obrigatório** (e sem bypass para admins): o que fecha o limite é essa
-regra, que exige GitHub Pro ou repositório público (decisão do dono, fora desta correção). Até lá o guard é
-evidência e o processo é "merge só com `perimeter-guard` verde". Depois do merge, o `release.yml` (que roda no
-`push` com o código da `main`) repete a checagem, mas um merge que já trouxe a checagem removida também a removeria
-do release. Na empresa: branch protection com `perimeter-guard` obrigatório e a variável (ou um Environment com
-revisor obrigatório, indisponível em repositório privado no plano free) fora do alcance dos bots.
+**O que fecha: branch protection na `main` (ativa desde 2026-12-27).** Um check vermelho só impede o merge com o check
+**`perimeter-guard` obrigatório** e sem bypass para admins. Essa regra exigia GitHub Pro ou repositório público. O
+dono tornou o repositório público e ativou a proteção (ver
+[Branch protection da `main`](#branch-protection-da-main-ativa-desde-2026-12-27)). Agora um PR que muda a máquina sem o
+digest gravado pelo dono fica com `perimeter-guard` vermelho e **merge bloqueado**, inclusive para admin. Depois do
+merge, o `release.yml` (que roda no `push` com o código da `main`) repete a checagem. O limite que sobra é o do token
+do dono descrito acima (fora do modelo de ameaça).
+
+#### Branch protection da `main` (ativa desde 2026-12-27)
+
+Configuração (`GET /repos/thallesdaniell/esteira-agentica/branches/main/protection`):
+
+| Regra | Valor |
+|---|---|
+| PR obrigatório | sim, 0 aprovações (o dono é o único admin e não aprova o próprio PR); sem bypass |
+| Checks obrigatórios | `perimeter-guard` e `gates / G1-G7` (app GitHub Actions), **strict** (branch atualizado com a `main`) |
+| `enforce_admins` | **true** (vale para o dono) |
+| Force push / exclusão | proibidos |
+| Conversas resolvidas | obrigatório |
+
+**`pull_request_target` em repositório público.** O GitHub bloqueia esse evento por padrão em repositórios públicos.
+Ao abrir o repositório, o `perimeter-guard` passou a terminar em `startup_failure` (PR #41, runs 52029829108 e
+52029993466). A liberação é uma Actions policy do repositório (id 41875, `enforcement: active`) com
+`restrict_action_events` = `["pull_request_target"]`, aplicada **só** a `.github/workflows/perimeter-guard.yml`. Nenhum
+outro workflow usa `pull_request_target`. O guard continua tratando a árvore do PR só como dados: o run
+52030536246 mostra `GITHUB_TOKEN` com `Contents: read` e `Metadata: read`, nenhum secret no env e nenhum `npm`.
+Workflows de PR de fork exigem aprovação para **todos** os colaboradores externos (`all_external_contributors`).
+
+**Fluxos que davam push na `main`.** Só o `dora.yml` fazia isso. Desde o PR #41 ele publica no branch `dora`
+(run 52030651239). Os outros bots escrevem em `env/sandbox`, `learning-data` e `incident/*`.
+
+**Provas (2026-12-27).**
+- PR #42 (descartável) mudou um comentário em `scripts/lib/perimeter.js` sem gravar o digest. O `perimeter-guard`
+  ficou vermelho (run 52030805297: `scripts/lib/perimeter.js mudou`, digest diferente de `GATES_LOCK_DIGEST`), o
+  `mergeStateStatus` ficou `BLOCKED` e `gh pr merge` respondeu `the base branch policy prohibits the merge`. O PR foi
+  fechado sem merge e o branch apagado.
+- O PR que trouxe esta seção (só docs, app livre) ficou com os dois checks verdes e `mergeStateStatus` `CLEAN`.
+
+#### Auditoria antes de abrir o repositório (2026-12-26)
+
+Varredura só de leitura de todas as refs (inclusive `refs/pull/*`) com gitleaks e busca por chave privada:
+- **Única ocorrência:** uma chave AWS **fictícia** em `exemplo.env`, no commit `fb05235`, alcançável só por
+  `demo/gate-vermelho` e pelo PR #3 (demonstração de gate vermelho). O dono confirmou que é fictícia. Fica no histórico.
+- Nenhuma chave privada em nenhum commit. O único `.asc` rastreado é a chave **pública** do release.
+- Os commits antigos têm e-mails pessoais do dono. O dono **aceitou** manter, sem reescrever o histórico. Os commits
+  novos usam o e-mail noreply do GitHub.
+- Os pacotes GHCR (`esteira-agentica` e `esteira-agentica-loadgen`) continuam **privados**.
+- Actions: `default_workflow_permissions` read, workflows não aprovam PR, e `perimeter-guard` é o único workflow
+  com `pull_request_target`.
 
 **2. Guarda de identidade no caminho obrigatório.** A guarda saiu de `start()` e foi para
 [`src/identity.js`](../src/identity.js) (`assertIdentity`), chamada **dentro de `createApp`**
