@@ -1,0 +1,37 @@
+{
+  "dora_steps": {
+    "_comment": "Fronteira do DORA (correção 15 da Entrega 1, docs/gates.md, Fonte do DORA). Cada tentativa do job deploy do release é classificada pelo PRIMEIRO passo que falhou, lido da API do Actions: before_apply = a imagem nova ainda não tinha sido aplicada (infra, fora da taxa de falha); from_apply = falha de mudança, e o primeiro da lista é o passo que aplica a imagem. Passo que não está aqui conta como falha de mudança. undivided = o passo único que existia até a correção 14 e cobria os dois lados: a API não diz em qual parou, então conta como falha de mudança, menos as tentativas listadas, em que o log do job mostra a parada antes da Application. Máquina protegida: só muda com o ok do dono.",
+    "job": "deploy (Argo CD + canary)",
+    "before_apply": [
+      "Set up job",
+      "Run actions/checkout@v7",
+      "Run actions/setup-node@v7",
+      "Cache do conftest (política do G7 sobre argocd/)",
+      "Instalar conftest (scripts/check-argocd.sh)",
+      "Cache dos charts Helm",
+      "G10 (scenario g10)",
+      "Base estável no cluster (antes da imagem nova)"
+    ],
+    "from_apply": [
+      "E2E (aplica a imagem nova)",
+      "Run actions/upload-artifact@v7"
+    ],
+    "undivided": {
+      "step": "E2E",
+      "before_apply": [
+        {
+          "run_id": 52048981579,
+          "run_attempt": 1,
+          "job_id": 160938272872,
+          "reason": "argocd-redis não ficou pronto em 10 min, no helm install do Argo CD (bootstrap.sh, antes de registrar a Application)"
+        },
+        {
+          "run_id": 52059092701,
+          "run_attempt": 2,
+          "job_id": 160970974193,
+          "reason": "argocd-redis não ficou pronto em 10 min, no helm install do Argo CD (bootstrap.sh, antes de registrar a Application)"
+        }
+      ]
+    }
+  }
+}

@@ -88,10 +88,15 @@ test('parsePromotion: promotion.json assinado e incoerente derruba o DORA', () =
   assert.throws(() => parsePromotion('c', '2026-12-27T00:00:00Z', ''), /ilegível/);
 });
 
-test('a API de Deployments é só exibição: o DORA não a lê e o e2e avulso não escreve em sandbox', () => {
+test('a API de Deployments é só exibição: não muda número do DORA e o e2e avulso não escreve em sandbox', () => {
   const text = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
-  assert.doesNotMatch(text('scripts/dora.js') + text('scripts/lib/dora-source.js'), /\/deployments/);
-  assert.doesNotMatch(text('.github/workflows/dora.yml'), /deployments:/);
+  // correção 15: a API só entra na lista dos failure fora da conta, depois de computeDora, e só leitura
+  const js = text('scripts/dora.js');
+  assert.equal(js.match(/failedDeployments\(/g).length, 2, 'definição e um uso');
+  assert.match(js, /dora\.uncounted_failures = uncounted\(await failedDeployments\(/);
+  assert.ok(js.indexOf('dora.uncounted_failures =') > js.indexOf('computeDora({'));
+  assert.doesNotMatch(js + text('scripts/lib/dora-source.js'), /\/deployments/);
+  assert.match(text('.github/workflows/dora.yml'), /^ {6}deployments: read /m);
   const e2e = text('.github/workflows/e2e-cluster.yml');
   const dispatch = e2e.slice(e2e.indexOf('workflow_dispatch:\n'), e2e.indexOf('workflow_call:\n'));
   const call = e2e.slice(e2e.indexOf('workflow_call:\n'), e2e.indexOf('  push:\n'));

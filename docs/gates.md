@@ -1360,8 +1360,8 @@ classes; o padrão é protegido:
 **Âncora fora do diff.** [`gates.lock`](../gates.lock) (no repo) lista o `sha256` de cada arquivo protegido (de
 `package.json`/`package-lock.json`, o JSON canônico sem os campos livres) e um digest total. O digest esperado fica na
 **variável de repositório `GATES_LOCK_DIGEST`** (Settings > Secrets and variables > Actions > Variables), que **só o
-dono grava**. Desde a [correção 13](#duas-variáveis-do-perímetro-gates_lock_digest-e-gates_lock_approved-correções-13-e-14) ela guarda
-sempre o digest da `main`, e a aprovação de um PR fica em `GATES_LOCK_APPROVED`, presa ao número dele (correção 14). O G7 recalcula o digest da árvore protegida e exige **árvore = `gates.lock` do commit = variável**
+dono grava**. Desde a [correção 13](#duas-variáveis-do-perímetro-gates_lock_digest-e-gates_lock_approved-correções-13-a-15) ela guarda
+sempre o digest da `main`, e a aprovação de um PR fica em `GATES_LOCK_APPROVED`, presa ao número e ao head dele (correção 15). O G7 recalcula o digest da árvore protegida e exige **árvore = `gates.lock` do commit = variável**
 (lida por `vars.GATES_LOCK_DIGEST` no [`gates.yml`](../.github/workflows/gates.yml)); o release repete a checagem
 (`node scripts/gates-lock.js check --commit $GITHUB_SHA`) no job `promote`, antes do `promote.sh`. Variável ausente
 reprova. Mensagens: `máquina protegida: scripts/lib/identity.js mudou (gates.lock sha256:…, árvore sha256:…)`,
@@ -1371,7 +1371,7 @@ reprova. Mensagens: `máquina protegida: scripts/lib/identity.js mudou (gates.lo
 **Quem aprova mudança na máquina: o dono, e só ele.** Fluxo: o PR traz a mudança e o `gates.lock` novo
 (`node scripts/gates-lock.js write` depois do commit da mudança; o próprio `gates.lock` fica fora do digest). O G7
 desse PR fica **vermelho** (`gates.lock atualizado no commit … mas GATES_LOCK_DIGEST não`) até o dono revisar o diff
-da máquina e gravar a variável: `gh variable set GATES_LOCK_APPROVED --body <digest>@<número do PR>` (o `write` imprime o comando). Sem
+da máquina e gravar a variável: `gh variable set GATES_LOCK_APPROVED --body <digest>@<número do PR>@<head sha>` (o `write` imprime o comando). Sem
 isso, G7 FAIL. **Nenhum bot grava a variável** (nem agente, nem workflow; nenhum workflow tem permissão para isso, e
 nenhum agente deve rodar `gh variable set`). Não há atalho por label, comentário ou review.
 
@@ -1523,25 +1523,39 @@ código no perímetro para repetir o que o git já garante.
 ou apagar um ruleset e gravar a fixação e o digest novos; o `GITHUB_TOKEN` dos workflows não pode. É o mesmo limite do
 token do dono descrito na correção 11. A checagem de deriva acusa a mudança no próximo release, mas não impede a edição. Quem administra o cluster pode apontar a
 Application para outra revisão. Ficam para depois da E1: Environment com revisor para o secret, push em `env/sandbox`
-restrito ao bot do release e integridade do conteúdo de `dora` (a do `learning-data` foi resolvida na [correção 13](#fonte-do-dora-correções-13-e-14)).
+restrito ao bot do release e integridade do conteúdo de `dora` (a do `learning-data` foi resolvida na [correção 13](#fonte-do-dora-correções-13-a-15)).
 
-#### Duas variáveis do perímetro: `GATES_LOCK_DIGEST` e `GATES_LOCK_APPROVED` (correções 13 e 14)
+#### Duas variáveis do perímetro: `GATES_LOCK_DIGEST` e `GATES_LOCK_APPROVED` (correções 13 a 15)
 
 **O problema.** Aprovar um PR de perímetro era gravar o digest **do PR** em `GATES_LOCK_DIGEST`. Até o merge, a própria
 `main` ficava reprovada no perímetro e o release seguinte parava (PR 49, revalidação 12). Com duas variáveis, a aprovação
 ficou presa só ao digest: esquecida depois do merge, ela aprovava outro PR que voltasse a máquina àquela árvore, por
-exemplo revertendo `scripts/lib/identity.js` (revalidação 13).
+exemplo revertendo `scripts/lib/identity.js` (revalidação 13). Presa ao número do PR, ainda valia para um PR antigo
+reaberto com a `main` já adiante (revalidação 14).
 
 | Variável | Valor | Onde vale | Quem grava |
 |---|---|---|---|
 | `GATES_LOCK_DIGEST` | **sempre** o digest da `main` | em todo lugar | só o dono |
-| `GATES_LOCK_APPROVED` | `<digest>@<número do PR>` de **um** PR de perímetro aprovado; ausente quando não há nenhum | só no `perimeter-guard` e no G7 **desse** PR | só o dono |
+| `GATES_LOCK_APPROVED` | `<digest>@<número do PR>@<head sha>` de **um** PR de perímetro aprovado; ausente quando não há nenhum | só no `perimeter-guard` e no G7 **desse** PR, **nesse** head | só o dono |
 
-A árvore já precisa ser igual ao seu `gates.lock`. O número do PR vem do evento do GitHub, não do diff. Outro PR com o
-mesmo digest, valor sem `@` ou outro digest reprovam. `GATES_LOCK_DIGEST` ausente reprova sempre.
+A árvore já precisa ser igual ao seu `gates.lock`. O número e o head do PR vêm do evento do GitHub, não do diff. `GATES_LOCK_DIGEST`
+ausente reprova sempre. Quando a árvore só passa pela aprovação, o `perimeter-guard` ainda lê o PR na API:
+
+| Caso | Resultado |
+|---|---|
+| PR aberto, head atual = head aprovado, em dia com a `main` | passa |
+| Push novo ou rebase no mesmo PR | recusado: o head mudou |
+| PR fechado | recusado |
+| PR reaberto com o mesmo head e a `main` adiante | recusado: o head está atrás da `main`; o rebase muda o head e pede outra aprovação |
+| Outro PR, outro digest ou formato antigo (`<digest>`, `<digest>@<PR>`) | recusado |
+| API fora do ar | recusado |
+
+Se a `main` andar **depois** de o guard passar, quem barra é o check `strict` da branch protection: o merge exige o branch
+em dia, e atualizar muda o head. O G7 confere digest, número e head; estado do PR e atraso são só do guard, que roda o
+código da `main`.
 
 Passo a passo do dono:
-1. Revisar o diff da máquina no PR e gravar `gh variable set GATES_LOCK_APPROVED --body <digest>@<número do PR>`. A
+1. Revisar o diff da máquina no PR e gravar `gh variable set GATES_LOCK_APPROVED --body <digest>@<número do PR>@<head sha>`. A
    `main` continua verde em `GATES_LOCK_DIGEST`.
 2. Refazer os checks do PR e fazer o merge.
 3. **Logo depois do merge, antes de qualquer outro PR**, mover o valor:
@@ -1550,19 +1564,21 @@ Passo a passo do dono:
    `GATES_LOCK_DIGEST`. A mensagem traz os três comandos, na ordem; o último é `gh run rerun <run> --failed`.
 
 Se o passo 3 for esquecido, nenhum release sai até ele ser feito, e a aprovação antiga não serve para outro PR. Commit novo
-no PR depois da aprovação muda o digest e pede outra aprovação. Só cabe um PR aprovado por vez. Testes:
+no PR depois da aprovação pede outra, mesmo que não toque na máquina. Só cabe um PR aprovado por vez. Testes:
 [`test/scripts/gates-lock-approved.test.js`](../test/scripts/gates-lock-approved.test.js) roda o comando de cada workflow.
 
-#### Fonte do DORA (correções 13 e 14)
+#### Fonte do DORA (correções 13 a 15)
 
 **Os problemas.** O DORA lia `simulated` e a medição do `learning-data`, que aceita fast-forward de quem tem escrita: um
 commit levou o DORA de 55 para 67 deploys (revalidação 12). E a lista de deploys vinha da API de Deployments, onde
 qualquer workflow com `deployments: write` escreve: um `incident` disparado à mão entrou como falha (revalidação 13).
+Ao trocar a lista, um job deploy em `failure` sem medição no artefato sumia da taxa de falha (revalidação 14).
 
 | Dado | Fonte |
 |---|---|
 | Quais são os deploys | commits de `env/sandbox` **assinados pela chave atual do release** ([`scripts/lib/promotions.js`](../scripts/lib/promotions.js)); só o job promote tem a chave |
-| Desfecho, medição e horários | artefato `gates-report-deploy` do run que o `promotion.json` assinado cita (`deploy.json`; nos anteriores à correção 13, `G9.json`) |
+| Desfecho | os passos do job deploy desse run, em **todas** as tentativas (API do Actions, escrita pelo GitHub), e o artefato abaixo |
+| Medição e horários | artefato `gates-report-deploy` do run que o `promotion.json` assinado cita (`deploy.json`; nos anteriores à correção 13, `G9.json`) |
 | Código e lead time | `source_commit` do `promotion.json` e o PR dele |
 | `simulated` | [`policy/data/dora-simulated.json`](../policy/data/dora-simulated.json), no perímetro: só muda com o ok do dono |
 
@@ -1571,13 +1587,28 @@ qualquer workflow com `deployments: write` escreve: um `incident` disparado à m
   zera o histórico do DORA, e o relatório diz quantos commits ficaram fora e por quê.
 - **Run citado:** [`scripts/lib/dora-source.js`](../scripts/lib/dora-source.js) exige o `release.yml`, por push na `main`, no
   `source_commit` da promoção, e confere o `sha256` do zip com o digest da API.
-- **API de Deployments:** só exibição; o DORA não a lê. O release registra em `sandbox`; um `e2e-cluster` avulso, em `e2e`.
+- **API de Deployments:** só exibição; não muda nenhum número. O relatório lista os `failure` fora da conta, com o motivo. O release registra em `sandbox`; um `e2e-cluster` avulso, em `e2e`.
 - **Cache:** nas linhas dos runs citados, e em `simulated` de qualquer linha, o `learning-data` precisa ser igual à fonte.
   Diferença derruba o DORA com a entrada. Linhas de e2e avulso não entram em conta nenhuma.
-- **Um deploy por promoção:** se o run teve mais de uma tentativa do e2e, vale a que falhou. Um re-run verde não apaga o rollback.
+- **Um deploy por promoção:** se o run teve mais de uma tentativa, vale a que falhou. Um re-run verde não apaga a falha.
 
-**Efeito na taxa de falha.** O cenário `incident` nunca passa pelo promote, então rollback de teste não é mais falha de
-deploy. A taxa de falha e o tempo de restauração só têm dados quando o canary de um release real aborta.
+**O que conta como falha (correção 15).** A fronteira é o passo que aplica a imagem nova no cluster. O canary roda em dois
+passos do `e2e-cluster.yml`, e [`policy/data/dora-steps.json`](../policy/data/dora-steps.json) (perímetro) diz o lado de cada passo:
+
+| O que aconteceu, em qualquer tentativa | Conta como |
+|---|---|
+| Primeiro passo vermelho **a partir** de `E2E (aplica a imagem nova)`: rollout, canary, análise, rollback, smoke | falha de mudança |
+| Artefato registra abort ou rollback, ou medição acima do limite do G9 | falha de mudança |
+| Rollback num e2e avulso da `main` cujo `deploy_commit` é o **próprio** commit da promoção | falha de mudança |
+| Primeiro passo vermelho **antes** disso: kind, Argo CD, versão base | infra: fora da taxa, na lista "Falhas de pipeline por infra" |
+| `incident` do e2e: commit filho da promoção, com chave efêmera | não conta; vai para a lista dos `failure` fora da conta |
+
+- **Na dúvida é falha de mudança:** passo fora do arquivo, job sem passo vermelho que já tinha chegado à imagem nova.
+- **Só infra, sem tentativa que chegasse à imagem:** não houve deploy; a promoção fica sem desfecho e aparece no relatório.
+- **Até a correção 14 o passo era um só, `E2E`,** e a API não diz em que ponto ele parou. Esses runs contam como falha de
+  mudança, menos as tentativas listadas em `undivided`, com o motivo tirado do log do job: 52048981579 (tentativa 1) e
+  52059092701 (tentativa 2), nas duas o `argocd-redis` não subiu. É uma exceção fechada: runs novos têm os dois passos.
+- O relatório classifica cada promoção com run, tentativa e passo.
 
 **Marcação nova.** (1) PR com a entrada em `dora-simulated.json`; é perímetro, então o dono aprova o digest. (2) Depois
 do merge, sincronizar o `learning-data` com `scripts/learning-mark.js` ([como](learning-data.md#registros-de-teste-simulated)).
@@ -1588,12 +1619,15 @@ Limites:
   assinado e fim no do run. Os novos publicam.
 - O artefato dura 90 dias e a janela do DORA é de 30. Expirado dentro da janela reprova; fora dela, o deploy fica como não
   conferido.
-- Promoção cujo run terminou sem medir o deploy (ex.: o cluster não subiu) fica fora da conta e aparece no relatório.
+- No passo da imagem nova, uma falha nos segundos antes da troca do `targetRevision` (ex.: a API do GitHub fora do ar) conta
+  como falha de mudança.
+- Falha de promoção assinada por chave revogada não conta, como a do release 50704221804: aparece na lista à parte.
 - Se o push no `learning-data` falhar num run, a linha fica ausente e o DORA reprova até ela ser reposta a partir do artefato.
 - O início do lead time é a data de autoria do primeiro commit do PR, que quem escreve o commit controla.
 
-Testes: [`test/scripts/promotions.test.js`](../test/scripts/promotions.test.js) e
-[`test/scripts/dora-source.test.js`](../test/scripts/dora-source.test.js).
+Testes: [`test/scripts/promotions.test.js`](../test/scripts/promotions.test.js),
+[`test/scripts/dora-source.test.js`](../test/scripts/dora-source.test.js) e
+[`test/scripts/dora-steps.test.js`](../test/scripts/dora-steps.test.js) (os dois lados da fronteira).
 
 #### Checagem de downgrade do promote: casos testados (correção 13)
 

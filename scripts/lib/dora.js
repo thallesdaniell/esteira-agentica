@@ -6,7 +6,7 @@
  *
  * deploys: um por promoção assinada (lib/dora-source.js readSource):
  *   [{ commit, source_commit, run_id, status: success|rollback|failure|null, started_at,
- *      finished_at, aborted_at, restored_at, inconsistent? }]
+ *      finished_at, aborted_at, restored_at, inconsistent?, failures, infra, passed }]
  * firstCommitBySha: { [source_commit]: ISO date do primeiro commit do PR que gerou o deploy }
  *
  * aborted_at/restored_at são os horários do Argo Rollouts (abort da análise e fim do
@@ -29,6 +29,7 @@ function outcome(deploy) {
     state: deploy.status === 'success' && !inconsistent ? 'success' : 'failure',
     inconsistent,
     rollback: deploy.status === 'rollback',
+    failures: deploy.failures || [],
     at: deploy.finished_at,
     started_at: deploy.started_at,
     aborted_at: deploy.aborted_at || null,
@@ -45,6 +46,30 @@ function applySimulated(deploys, marks) {
   const markOf = (d) => [...marks.values()].find((m) => m.run_id === d.run_id && m.source_commit === d.source_commit);
   const excluded = deploys.filter(markOf).map((d) => ({ id: d.commit, sha: d.source_commit, reason: `simulated (${markOf(d).note})` }));
   return { deploys: deploys.filter((d) => !markOf(d)), excluded };
+}
+
+const RESULT = { success: 'sucesso', failure: 'falha de mudança', none: 'fora da conta' };
+
+/** Cada promoção com o desfecho e o porquê (run, tentativa e passo). */
+function classification(deploys) {
+  return deploys.map((d) => {
+    const o = outcome(d);
+    const result = o ? o.state : 'none';
+    const p = d.passed;
+    const why = {
+      success: [{ run_id: d.run_id, run_attempt: p && p.run_attempt, step: p && p.step, reason: 'verde' }],
+      failure: o && o.failures,
+      none: [{ run_id: d.run_id, run_attempt: null, step: null, reason: d.reason }],
+    }[result];
+    return { promotion: d.commit, source_commit: d.source_commit, run_id: d.run_id, result, why, infra_attempts: (d.infra || []).map((x) => x.run_attempt) };
+  });
+}
+
+/** Tentativas do job deploy que pararam antes de a imagem nova ser aplicada: fora da taxa de falha. */
+function infraFailures(deploys, { now = new Date(), windowDays = 30 } = {}) {
+  const since = now.getTime() - windowDays * DAY;
+  const items = deploys.flatMap((d) => (d.infra || []).map((x) => ({ promotion: d.commit, ...x }))).filter((x) => Date.parse(x.finished_at) >= since);
+  return { count: items.length, items };
 }
 
 function median(values) {
@@ -200,20 +225,46 @@ function sourceLines({ ignored = [], no_outcome: noOutcome = [] }) {
   ];
 }
 
+/** texto numa célula de tabela markdown */
+const cell = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ');
+
+const whyText = (w, runId) => `${w.run_id !== runId ? `run ${w.run_id}, ` : ''}${w.run_attempt ? `tentativa ${w.run_attempt}, ` : ''}${w.step ? `passo \`${w.step}\`: ` : ''}${w.reason}`;
+
+/** Correção 15: por que cada promoção conta como conta, a infra à parte e o que ficou fora. */
+function explainLines({ classification: list, infra_failures: infra, uncounted_failures: out }) {
+  const lines = [];
+  if (list) {
+    lines.push('', '## Classificação das promoções', '', '| Promoção | Run | Resultado | Por quê |', '|---|---|---|---|');
+    for (const c of list) {
+      const extra = c.infra_attempts.length ? [`tentativa(s) ${c.infra_attempts.join(', ')}: infra, ver abaixo`] : [];
+      lines.push(`| \`${c.promotion.slice(0, 7)}\` | ${c.run_id} | ${RESULT[c.result]} | ${cell([...c.why.map((w) => whyText(w, c.run_id)), ...extra].join('; '))} |`);
+    }
+  }
+  if (infra) {
+    lines.push('', '## Falhas de pipeline por infra (fora da taxa de falha)', '', `Tentativas do job deploy que falharam **antes** de a imagem nova ser aplicada no cluster (\`policy/data/dora-steps.json\`): ${infra.count}.`);
+    if (infra.count) lines.push('', '| Run | Tentativa | Promoção | Passo | Motivo |', '|---|---|---|---|---|', ...infra.items.map((x) => `| ${x.run_id} | ${x.run_attempt} | \`${x.promotion.slice(0, 7)}\` | \`${cell(x.step)}\` | ${cell(x.reason)} |`));
+  }
+  if (out) {
+    lines.push('', '## Deployments em failure fora da conta', '', `GitHub Deployments em failure na janela sem falha correspondente numa promoção assinada: ${out.length}. Só exibição: não mudam nenhum número.`);
+    if (out.length) lines.push('', '| Deployment | Environment | Commit | Run | Criado em | Motivo |', '|---|---|---|---|---|---|', ...out.map((x) => `| ${x.id} | ${cell(x.environment)} | \`${x.sha.slice(0, 7)}\` | ${x.run_id || ''} | ${x.created_at} | ${cell(x.reason)} |`));
+  }
+  return lines;
+}
+
 function renderDoraMarkdown(d, { runs } = {}) {
   const m = d.metrics;
   const lines = [
     '# Métricas DORA (sandbox)',
     '',
     `> Gerado automaticamente por \`scripts/dora.js\` em ${d.generated_at}. Janela: últimos ${d.window_days} dias.`,
-    '> Fonte: promoções assinadas pela chave do release em `env/sandbox` (uma por deploy) e o artefato do run que cada',
-    '> uma cita. A API de Deployments não entra na conta: só exibição. Não edite à mão.',
+    '> Fonte: promoções assinadas pela chave do release em `env/sandbox` (uma por deploy), os passos do job deploy e o',
+    '> artefato do run que cada uma cita. A API de Deployments não entra na conta: só exibição. Não edite à mão.',
     '',
     '| Métrica | Valor | Classe | Como é calculada |',
     '|---|---|---|---|',
     `| Frequência de deploy | ${fmt(m.deployment_frequency.per_day, '/dia')} · ${fmt(m.deployment_frequency.per_week, '/semana')} | ${m.deployment_frequency.class} | deploys com sucesso ÷ dias observados (${fmt(m.deployment_frequency.observed_days, ' dia(s)')}: do primeiro deploy até agora, mín. 1, máx. ${d.window_days}) |`,
     `| Lead time para mudanças | ${fmt(m.lead_time_for_changes.median_hours, ' h')} (mediana de ${m.lead_time_for_changes.samples}) | ${m.lead_time_for_changes.class} | primeiro commit do PR → deploy success |`,
-    `| Taxa de falha em mudanças | ${fmt(m.change_failure_rate.percent, '%')} | ${m.change_failure_rate.class} | (failure + rollback) ÷ total de deploys |`,
+    `| Taxa de falha em mudanças | ${fmt(m.change_failure_rate.percent, '%')} | ${m.change_failure_rate.class} | promoções com falha a partir da aplicação da imagem nova (passo do job deploy, canary abortado ou rollback), em qualquer tentativa ÷ total de promoções com desfecho |`,
     `| Tempo de restauração (DORA) | ${fmt(m.time_to_restore.median_minutes, ' min')} (mediana de ${m.time_to_restore.samples}) | ${m.time_to_restore.class} | início do deploy com falha → rollback concluído (\`restored_at\`, registrado pelo Argo Rollouts) |`,
     `| Tempo até a correção | ${fmt(m.time_to_fix.median_minutes, ' min')} (mediana de ${m.time_to_fix.samples}) | não classificado | início do deploy com falha → próximo deploy success |`,
     '',
@@ -246,6 +297,7 @@ function renderDoraMarkdown(d, { runs } = {}) {
     ...[...d.events]
       .reverse()
       .map((e) => `| ${e.started_at || ''} | ${e.at} | \`${String(e.id).slice(0, 7)}\` | \`${String(e.sha).slice(0, 7)}\` | ${e.state}${e.rollback ? ' (rollback)' : ''}${e.inconsistent ? ' (inconsistente)' : ''} | ${e.restored_at || ''} |`),
+    ...explainLines(d),
   ];
   if (runs) {
     lines.push(
@@ -279,4 +331,4 @@ function summarizeRuns(runs, { now = new Date(), windowDays = 30 } = {}) {
     .sort((a, b) => a.workflow.localeCompare(b.workflow));
 }
 
-module.exports = { CLASS_TABLE, outcome, applySimulated, median, classify, computeDora, renderDoraMarkdown, summarizeRuns };
+module.exports = { CLASS_TABLE, outcome, classification, infraFailures, applySimulated, median, classify, computeDora, renderDoraMarkdown, summarizeRuns };
