@@ -71,7 +71,7 @@ flowchart LR
      `<n>` = `run_attempt` da tentativa que produziu o resultado usado; o promote lê o nome de
      `needs.<job>.outputs.report_artifact`, nunca um nome fixo) são
      **desse SHA e deste run** e todos passaram (desde a correção 5 o `G10` não pode vir `skip`) ([`scripts/lib/promote.js`](../scripts/lib/promote.js), `verifyGateReports`);
-   - os rulesets ativos são os versionados (`scripts/rulesets-check.js`, correção 12; ainda desligada por `drift_check`);
+   - os rulesets ativos são os versionados (`scripts/rulesets-check.js`, correção 12; ligada por `drift_check`);
    - o SHA não é mais antigo que o código já promovido (re-run de um release velho não faz downgrade;
      para voltar versão, revert na `main`);
    - a chave do secret é a mesma da chave pública versionada.
@@ -1487,9 +1487,8 @@ bypass, alvo (`ref_name`) ou regras diferentes reprovam, e nada é promovido. Er
   com leitura de administração no release foi recusado: seria mais um secret com poder.
 - **Provado num ruleset real de teste (2026-12-27):** edição só de bypass muda o `updated_at`; edição de alvo também;
   apagar e recriar troca o `id`. Lido sem token de admin, o `bypass_actors` veio ausente com o bypass ativo.
-- **Liga e desliga.** `drift_check` em `policy/data/rulesets.json`: `off` por enquanto; o release passa com um aviso. As
-  fixações já estão gravadas, e um segundo PR muda para `on`. O arquivo está
-  no perímetro, então desligar exige o digest do dono. Valor ausente ou inválido reprova.
+- **Liga e desliga.** `drift_check` em `policy/data/rulesets.json`: **`on`**. Em `off` o release passa só com um
+  aviso. O arquivo está no perímetro, então desligar exige o digest do dono. Valor ausente ou inválido reprova.
 - **Limite.** A checagem **detecta, não impede**: roda só no release, então uma edição feita entre dois releases não
   gera alerta e só o release seguinte acusa.
 
