@@ -214,8 +214,8 @@ backfill e portabilidade: [docs/events.md](docs/events.md). Código: [`events/`]
 
 ![dashboard](docs/img/dashboard-2027.png)
 
-<sub>Em `wrangler dev --local` só com o backfill real do learning-data/GitHub Deployments (1.135
-eventos, sem os eventos de exemplo). Celular: [390 px](docs/img/dashboard-2027-mobile-390.png).
+<sub>Em `wrangler dev --local` só com o backfill real (`origin/learning-data` e `origin/dora:docs/dora.json`,
+1.273 eventos, com o G10, sem os eventos de exemplo), na integração com a `main` de 26/12. Celular: [390 px](docs/img/dashboard-2027-mobile-390.png).
 Capturas do visual anterior (painel 2027): [360 px](docs/img/dashboard-2027-mobile-360.png), [estado vazio](docs/img/dashboard-2027-vazio.png)
 e [falha recente com incidente aberto](docs/img/dashboard-2027-falha-recente.png); saúde dos gates com o
 último estado de cada um ([desktop](docs/img/dashboard-2027-gates.png), [390 px](docs/img/dashboard-2027-gates-mobile-390.png)).</sub>
