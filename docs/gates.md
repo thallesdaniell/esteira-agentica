@@ -1281,7 +1281,7 @@ de limpeza é `git diff <antes do teste> <revert>` vazio:
    ~12 min (gates ~5, imagem ~4, G10 ~2, learning ~1).
 3. **Revert** do commit de teste (diff vazio) e o release dele, verde. ~28 min.
 4. **Incidente com rollback**: `e2e-cluster` `scenario: incident`. ~10 min.
-5. **DORA**: `dora.yml`. ~2 min.
+5. **DORA**: `dora.yml` (publica no branch `dora`). ~2 min.
 
 Custo estimado: 18 + 28 + 12 + 28 + 10 + 2 ≈ **98 min** de Actions. Marca `qa-attack` no `learning-data`: só os
 registros do run do commit de teste do item 2 (gates e G10; sem deploy, o promote é pulado). O PR, o release normal,
@@ -1345,7 +1345,7 @@ classes; o padrão é protegido:
 
 | Classe | Arquivos |
 |---|---|
-| **App livre** (lista explícita e curta) | `src/handler.js` (o handler HTTP), `src/metrics.js`, `README.md`, `docs/gates.md`, `docs/dora.md`, `docs/dora.json`, `docs/evidence-schema.md`, `docs/learning-data.md`; em `package.json` só `version` e `description`; em `package-lock.json` só `version` e `packages[""].version` |
+| **App livre** (lista explícita e curta) | `src/handler.js` (o handler HTTP), `src/metrics.js`, `README.md`, `docs/gates.md`, `docs/evidence-schema.md`, `docs/learning-data.md`; em `package.json` só `version` e `description`; em `package-lock.json` só `version` e `packages[""].version` |
 | **Máquina protegida** (todo o resto) | `scripts/`, `test/`, `policy/` (inclui `policy/data/image.json`), `loadgen/` (inclui `contract.json`), `Dockerfile`, `.dockerignore`, `deploy/`, `argocd/`, `cluster/`, `.github/` (workflows e `CODEOWNERS`), `eslint.config.js`, `.gitignore`, o resto de `package.json`/`package-lock.json` (scripts, dependências, `main`, `engines`...), **`src/app.js` (`createApp`), `src/identity.js` (a guarda) e `src/server.js` (o entrypoint)** e **qualquer arquivo novo fora da lista livre** (inclusive em `src/` e `docs/`). Caminho livre que vira link simbólico ou submódulo volta a ser protegido |
 
 **Âncora fora do diff.** [`gates.lock`](../gates.lock) (no repo) lista o `sha256` de cada arquivo protegido (de
@@ -1452,6 +1452,12 @@ Cada gate grava `gates-report/<gate>.json` no schema documentado em
 - job summary com a tabela de gates;
 - no PR, um comentário único (atualizado a cada push) e um commit status `gate/<Gx> <nome>` por gate;
 - uma linha por gate no branch `learning-data` ([`docs/learning-data.md`](learning-data.md)).
+- as métricas DORA no branch `dora` ([`docs/dora.md`](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md)
+  e [`docs/dora.json`](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.json)). O
+  [`dora.yml`](../.github/workflows/dora.yml) roda `scripts/dora.js` da `main` e publica **só** nesse branch
+  (órfão na primeira execução, como o `learning-data`), com `contents: write` só no job. Ele nunca dá push na
+  `main`, porque a `main` exige PR sem bypass. Por isso `docs/dora.*` saiu da `main` e da lista de app livre,
+  e não fica cópia parada. Teste: [`test/scripts/dora-workflow.test.js`](../test/scripts/dora-workflow.test.js).
 
 ## O e2e simula o auto-sync num kind efêmero
 
