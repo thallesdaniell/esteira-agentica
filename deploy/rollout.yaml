@@ -65,7 +65,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: web
-          image: ghcr.io/thallesdaniell/esteira-agentica@sha256:79d56f273825bf3be7e301a20b404b66e78f5bbd0e836d4f237c7fc7a98007a3
+          image: ghcr.io/thallesdaniell/esteira-agentica@sha256:0334fa8b4b6903205743675d1358adb52debba40e5485205a8b9be41a9c0dac8
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
