@@ -1047,7 +1047,7 @@ ${FONTE('Fonte: /api/deploys, maior taxa de erro medida no canary de cada deploy
 <main id="conteudo" class="grade" tabindex="-1">
 <section class="cartao s2 c-dora" aria-labelledby="h-dora"><header class="cab"><h2 id="h-dora">DORA</h2><span class="selo" id="r-dora"></span></header><p class="sub" id="dora-janela"></p>
 <div class="corpo"><div class="split"><div id="dora-anel"></div><dl class="metricas" id="dora"></dl></div><p class="nota" id="dora-amostra" hidden></p><p class="nota" id="dora-nota" hidden></p></div>
-${ORIGEM('Eventos de deploy do e2e (GitHub Actions) e do Argo Rollouts')}</section>
+${ORIGEM('Eventos de deploy do e2e (GitHub Actions)')}</section>
 <section class="cartao s2 r2 c-tl" aria-labelledby="h-tl" id="sec-tl" tabindex="-1" data-celular="aberto">${cab('tl', 'Último incidente', 'tl-titulo')}
 <div class="painel" id="p-tl"><p class="sub" id="tl-sub"></p><div class="corpo"><div class="tl-cab" id="tl-head"></div><ol class="linha" id="tl" aria-label="Linha do tempo do deploy, em ordem causal"><li><span></span><span></span><p class="vazio">Carregando a linha do tempo</p></li></ol>
 <div class="graf etapas" id="etapas" hidden><h3>Tempo de cada etapa do incidente</h3><div class="area" id="g-etapas"></div>
