@@ -270,3 +270,4 @@ docs/                gates.md, evidence-schema.md, learning-data.md (dora.md e d
 - **Entrega 3: incidente e aprendizado.** No rollback do G9, um agente correlaciona `analysis_steps`,
   métricas e o diff da mudança, redige o pós-incidente e usa o histórico do branch `learning-data`
   (assinaturas de erro recorrentes, reruns, testes instáveis) para sugerir melhorias na própria esteira.
+x
