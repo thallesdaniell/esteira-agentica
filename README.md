@@ -8,7 +8,7 @@ e só nas exceções.
 - CI: GitHub Actions com os gates G1 a G8 e G10 ([catálogo completo](docs/gates.md)).
 - CD: GitOps com Argo CD seguindo o branch de ambiente `env/sandbox` (só commits assinados pelo release),
   canary com Argo Rollouts e análise via Prometheus (G9), tudo num cluster kind.
-- Registro: cada deploy vira um GitHub Deployment (`sandbox`), fonte das métricas [DORA](docs/dora.md).
+- Registro: cada deploy vira um GitHub Deployment (`sandbox`), fonte das métricas [DORA](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md) (branch `dora`).
 - Aprendizado: cada gate e cada deploy viram uma linha JSON no branch `learning-data`.
 
 ## Fluxo
@@ -29,7 +29,7 @@ flowchart LR
   canary -->|"G9 falhou"| rb["abort + rollback<br/>Deployment failure (restored_at)"]
   g17 & img -.->|algum falhou| stop["sem imagem, sem promoção:<br/>env/sandbox não muda"]
   direto["push direto sem assinatura<br/>(main ou env/sandbox)"] -.->|"ComparisonError GIT/GPG"| argo
-  ok & rb --> dora["dora.yml → docs/dora.md"]
+  ok & rb --> dora["dora.yml → branch dora"]
   prwf & rel & canary -.-> ld[("branch learning-data")]
 ```
 
@@ -176,13 +176,13 @@ gh workflow run e2e-cluster.yml -f scenario=incident -f fault_rate=0.6
 O canary com 60% de erro reprova na primeira análise (20%). O Argo Rollouts aborta e volta 100% para a
 versão estável, e o GitHub Deployment fica `failure` (`rollback G9 aborted_at=... restored_at=...`).
 Do início do deploy até `restored_at` é o **tempo de restauração (DORA)**; até o próximo deploy com
-sucesso é o **tempo até a correção** (os dois aparecem separados no [DORA](docs/dora.md)).
+sucesso é o **tempo até a correção** (os dois aparecem separados no [DORA](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md)).
 
 ## DORA
 
 [`dora.yml`](.github/workflows/dora.yml) roda todo dia (e sob demanda) `scripts/dora.js`, que lê os
 GitHub Deployments do ambiente `sandbox` e os runs do Actions e regenera
-[docs/dora.md](docs/dora.md) e [docs/dora.json](docs/dora.json):
+[docs/dora.md](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md) e [docs/dora.json](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.json) do branch `dora` (o `dora.yml` publica só lá, nunca na `main`):
 - frequência de deploy: deploys com sucesso ÷ dias **realmente observados** (do primeiro deploy até
   agora, mínimo 1 dia, máximo a janela), por dia e por semana;
 - lead time (primeiro commit do PR até o deploy com sucesso);
@@ -193,7 +193,7 @@ GitHub Deployments do ambiente `sandbox` e os runs do Actions e regenera
   deploy com sucesso.
 
 A classificação (elite/alta/média/baixa) e as faixas usadas estão escritas no próprio
-[docs/dora.md](docs/dora.md#classificação).
+[docs/dora.md](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md#classificação) (branch `dora`).
 
 Para rodar à mão: `GITHUB_REPOSITORY=thallesdaniell/esteira-agentica GH_TOKEN=$(gh auth token) node scripts/dora.js`.
 
@@ -205,7 +205,7 @@ Para rodar à mão: `GITHUB_REPOSITORY=thallesdaniell/esteira-agentica GH_TOKEN=
 | PR bloqueado: teste falhando + segredo de exemplo (aberto de propósito) | PR [#3](https://github.com/thallesdaniell/esteira-agentica/pull/3), run [50204057524](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50204057524) |
 | Gate bloqueando o release de verdade (G6) | release [50202536609](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50202536609); ver G6 em [docs/gates.md](docs/gates.md) |
 | Deploy com `FAULT_RATE=0.6` abortado pela análise, com rollback automático e Deployment `failure` | e2e-cluster [50203992290](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50203992290) |
-| Métricas DORA | [docs/dora.md](docs/dora.md) |
+| Métricas DORA | [docs/dora.md no branch `dora`](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md) |
 
 ### Correção da reprovação (teste 5): branch de ambiente assinado
 
@@ -259,7 +259,7 @@ argocd/              Application (segue env/sandbox), AppProject (signatureKeys)
 cluster/             values dos charts (Argo CD, Rollouts, Prometheus)
 policy/              política OPA do G7 + testes (igualdade estrita: deploy/, argocd/, cluster/; presença);
                      policy/data/ com os documentos canônicos (g9.json gera a tabela do G9 em docs/gates.md)
-docs/                gates.md, evidence-schema.md, learning-data.md, dora.md
+docs/                gates.md, evidence-schema.md, learning-data.md (dora.md e dora.json ficam no branch dora)
 ```
 
 ## Próximas entregas

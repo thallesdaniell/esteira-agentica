@@ -34,8 +34,6 @@ const FREE_FILES = new Set([
   'src/metrics.js',
   'README.md',
   'docs/gates.md',
-  'docs/dora.md',
-  'docs/dora.json',
   'docs/evidence-schema.md',
   'docs/learning-data.md',
 ]);

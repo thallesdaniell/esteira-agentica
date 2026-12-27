@@ -66,7 +66,7 @@ não é inconsistente: o G9 também reprova por `/healthz` e por medição com e
 Registros de ataques do QA e de simulações não são deploys reais. [`scripts/learning-mark.js`](../scripts/learning-mark.js)
 marca-os com `simulated: true` e `note` (por prefixo de commit ou por `run_id`; idempotente) num checkout do branch,
 sem commit nem push (quem roda confere o diff e publica). O DORA tira do cálculo todo deployment com um registro
-`deploy` simulado (`excluded` em `docs/dora.json`, linha "Fora do cálculo" em `docs/dora.md`) e **falha fechado**
+`deploy` simulado (`excluded` em `docs/dora.json`, linha "Fora do cálculo" em `docs/dora.md`, ambos no branch `dora`) e **falha fechado**
 se não conseguir ler o `learning-data` (o `dora.yml` faz `git fetch` do branch antes).
 
 ```bash
