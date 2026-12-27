@@ -78,9 +78,13 @@ KEY_FPR="$(gpg --batch --with-colons --list-secret-keys 2>/dev/null | awk -F: '/
 PUB_FPR="$(gpg --batch --with-colons --show-keys "$RELEASE_PUBKEY_FILE" | awk -F: '/^fpr/ {print $10; exit}')"
 [[ "$KEY_FPR" == "$PUB_FPR" ]] || die "a chave do secret ($KEY_FPR) não é a chave pública versionada ($PUB_FPR)"
 
-last_signed() { # primeiro commit (first-parent) assinado pela chave do release
+last_signed() { # promoção mais recente (assinada pela chave do release) alcançável do topo
+  # Correção 12: com o ruleset ninguém limpa env/sandbox com force push, então o topo pode
+  # ter QUALQUER coisa sem assinatura por cima. --topo-order mostra todo commit antes dos
+  # seus pais: um merge com a promoção antiga no primeiro pai, ou mais de 50 commits sem
+  # assinatura, não escondem a mais recente (e a checagem de downgrade abaixo depende dela).
   local c
-  for c in $(git rev-list --first-parent --max-count=50 "$1" 2>/dev/null); do
+  for c in $(git rev-list --topo-order "$1" 2>/dev/null); do
     if "${G[@]}" verify-commit "$c" >/dev/null 2>&1; then echo "$c"; return 0; fi
   done
 }

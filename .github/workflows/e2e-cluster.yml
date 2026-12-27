@@ -3,7 +3,8 @@
 # release; o e2e simula o auto-sync (ver scripts/e2e.sh). Para poupar minutos
 # (repo privado, 2.000 min/mês) roda só:
 #  - manualmente (workflow_dispatch): canary, incident (FAULT_RATE alto), smoke
-#    ou unsigned (prova que push direto sem assinatura em env/sandbox não sincroniza);
+#    ou unsigned (prova que push direto sem assinatura no branch que o Argo CD segue não
+#    sincroniza; usa um branch descartável e2e-unsigned/<run>, nunca env/sandbox);
 #  - chamado pelo release.yml depois do promote (o push feito com
 #    GITHUB_TOKEN não dispara outros workflows, por isso a chamada direta);
 #  - em push na main que mude a infraestrutura do sandbox (smoke de env/sandbox).
@@ -21,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: canary (base -> alvo), incident (FAULT_RATE alto, espera rollback), smoke, unsigned (commit sem assinatura em env/sandbox) ou g10 (prova de comportamento do G9 no ref do dispatch)
+        description: canary (base -> alvo), incident (FAULT_RATE alto, espera rollback), smoke, unsigned (commit sem assinatura num branch descartável) ou g10 (prova de comportamento do G9 no ref do dispatch)
         type: choice
         options: [canary, incident, smoke, unsigned, g10]
         default: canary
@@ -85,7 +86,7 @@ on:
       - .github/workflows/e2e-cluster.yml
 
 permissions:
-  contents: write     # branch incident/<run>, teste unsigned em env/sandbox e learning-data
+  contents: write     # branches incident/<run> e e2e-unsigned/<run> (descartável) e learning-data
   deployments: write  # registro do deploy (DORA)
   packages: read      # imagePullSecret do GHCR
   actions: read
@@ -105,15 +106,15 @@ jobs:
     name: kind + Argo CD + Rollouts (${{ inputs.scenario || 'smoke' }}${{ inputs.expect == 'refused' && ', expect=refused' || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # unsigned (push em env/sandbox) e incident (parte do topo de env/sandbox) entram
-    # no MESMO grupo do job promote do release.yml, sem cancelar o que já roda: um
-    # espera o outro. Os demais cenários (inclusive o canary chamado pelo release)
-    # usam um grupo próprio do run: nunca ficam pendentes atrás de outro e2e, então
+    # incident (parte do topo de env/sandbox) entra no MESMO grupo do job promote do
+    # release.yml, sem cancelar o que já roda: um espera o outro. Os demais cenários
+    # (inclusive o canary chamado pelo release e, desde a correção 12, o unsigned, que
+    # não escreve mais em env/sandbox) usam um grupo próprio do run: nunca ficam pendentes atrás de outro e2e, então
     # nenhum e2e na fila pode cancelá-los. O lock vale para o job inteiro (o kind
     # vive no job, não dá para pegar o lock só depois do bootstrap): um promote que
-    # coincida com um unsigned espera o run todo (~10 min).
+    # coincida com um incident espera o run todo (~10 min).
     concurrency:
-      group: ${{ contains(fromJSON('["unsigned","incident"]'), inputs.scenario) && 'env-sandbox' || format('e2e-{0}', github.run_id) }}
+      group: ${{ inputs.scenario == 'incident' && 'env-sandbox' || format('e2e-{0}', github.run_id) }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7

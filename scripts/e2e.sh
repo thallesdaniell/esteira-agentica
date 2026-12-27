@@ -24,15 +24,18 @@
 #             desse commit (scripts/identity.js). Outro build, identidade inválida
 #             ou não confirmada até o passo de 100% = abort do Rollout (rollback) e o
 #             e2e reprova: pega o Argo CD servindo imagem diferente da testada no G10.
-#   unsigned  TESTE DE BLOQUEIO: com o Argo CD em env/sandbox, faz push direto de um
-#             commit SEM assinatura (Rollout sem limits, o cenário do QA) no branch e
-#             prova que ele não sincroniza e que o Argo CD mostra o erro de verificação.
-#             Depois devolve o branch ao commit assinado anterior.
-#   incident  publica incident/<run> = promoção atual + FAULT_RATE alto, assinado com
+#   unsigned  TESTE DE BLOQUEIO: com o Argo CD num branch descartável
+#             (e2e-unsigned/<run>-a<tentativa>) que nasce no topo assinado de env/sandbox,
+#             faz push direto (fast-forward) de um commit SEM assinatura (Rollout sem
+#             limits, o cenário do QA) e prova que ele não sincroniza e que o Argo CD
+#             mostra o erro de verificação. Depois apaga o branch. Não escreve em
+#             env/sandbox: o ruleset (correção 12) não deixa devolver o branch com force
+#             push. A regra testada é a mesma: signatureKeys vale para o AppProject inteiro.
+#   incident  publica incident/<run>-a<tentativa> = promoção atual + FAULT_RATE alto, assinado com
 #             uma chave EFÊMERA confiável só neste cluster (a chave do release só
 #             assina promoções aprovadas); espera abort da análise + rollback.
-# Concorrência com o promote: unsigned e incident usam o mesmo grupo de
-# concurrency do job promote (env-sandbox, ver e2e-cluster.yml/release.yml), e
+# Concorrência com o promote: incident usa o mesmo grupo de concurrency do job
+# promote (env-sandbox, ver e2e-cluster.yml/release.yml), e nos demais cenários
 # o teste confere o topo de env/sandbox logo antes de esperar a sincronização:
 # se um promote andou o branch durante o setup (run 50337947540 esperou 15 min
 # por 5c07e30 enquanto o Argo CD já estava em 11855f8), segue o topo novo se
@@ -73,8 +76,11 @@ G=(git -c gpg.format=openpgp -c gpg.program=gpg -c user.name=esteira-e2e -c user
 
 # keyring só com a chave pública do release: verify-commit = "assinado pelo release"
 VERIFY_HOME="$(mktemp -d)"; chmod 700 "$VERIFY_HOME"
-EPH_HOME=""; WT=""
+EPH_HOME=""; WT=""; UNSIGNED_BRANCH=""
 cleanup() {
+  if [[ -n "$UNSIGNED_BRANCH" ]]; then
+    git push --quiet origin --delete "refs/heads/$UNSIGNED_BRANCH" || echo "AVISO: não apaguei $UNSIGNED_BRANCH (descartável; pode apagar à mão)" >&2
+  fi
   GNUPGHOME="$VERIFY_HOME" gpgconf --kill gpg-agent >/dev/null 2>&1 || true
   [[ -n "$EPH_HOME" ]] && { GNUPGHOME="$EPH_HOME" gpgconf --kill gpg-agent >/dev/null 2>&1 || true; rm -rf "$EPH_HOME"; }
   [[ -n "$WT" ]] && git worktree remove --force "$WT" >/dev/null 2>&1 || true
@@ -110,6 +116,8 @@ fi
 BASE=""
 EXPECT=success
 [[ "$EXPECT_INPUT" == refused ]] && EXPECT=refused
+# um nome por TENTATIVA: num re-run o push no branch da tentativa anterior não seria fast-forward
+RUN_TAG="${GITHUB_RUN_ID:-local-$(date +%s)}-a${GITHUB_RUN_ATTEMPT:-1}"
 ARGO_REVISION=""   # o que vai no spec.source.targetRevision depois da base
 
 case "$SCENARIO" in
@@ -133,12 +141,15 @@ case "$SCENARIO" in
     TARGET="$(resolve "$ENV_BRANCH")"
     release_signed "$TARGET" || { echo "::error::$ENV_BRANCH (${TARGET:0:12}) não está assinado pelo release; rode um release antes" >&2; exit 1; }
     TARGET_REF="$ENV_BRANCH"
+    UNSIGNED_BRANCH="e2e-unsigned/$RUN_TAG"
+    log "criando o branch descartável $UNSIGNED_BRANCH no topo assinado ${TARGET:0:12}"
+    git push --quiet origin "$TARGET:refs/heads/$UNSIGNED_BRANCH"
     ;;
   incident)
     EXPECT=failure
     BASE="$(last_signed "$(resolve "${TARGET_REF:-$ENV_BRANCH}")")"
     [[ -n "$BASE" ]] || { echo "::error::nenhuma promoção assinada em $ENV_BRANCH" >&2; exit 1; }
-    BRANCH="incident/${GITHUB_RUN_ID:-local-$(date +%s)}"
+    BRANCH="incident/$RUN_TAG"
     EPH_HOME="$(mktemp -d)"; chmod 700 "$EPH_HOME"
     GNUPGHOME="$EPH_HOME" gpg --batch --quiet --passphrase '' --quick-gen-key "esteira-e2e-incident (efêmera) <esteira-bot@users.noreply.github.com>" ed25519 sign 1d 2>/dev/null
     EPH_FPR="$(GNUPGHOME="$EPH_HOME" gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')"
@@ -172,6 +183,7 @@ if release_signed "$TARGET"; then
 else log "alvo ${TARGET:0:12}: SEM a assinatura do release (o Argo CD deve recusar$([[ $SCENARIO == incident ]] && echo '; incident usa a chave efêmera'))"; fi
 
 if [[ -n "$BASE" ]]; then FIRST_REVISION="$BASE"
+elif [[ -n "$UNSIGNED_BRANCH" ]]; then FIRST_REVISION="$UNSIGNED_BRANCH"
 elif [[ "$TARGET_REF" == "$ENV_BRANCH" ]]; then FIRST_REVISION="$ENV_BRANCH"
 else FIRST_REVISION="$TARGET"; fi
 TARGET_REVISION="$FIRST_REVISION" "$ROOT/scripts/bootstrap.sh"
@@ -297,19 +309,13 @@ if [[ "$SCENARIO" == "unsigned" ]]; then
   # o manifest reprovado do QA: Rollout sem resources.limits
   sed -i.bak '/^ *limits:$/,+2d' "$WT/deploy/rollout.yaml"; rm -f "$WT/deploy/rollout.yaml.bak"
   ! grep -q 'limits:' "$WT/deploy/rollout.yaml" || { echo "falhei ao remover limits" >&2; exit 1; }
-  "${G[@]}" -C "$WT" -c commit.gpgsign=false commit --quiet -am "teste e2e: push direto SEM assinatura em $ENV_BRANCH (Rollout sem limits; run ${GITHUB_RUN_ID:-local})"
+  "${G[@]}" -C "$WT" -c commit.gpgsign=false commit --quiet -am "teste e2e: push direto SEM assinatura em $UNSIGNED_BRANCH (Rollout sem limits; run ${GITHUB_RUN_ID:-local})"
   U="$(git -C "$WT" rev-parse HEAD)"
   git worktree remove --force "$WT"; WT=""
   release_signed "$U" && { echo "o commit de teste saiu assinado?" >&2; exit 1; }
-  log "push direto do commit NÃO assinado ${U:0:12} em $ENV_BRANCH (topo assinado era ${H:0:12})"
-  git push --quiet origin "$U:refs/heads/$ENV_BRANCH"
+  log "push direto (fast-forward) do commit NÃO assinado ${U:0:12} em $UNSIGNED_BRANCH (topo assinado era ${H:0:12})"
+  git push --quiet origin "$U:refs/heads/$UNSIGNED_BRANCH"
   PUSHED_AT="$(now)"
-  restore_branch() {
-    log "devolvendo $ENV_BRANCH ao commit assinado ${H:0:12}"
-    git push --quiet --force-with-lease="refs/heads/$ENV_BRANCH:$U" origin "$H:refs/heads/$ENV_BRANCH" \
-      || echo "AVISO: $ENV_BRANCH mudou durante o teste; não restaurei (o próximo promote assina por cima)" >&2
-  }
-  trap 'restore_branch; cleanup' EXIT
   kubectl -n argocd annotate application web argocd.argoproj.io/refresh=hard --overwrite >/dev/null
 
   SEEN=""; SIGERR=""; BLOCKED_SINCE=""; RESULT=fail
@@ -332,10 +338,10 @@ if [[ "$SCENARIO" == "unsigned" ]]; then
   STABLE_AFTER="$(kc get rollout web -o jsonpath='{.status.stableRS}')"
   [[ "$RESULT" == blocked && "$STABLE_AFTER" != "$STABLE_BEFORE" ]] && RESULT=fail
   kubectl -n argocd get application web -o yaml | sed -n '/^status:/,$p' > "$REPORT_DIR/unsigned-application-status.yaml"
-  node -e 'const [r,u,h,e,s,b,l,p,v]=process.argv.slice(1); console.log(JSON.stringify({test:"unsigned-commit-env-branch",result:r,unsigned_commit:u,signed_head:h,argo_error:e,stable_rs:s,limits_before:JSON.parse(b||"null"),live_limits:JSON.parse(l||"null"),pushed_at:p,checked_at:new Date().toISOString(),served:JSON.parse(v||"{}")},null,2))' \
-    "$RESULT" "$U" "$H" "$SIGERR" "$STABLE_AFTER" "$LIMITS_BEFORE" "$(kc get rollout web -o jsonpath='{.spec.template.spec.containers[0].resources.limits}')" "$PUSHED_AT" "$(app_version)" > "$REPORT_DIR/unsigned.json"
+  node -e 'const [r,u,h,e,s,b,l,p,v,br]=process.argv.slice(1); console.log(JSON.stringify({test:"unsigned-commit-env-branch",result:r,branch:br,unsigned_commit:u,signed_head:h,argo_error:e,stable_rs:s,limits_before:JSON.parse(b||"null"),live_limits:JSON.parse(l||"null"),pushed_at:p,checked_at:new Date().toISOString(),served:JSON.parse(v||"{}")},null,2))' \
+    "$RESULT" "$U" "$H" "$SIGERR" "$STABLE_AFTER" "$LIMITS_BEFORE" "$(kc get rollout web -o jsonpath='{.spec.template.spec.containers[0].resources.limits}')" "$PUSHED_AT" "$(app_version)" "$UNSIGNED_BRANCH" > "$REPORT_DIR/unsigned.json"
   cat "$REPORT_DIR/unsigned.json"
-  summary "### E2E (unsigned): commit sem assinatura em \`$ENV_BRANCH\`: **$([[ $RESULT == blocked ]] && echo 'NÃO sincronizou (bloqueado)' || echo 'FALHOU: chegou ao cluster ou sem erro de verificação')**" "" \
+  summary "### E2E (unsigned): commit sem assinatura em \`$UNSIGNED_BRANCH\` (nascido do topo de \`$ENV_BRANCH\`): **$([[ $RESULT == blocked ]] && echo 'NÃO sincronizou (bloqueado)' || echo 'FALHOU: chegou ao cluster ou sem erro de verificação')**" "" \
     "- commit não assinado: \`$U\` (Rollout sem limits, push direto)" "- topo assinado pelo release: \`$H\` (continua aplicado; ReplicaSet estável \`$STABLE_AFTER\`)" \
     "- erro mostrado pelo Argo CD: \`${SIGERR:-<nenhum>}\`" "- limits no cluster: \`$(kc get rollout web -o jsonpath='{.spec.template.spec.containers[0].resources.limits}')\`"
   [[ "$RESULT" == blocked ]] || { dump; exit 1; }
