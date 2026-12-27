@@ -41,6 +41,7 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       # correção 11: âncora do perímetro da máquina (só o dono grava; nenhum bot)
       GATES_LOCK_DIGEST: ${{ vars.GATES_LOCK_DIGEST }}
+      GATES_LOCK_APPROVED: ${{ vars.GATES_LOCK_APPROVED }}
     steps:
       - uses: actions/checkout@v7
         with:

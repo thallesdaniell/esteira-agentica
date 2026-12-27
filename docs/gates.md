@@ -1360,7 +1360,8 @@ classes; o padrão é protegido:
 **Âncora fora do diff.** [`gates.lock`](../gates.lock) (no repo) lista o `sha256` de cada arquivo protegido (de
 `package.json`/`package-lock.json`, o JSON canônico sem os campos livres) e um digest total. O digest esperado fica na
 **variável de repositório `GATES_LOCK_DIGEST`** (Settings > Secrets and variables > Actions > Variables), que **só o
-dono grava**. O G7 recalcula o digest da árvore protegida e exige **árvore = `gates.lock` do commit = variável**
+dono grava**. Desde a [correção 13](#duas-variáveis-do-perímetro-gates_lock_digest-e-gates_lock_approved-correção-13) ela guarda
+sempre o digest da `main`, e o de um PR aprovado fica em `GATES_LOCK_APPROVED`. O G7 recalcula o digest da árvore protegida e exige **árvore = `gates.lock` do commit = variável**
 (lida por `vars.GATES_LOCK_DIGEST` no [`gates.yml`](../.github/workflows/gates.yml)); o release repete a checagem
 (`node scripts/gates-lock.js check --commit $GITHUB_SHA`) no job `promote`, antes do `promote.sh`. Variável ausente
 reprova. Mensagens: `máquina protegida: scripts/lib/identity.js mudou (gates.lock sha256:…, árvore sha256:…)`,
@@ -1370,7 +1371,7 @@ reprova. Mensagens: `máquina protegida: scripts/lib/identity.js mudou (gates.lo
 **Quem aprova mudança na máquina: o dono, e só ele.** Fluxo: o PR traz a mudança e o `gates.lock` novo
 (`node scripts/gates-lock.js write` depois do commit da mudança; o próprio `gates.lock` fica fora do digest). O G7
 desse PR fica **vermelho** (`gates.lock atualizado no commit … mas GATES_LOCK_DIGEST não`) até o dono revisar o diff
-da máquina e gravar a variável: `gh variable set GATES_LOCK_DIGEST --body <digest>` (o `write` imprime o comando). Sem
+da máquina e gravar a variável: `gh variable set GATES_LOCK_APPROVED --body <digest>` (o `write` imprime o comando). Sem
 isso, G7 FAIL. **Nenhum bot grava a variável** (nem agente, nem workflow; nenhum workflow tem permissão para isso, e
 nenhum agente deve rodar `gh variable set`). Não há atalho por label, comentário ou review.
 
@@ -1523,6 +1524,46 @@ ou apagar um ruleset e gravar a fixação e o digest novos; o `GITHUB_TOKEN` dos
 token do dono descrito na correção 11. A checagem de deriva acusa a mudança no próximo release, mas não impede a edição. Quem administra o cluster pode apontar a
 Application para outra revisão. Ficam para depois da E1: Environment com revisor para o secret, push em `env/sandbox`
 restrito ao bot do release e integridade do conteúdo de `learning-data` e `dora`.
+
+#### Duas variáveis do perímetro: `GATES_LOCK_DIGEST` e `GATES_LOCK_APPROVED` (correção 13)
+
+**O problema.** Aprovar um PR de perímetro era gravar o digest **do PR** em `GATES_LOCK_DIGEST`. Até o merge, a própria
+`main` ficava reprovada no perímetro e o release seguinte parava. Aconteceu com o PR 49 (revalidação 12).
+
+| Variável | Valor | Quem grava |
+|---|---|---|
+| `GATES_LOCK_DIGEST` | **sempre** o digest da `main` | só o dono |
+| `GATES_LOCK_APPROVED` | o digest de **um** PR de perímetro aprovado; vazia ou ausente quando não há nenhum | só o dono |
+
+O `perimeter-guard`, o G7 e o release aceitam a árvore (que já precisa ser igual ao seu `gates.lock`) se o digest for
+igual a uma das duas, e dizem qual casou. Igual a nenhuma reprova. `GATES_LOCK_DIGEST` ausente reprova sempre.
+
+Passo a passo do dono:
+1. Revisar o diff da máquina no PR e gravar `gh variable set GATES_LOCK_APPROVED --body <digest do PR>`. A `main`
+   continua verde em `GATES_LOCK_DIGEST`.
+2. Refazer os checks do PR e fazer o merge. O release da `main` passa por `GATES_LOCK_APPROVED`.
+3. Mover o valor: `gh variable set GATES_LOCK_DIGEST --body <o mesmo digest>` e depois
+   `gh variable delete GATES_LOCK_APPROVED`.
+
+Se o passo 3 for esquecido, a `main` continua verde, mas uma árvore igual à **anterior** também é aceita (um PR que
+desfaça a mudança na máquina). Commit novo no PR depois da aprovação muda o digest e pede outra aprovação. Só cabe um PR
+aprovado por vez. Testes: [`test/scripts/gates-lock-approved.test.js`](../test/scripts/gates-lock-approved.test.js) roda
+o comando de cada workflow nos quatro casos (igual a `DIGEST`, a `APPROVED`, às duas, a nenhuma).
+
+#### Checagem de downgrade do promote: casos testados (correção 13)
+
+[`test/scripts/promote-downgrade.test.js`](../test/scripts/promote-downgrade.test.js) roda o `promote.sh` inteiro no G1,
+contra um origin local e com uma chave GPG descartável:
+
+| Caso | Resultado |
+|---|---|
+| Promoção mais nova | aceita, em cima da anterior |
+| Promoção igual (mesmo SHA, mesmo digest) | **idempotente**: sai 0 com `changed=false`; nada é escrito e o e2e não roda |
+| Promoção mais antiga | recusada; `env/sandbox` não anda |
+| Merge sem assinatura com a T1 no primeiro pai | a antiga continua recusada: vale a promoção assinada mais recente |
+| Sem promoção anterior (primeiro promote) | aceita; `previous_deploy_commit` fica `null` |
+
+O mesmo SHA com **outro** digest de imagem (re-run que reconstruiu a imagem) não é downgrade: gera uma promoção nova.
 
 #### Pendência da E1.5: dashboard e `docs/dora.*`
 
