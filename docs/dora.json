@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-27T05:13:49.592Z",
+  "generated_at": "2026-12-27T05:20:29.627Z",
   "window_days": 30,
   "totals": {
-    "deployments": 7,
-    "success": 7,
+    "deployments": 8,
+    "success": 8,
     "failure": 0,
     "rollback": 0,
     "inconsistent": 0,
@@ -11,14 +11,14 @@
   },
   "metrics": {
     "deployment_frequency": {
-      "per_day": 7,
-      "per_week": 49,
+      "per_day": 8,
+      "per_week": 56,
       "observed_days": 1,
       "class": "elite"
     },
     "lead_time_for_changes": {
-      "median_hours": 0.48,
-      "samples": 7,
+      "median_hours": 0.5,
+      "samples": 8,
       "class": "elite"
     },
     "change_failure_rate": {
@@ -130,6 +130,19 @@
       "started_at": "2026-12-27T04:21:41.000Z",
       "aborted_at": null,
       "restored_at": null
+    },
+    {
+      "id": "7082d399a922a70497fc605138fba90ae403a500",
+      "sha": "dbaa748d0d9d05b0f4a4ccf7fc0ee2e8996154e9",
+      "run_id": 52059092701,
+      "deployment_id": 8875350948,
+      "state": "success",
+      "inconsistent": false,
+      "rollback": false,
+      "at": "2026-12-27T05:19:35.507Z",
+      "started_at": "2026-12-27T05:17:03.000Z",
+      "aborted_at": null,
+      "restored_at": null
     }
   ],
   "lead_times": [
@@ -160,19 +173,23 @@
     {
       "sha": "fff761ca23be8fa6deaa748985f80e5c2f3355fe",
       "hours": 0.48
+    },
+    {
+      "sha": "dbaa748d0d9d05b0f4a4ccf7fc0ee2e8996154e9",
+      "hours": 0.54
     }
   ],
   "restores": [],
   "fixes": [],
   "excluded": [],
   "learning": {
-    "records": 71
+    "records": 72
   },
   "source": {
     "branch": "env/sandbox",
     "artifact": "gates-report-deploy",
     "promotions": 8,
-    "verified": 7,
+    "verified": 8,
     "unverified": 0,
     "ignored": [
       {
@@ -324,19 +341,13 @@
         "reason": "assinada pela chave revogada 8DEEEB6F97019A48"
       }
     ],
-    "no_outcome": [
-      {
-        "commit": "7082d399a922a70497fc605138fba90ae403a500",
-        "run_id": 52059092701,
-        "reason": "o run terminou em failure sem medir o deploy"
-      }
-    ]
+    "no_outcome": []
   },
   "pipeline": [
     {
       "workflow": "dora",
-      "total": 34,
-      "success": 34,
+      "total": 35,
+      "success": 35,
       "median_minutes": 0.7
     },
     {
@@ -366,8 +377,8 @@
     {
       "workflow": "release",
       "total": 61,
-      "success": 46,
-      "median_minutes": 13.2
+      "success": 47,
+      "median_minutes": 13.1
     }
   ]
 }
