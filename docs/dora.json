@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-27T00:20:38.139Z",
+  "generated_at": "2026-12-27T01:15:31.684Z",
   "window_days": 30,
   "totals": {
-    "deployments": 50,
-    "success": 32,
+    "deployments": 52,
+    "success": 34,
     "failure": 18,
     "rollback": 18,
     "inconsistent": 0,
@@ -11,19 +11,19 @@
   },
   "metrics": {
     "deployment_frequency": {
-      "per_day": 3.576,
-      "per_week": 25.03,
-      "observed_days": 8.95,
+      "per_day": 3.783,
+      "per_week": 26.48,
+      "observed_days": 8.99,
       "class": "elite"
     },
     "lead_time_for_changes": {
-      "median_hours": 0.25,
-      "samples": 17,
+      "median_hours": 0.27,
+      "samples": 19,
       "class": "elite"
     },
     "change_failure_rate": {
-      "ratio": 0.36,
-      "percent": 36,
+      "ratio": 0.346,
+      "percent": 34.6,
       "class": "média"
     },
     "time_to_restore": {
@@ -589,6 +589,28 @@
       "started_at": "2026-12-26T23:53:27Z",
       "aborted_at": null,
       "restored_at": null
+    },
+    {
+      "id": 8871895894,
+      "sha": "e48c8341607ed6fa071ffe7ed084ac3e8fd677cc",
+      "state": "success",
+      "inconsistent": false,
+      "rollback": false,
+      "at": "2026-12-27T00:33:12Z",
+      "started_at": "2026-12-27T00:30:41Z",
+      "aborted_at": null,
+      "restored_at": null
+    },
+    {
+      "id": 8872179143,
+      "sha": "289ef6f650ada94fcb85876f7695b0fe99640227",
+      "state": "success",
+      "inconsistent": false,
+      "rollback": false,
+      "at": "2026-12-27T00:54:32Z",
+      "started_at": "2026-12-27T00:52:01Z",
+      "aborted_at": null,
+      "restored_at": null
     }
   ],
   "lead_times": [
@@ -659,6 +681,14 @@
     {
       "sha": "77a445dad31b7db714b0235eac54a5e94c1fac00",
       "hours": 0.25
+    },
+    {
+      "sha": "e48c8341607ed6fa071ffe7ed084ac3e8fd677cc",
+      "hours": 0.35
+    },
+    {
+      "sha": "289ef6f650ada94fcb85876f7695b0fe99640227",
+      "hours": 0.51
     }
   ],
   "restores": [
@@ -903,13 +933,13 @@
     }
   ],
   "learning": {
-    "records": 62
+    "records": 64
   },
   "pipeline": [
     {
       "workflow": "dora",
-      "total": 28,
-      "success": 28,
+      "total": 29,
+      "success": 29,
       "median_minutes": 0.7
     },
     {
@@ -926,21 +956,21 @@
     },
     {
       "workflow": "perimeter-guard",
-      "total": 6,
-      "success": 3,
+      "total": 15,
+      "success": 6,
       "median_minutes": 0.2
     },
     {
       "workflow": "pr",
-      "total": 47,
-      "success": 33,
+      "total": 55,
+      "success": 36,
       "median_minutes": 0.9
     },
     {
       "workflow": "release",
-      "total": 54,
-      "success": 40,
-      "median_minutes": 12.6
+      "total": 56,
+      "success": 42,
+      "median_minutes": 12.9
     }
   ]
 }
