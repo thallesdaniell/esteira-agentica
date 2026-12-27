@@ -1431,6 +1431,30 @@ Workflows de PR de fork exigem aprovação para **todos** os colaboradores exter
   fechado sem merge e o branch apagado.
 - O PR que trouxe esta seção (só docs, app livre) ficou com os dois checks verdes e `mergeStateStatus` `CLEAN`.
 
+#### Modelo de ameaça dos branches sem proteção
+
+Só a `main` é protegida. Os outros branches são escritos por bots com o `GITHUB_TOKEN` (`contents: write` só nos
+jobs que precisam), e quem tem escrita no repositório também pode escrever neles.
+
+| Branch | Quem escreve | Quem lê | O que protege | Fora do escopo da E1 |
+|---|---|---|---|---|
+| `env/sandbox` | job `promote` do `release.yml` (commit assinado com `RELEASE_GPG_PRIVATE_KEY`); cenário `unsigned` do e2e (push sem assinatura, devolvido em seguida) | Argo CD (`targetRevision: env/sandbox`) | `signatureKeys` do AppProject: o Argo CD só sincroniza commit assinado pela chave do release (`997B73D42BED2261`). Push sem assinatura ou com outra chave não sincroniza (cenário `unsigned`, `ComparisonError ... unsigned`). | **Force-push para uma promoção assinada antiga (downgrade)**: o commit tem assinatura válida e o Argo CD aceita. O promote recusa downgrade, mas um push direto não passa por ele. **Secret legível** por workflow de qualquer branch do próprio repo (sem Environment com revisor). |
+| `learning-data` | `scripts/learning-append.js` (pr.yml, release.yml, e2e-cluster.yml) | só `scripts/dora.js` | nada técnico; nenhum gate lê esse branch | Registro falso ou apagado distorce as métricas DORA, mas não aprova nem promove nada. |
+| `dora` | `dora.yml` (órfão na primeira execução) | pessoas e o dashboard | nada técnico; é saída, regenerada a cada execução a partir dos Deployments e do `learning-data` | Edição manual é sobrescrita na execução seguinte; até lá o relatório pode mentir. |
+| `incident/<run>` | cenário `incident` do e2e (promoção atual + `FAULT_RATE` alto, assinada com chave **efêmera**) | só o cluster kind do próprio run | a chave efêmera só é confiável naquele cluster; o Argo CD do sandbox real não a tem no keyring | Retenção dos branches (item próprio acima). |
+
+Em resumo, para a E1 a garantia é: **nada chega ao cluster sem uma promoção assinada pela chave do release**, e
+o promote só assina o que passou pelos gates. Não está garantido, e fica para depois da E1:
+- proteger `env/sandbox` contra force-push (ruleset que permita push só ao bot do release);
+- Environment com revisor para o secret;
+- integridade de `learning-data` e `dora`.
+
+#### Pendência da E1.5: dashboard e `docs/dora.*`
+
+O backfill do dashboard da E1.5 (outro branch, não mexido aqui) lê `docs/dora.md` e `docs/dora.json` na `main`.
+Desde o PR #41 esses arquivos ficam no branch `dora`. Isso se resolve no merge da E1.5, que deve passar a ler
+`origin/dora:docs/dora.json`.
+
 #### Auditoria antes de abrir o repositório (2026-12-26)
 
 Varredura só de leitura de todas as refs (inclusive `refs/pull/*`) com gitleaks e busca por chave privada:
