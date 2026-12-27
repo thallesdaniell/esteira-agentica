@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-27T01:15:31.684Z",
+  "generated_at": "2026-12-27T02:36:43.613Z",
   "window_days": 30,
   "totals": {
-    "deployments": 52,
-    "success": 34,
+    "deployments": 53,
+    "success": 35,
     "failure": 18,
     "rollback": 18,
     "inconsistent": 0,
@@ -11,19 +11,19 @@
   },
   "metrics": {
     "deployment_frequency": {
-      "per_day": 3.783,
-      "per_week": 26.48,
-      "observed_days": 8.99,
+      "per_day": 3.87,
+      "per_week": 27.09,
+      "observed_days": 9.04,
       "class": "elite"
     },
     "lead_time_for_changes": {
-      "median_hours": 0.27,
-      "samples": 19,
+      "median_hours": 0.31,
+      "samples": 20,
       "class": "elite"
     },
     "change_failure_rate": {
-      "ratio": 0.346,
-      "percent": 34.6,
+      "ratio": 0.34,
+      "percent": 34,
       "class": "média"
     },
     "time_to_restore": {
@@ -611,6 +611,17 @@
       "started_at": "2026-12-27T00:52:01Z",
       "aborted_at": null,
       "restored_at": null
+    },
+    {
+      "id": 8873354025,
+      "sha": "2b72b74bb31ec07460e0b8caaf8cfbfdf8ebfd7a",
+      "state": "success",
+      "inconsistent": false,
+      "rollback": false,
+      "at": "2026-12-27T02:30:58Z",
+      "started_at": "2026-12-27T02:28:26Z",
+      "aborted_at": null,
+      "restored_at": null
     }
   ],
   "lead_times": [
@@ -689,6 +700,10 @@
     {
       "sha": "289ef6f650ada94fcb85876f7695b0fe99640227",
       "hours": 0.51
+    },
+    {
+      "sha": "2b72b74bb31ec07460e0b8caaf8cfbfdf8ebfd7a",
+      "hours": 0.91
     }
   ],
   "restores": [
@@ -933,19 +948,19 @@
     }
   ],
   "learning": {
-    "records": 64
+    "records": 65
   },
   "pipeline": [
     {
       "workflow": "dora",
-      "total": 29,
-      "success": 29,
+      "total": 30,
+      "success": 30,
       "median_minutes": 0.7
     },
     {
       "workflow": "e2e-cluster",
-      "total": 46,
-      "success": 38,
+      "total": 49,
+      "success": 41,
       "median_minutes": 3.3
     },
     {
@@ -956,21 +971,21 @@
     },
     {
       "workflow": "perimeter-guard",
-      "total": 15,
-      "success": 6,
+      "total": 19,
+      "success": 10,
       "median_minutes": 0.2
     },
     {
       "workflow": "pr",
-      "total": 55,
-      "success": 36,
+      "total": 58,
+      "success": 38,
       "median_minutes": 0.9
     },
     {
       "workflow": "release",
-      "total": 56,
-      "success": 42,
-      "median_minutes": 12.9
+      "total": 57,
+      "success": 43,
+      "median_minutes": 13.1
     }
   ]
 }
