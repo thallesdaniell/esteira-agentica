@@ -12,8 +12,6 @@
  * scripts/lib/rollback.js). restored_at alimenta o tempo de restauração (DORA).
  */
 
-const { reconcile } = require('./learning');
-
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 
@@ -30,7 +28,7 @@ function outcome(deployment) {
   if (terminal.length === 0) return null;
   const last = terminal[terminal.length - 1];
   const rollback = /rollback/i.test(last.description || '');
-  // inconsistente no learning-data (G9 "passou" com a medição acima do limite): conta como falha
+  // inconsistente (medição da fonte, lib/dora-source.js: G9 "passou" com a medição acima do limite): conta como falha
   const inconsistent = deployment.inconsistent === true;
   return {
     id: deployment.id,
@@ -46,32 +44,14 @@ function outcome(deployment) {
 }
 
 /**
- * Cruza os deployments do GitHub com o learning-data (data/deploys.jsonl):
- *  - deployment com registro simulated: true (ex.: ataque do QA, note "qa-attack")
- *    sai do cálculo (não é deploy real) e vai para `excluded`;
- *  - deployment com registro G9 inconsistente (status declarado success, measured_value
- *    acima do limite; recalculado aqui também para linhas antigas) conta como falha.
+ * Tira do cálculo os deployments marcados como teste (ex.: ataque do QA) e os devolve em
+ * `excluded`. marks: Map deployment_id -> nota.
  */
-function applyLearning(deployments, records, { maxErrorRate } = {}) {
-  const byId = new Map();
-  for (const r of records || []) {
-    if (r.kind !== 'deploy' || !r.deployment_id) continue;
-    const k = String(r.deployment_id);
-    byId.set(k, [...(byId.get(k) || []), r]);
-  }
-  const excluded = [];
-  const kept = [];
-  for (const d of deployments) {
-    const recs = byId.get(String(d.id)) || [];
-    const sim = recs.find((r) => r.simulated === true);
-    if (sim) {
-      excluded.push({ id: d.id, sha: d.sha, reason: `simulated (${sim.note || 'sem nota'})` });
-      continue;
-    }
-    const bad = recs.map((r) => reconcile(r, { maxErrorRate })).find((r) => r.status === 'inconsistent');
-    kept.push(bad ? { ...d, inconsistent: true, inconsistency: bad.inconsistency } : d);
-  }
-  return { deployments: kept, excluded };
+function applySimulated(deployments, marks) {
+  const excluded = deployments
+    .filter((d) => marks.has(Number(d.id)))
+    .map((d) => ({ id: d.id, sha: d.sha, reason: `simulated (${marks.get(Number(d.id)) || 'sem nota'})` }));
+  return { deployments: deployments.filter((d) => !marks.has(Number(d.id))), excluded };
 }
 
 function median(values) {
@@ -235,7 +215,7 @@ function renderDoraMarkdown(d, { runs } = {}) {
     `| Tempo até a correção | ${fmt(m.time_to_fix.median_minutes, ' min')} (mediana de ${m.time_to_fix.samples}) | não classificado | início do deploy com falha → próximo deploy success |`,
     '',
     `Deploys na janela: ${d.totals.deployments} (success ${d.totals.success}, failure ${d.totals.failure}, dos quais rollback ${d.totals.rollback} e inconsistentes ${d.totals.inconsistent || 0}).`,
-    d.totals.inconsistent ? 'Inconsistente = o registro do G9 diz que passou, mas a taxa de erro medida passou do limite (`status: inconsistent` no learning-data): conta como falha.' : '',
+    d.totals.inconsistent ? 'Inconsistente = o G9 diz que passou, mas a taxa de erro medida (artefato do run) passou do limite: conta como falha.' : '',
     d.excluded && d.excluded.length
       ? `Fora do cálculo (registros de teste no learning-data, \`simulated: true\`): ${d.excluded.map((x) => `${x.id} (\`${String(x.sha).slice(0, 7)}\`, ${x.reason})`).join(', ')}.`
       : '',
@@ -295,4 +275,4 @@ function summarizeRuns(runs, { now = new Date(), windowDays = 30 } = {}) {
     .sort((a, b) => a.workflow.localeCompare(b.workflow));
 }
 
-module.exports = { CLASS_TABLE, outcome, applyLearning, median, classify, computeDora, renderDoraMarkdown, summarizeRuns };
+module.exports = { CLASS_TABLE, outcome, applySimulated, median, classify, computeDora, renderDoraMarkdown, summarizeRuns };

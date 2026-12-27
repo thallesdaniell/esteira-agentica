@@ -8,17 +8,18 @@
  *   GITHUB_TOKEN=... GITHUB_REPOSITORY=dono/repo node scripts/dora.js [--window 30] [--out docs]
  *        [--learning-file data/deploys.jsonl | --learning-ref origin/learning-data] [--no-learning]
  *
- * O learning-data é obrigatório (falha fechada): registros simulated (testes do QA)
- * saem do cálculo e registros G9 inconsistentes contam como falha (lib/dora.js
- * applyLearning). --no-learning só para diagnóstico.
+ * A medição de cada deploy vem do artefato do run que o fez (lib/dora-source.js,
+ * correção 13). O learning-data é cache e é obrigatório (falha fechada): se divergir da
+ * fonte, o DORA falha dizendo a entrada. --no-learning só para diagnóstico.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { gh, paginate } = require('./github');
+const { gh, ghBuffer, paginate } = require('./github');
 const { spawnSync } = require('node:child_process');
-const { computeDora, renderDoraMarkdown, summarizeRuns, applyLearning } = require('./lib/dora');
+const { computeDora, renderDoraMarkdown, summarizeRuns, applySimulated } = require('./lib/dora');
 const { parseJsonl } = require('./lib/learning');
+const { ARTIFACT, terminal, runIdOf, readSource, compareLearning, applySource } = require('./lib/dora-source');
 
 const ENVIRONMENT = process.env.DORA_ENVIRONMENT || 'sandbox';
 
@@ -30,7 +31,7 @@ function arg(name, fallback) {
 /** data/deploys.jsonl do learning-data: arquivo local ou ref do git (fetch antes, no dora.yml). */
 function loadLearning() {
   if (process.argv.includes('--no-learning')) {
-    console.warn('aviso: --no-learning: registros simulados e inconsistentes NÃO são considerados');
+    console.warn('aviso: --no-learning: o cache não é conferido e os deploys simulados ENTRAM no cálculo');
     return null;
   }
   const file = arg('learning-file');
@@ -60,6 +61,35 @@ async function firstCommitOfPr(repo, sha, cache) {
   return result;
 }
 
+/** Fonte de cada deploy com desfecho: Map deployment_id -> { run_id, status, measured_value, verified }. */
+async function loadSources(repo, deployments, runs, windowDays) {
+  const runById = new Map(runs.map((r) => [r.id, r]));
+  const byRun = new Map();
+  for (const a of await paginate(`/repos/${repo}/actions/artifacts?name=${ARTIFACT}`, 'artifacts', { max: 10000 })) {
+    const id = a.workflow_run && a.workflow_run.id;
+    byRun.set(id, [...(byRun.get(id) || []), a]);
+  }
+  const todo = deployments.filter(terminal);
+  const sources = new Map();
+  const errors = [];
+  const worker = async () => {
+    for (let d = todo.shift(); d; d = todo.shift()) {
+      try {
+        const id = runIdOf(d, repo);
+        const run = runById.get(id) || (await gh('GET', `/repos/${repo}/actions/runs/${id}`, null, { allow404: true }));
+        const s = await readSource(d, { repo, run, artifacts: byRun.get(id) || [], download: (a) => ghBuffer(`/repos/${repo}/actions/artifacts/${a.id}/zip`), windowDays });
+        if (!s.verified) console.log(`fora da janela e com artefato expirado, não conferido: deployment ${d.id}`);
+        sources.set(d.id, s);
+      } catch (err) {
+        errors.push(err.message);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+  if (errors.length) throw new Error(`fonte do DORA ilegível:\n  - ${errors.sort().join('\n  - ')}`);
+  return sources;
+}
+
 async function main() {
   const repo = process.env.GITHUB_REPOSITORY;
   if (!repo) throw new Error('GITHUB_REPOSITORY ausente (ex.: thallesdaniell/esteira-agentica)');
@@ -73,7 +103,7 @@ async function main() {
     const statuses = await paginate(`/repos/${repo}/deployments/${d.id}/statuses`);
     // o sha do código-fonte vai no payload (a imagem); ref/sha do deployment é o mesmo commit
     const sha = (d.payload && d.payload.source_sha) || d.sha;
-    deployments.push({ id: d.id, sha, created_at: d.created_at, statuses });
+    deployments.push({ id: d.id, sha, created_at: d.created_at, run_url: d.payload && d.payload.run_url, statuses });
   }
 
   const cache = new Map();
@@ -87,11 +117,18 @@ async function main() {
   const runs = await paginate(`/repos/${repo}/actions/runs?created=>=${since}`, 'workflow_runs', { max: 1000 });
 
   const maxErrorRate = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'policy', 'data', 'g9.json'), 'utf8')).g9.max_error_rate;
-  const applied = learning ? applyLearning(deployments, learning, { maxErrorRate }) : { deployments, excluded: [] };
+  const sources = await loadSources(repo, deployments, runs, windowDays);
+  if (learning) {
+    const diff = compareLearning(sources, learning);
+    if (diff.length) throw new Error(`learning-data diverge da fonte (o artefato do run):\n  - ${diff.join('\n  - ')}`);
+  }
+  const marks = new Map((learning || []).filter((r) => r.kind === 'deploy' && r.simulated === true).map((r) => [Number(r.deployment_id), r.note]));
+  const applied = applySimulated(applySource(deployments, sources, { maxErrorRate }), marks);
   for (const x of applied.excluded) console.log(`fora do DORA: deployment ${x.id} (${String(x.sha).slice(0, 7)}): ${x.reason}`);
   const dora = computeDora({ deployments: applied.deployments, firstCommitBySha, windowDays });
   dora.excluded = applied.excluded;
   dora.learning = learning ? { records: learning.length } : null;
+  dora.source = { artifact: ARTIFACT, verified: [...sources.values()].filter((s) => s.verified).length, unverified: [...sources.values()].filter((s) => !s.verified).length };
   dora.pipeline = summarizeRuns(runs, { windowDays });
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'dora.json'), JSON.stringify(dora, null, 2) + '\n');

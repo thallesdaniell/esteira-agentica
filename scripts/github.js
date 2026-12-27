@@ -34,6 +34,15 @@ async function gh(method, path, body, { allow404 = false } = {}) {
   return res.json();
 }
 
+/** Bytes de um download (ex.: zip de artefato; segue o redirect sem repassar o token). */
+async function ghBuffer(path) {
+  const t = token();
+  if (!t) throw new Error('GITHUB_TOKEN/GH_TOKEN ausente');
+  const res = await fetch(`${API}${path}`, { headers: { authorization: `Bearer ${t}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'esteira-agentica-ci' } });
+  if (!res.ok) throw new Error(`GitHub API GET ${path} -> ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
 /** Pagina um endpoint que devolve lista (ou {key: [...]}) até acabar. */
 async function paginate(path, key, { max = 1000 } = {}) {
   const out = [];
@@ -64,4 +73,4 @@ async function currentJobUrl(env = process.env) {
   }
 }
 
-module.exports = { gh, paginate, currentJobUrl, token };
+module.exports = { gh, ghBuffer, paginate, currentJobUrl, token };

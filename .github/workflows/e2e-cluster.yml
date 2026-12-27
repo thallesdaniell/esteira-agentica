@@ -163,5 +163,5 @@ jobs:
         with:
           name: gates-report-deploy
           path: gates-report/
-          retention-days: 30
+          retention-days: 90   # fonte do DORA (janela de 30 dias; correção 13)
           if-no-files-found: ignore

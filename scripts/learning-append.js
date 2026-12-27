@@ -7,7 +7,9 @@
  *   node scripts/learning-append.js gates [--dir gates-report] [--source-commit sha] [--deploy-commit sha] [--dry-run]
  *   node scripts/learning-append.js deploy --status success|failure|rollback \
  *        --commit <sha> [--source-commit sha] [--deploy-commit sha] [--value 0.02] [--message "..."]
- *        [--deployment-id N] [--image ref] [--started-at iso] [--aborted-at iso] [--restored-at iso] [--dry-run]
+ *        [--deployment-id N] [--image ref] [--started-at iso] [--aborted-at iso] [--restored-at iso] [--out deploy.json] [--dry-run]
+ *        --out grava o mesmo registro no artefato do run (gates-report-deploy): é a FONTE
+ *        do DORA (lib/dora-source.js); o learning-data é cache (correção 13)
  *
  * source_commit = código (main); deploy_commit = commit de promoção em env/sandbox.
  *
@@ -164,6 +166,11 @@ async function main() {
   records = records.map((r) => reconcile(r, { maxErrorRate }));
   for (const r of records.filter((x) => x.status === 'inconsistent')) {
     console.log(`::warning title=learning-data::${r.kind} ${r.gate} gravado como inconsistent: ${r.inconsistency}`);
+  }
+  // antes de publicar: a fonte existe mesmo se o push no learning-data falhar
+  if (command === 'deploy' && str(args.out)) {
+    fs.mkdirSync(path.dirname(args.out), { recursive: true });
+    fs.writeFileSync(args.out, JSON.stringify(records[0], null, 2) + '\n');
   }
   if (args['dry-run']) {
     process.stdout.write(toJsonl(records));
