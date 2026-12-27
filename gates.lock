@@ -1,6 +1,6 @@
 {
   "_comment": "Perímetro da máquina dos gates (correção 11, docs/gates.md). Gerado por: node scripts/gates-lock.js write. O digest precisa ser igual à variável de repositório GATES_LOCK_DIGEST, que só o dono grava (gh variable set GATES_LOCK_DIGEST --body <digest>) depois de revisar a mudança na máquina. Nenhum bot grava a variável.",
-  "digest": "sha256:7e2cb881588ea4921f51ccfa8c4bc2a16cf7c03e549badc83a46f9125604fea7",
+  "digest": "sha256:fe17dbceda035273492068065868a8dcb4c4d8883b90f6bfd1fda2a7d31b4141",
   "files": {
     ".dockerignore": "100644 sha256:b20b90a01c0b6e70f2da46fdf30b8e082093882f044709561ec198a04abedfd3",
     ".github/CODEOWNERS": "100644 sha256:5af28761310042af26bca77242985bd63043db9524cca19a0958e41cc09aa8c3",
@@ -46,7 +46,7 @@
     "policy/data/cluster.json": "100644 sha256:57136b971a22dea1f7b6c0acabcecf75751cc9ba29d59e387d9a04fadfa7315c",
     "policy/data/g9.json": "100644 sha256:7a82e915d15213203218a9e5fdfbd57fbffa4385892a4e64c6575b8cb7c11a5e",
     "policy/data/image.json": "100644 sha256:449f75cabd80273b521af6fc604bd1ca8bc97bf16e1588188eb97928739b3447",
-    "policy/data/rulesets.json": "100644 sha256:c5626d98eefb6839f98cca8c074947e9fb00230f721f1445a861e2bc91f592d9",
+    "policy/data/rulesets.json": "100644 sha256:f792b7fb7bd38ef2b177cf0b9ad8a8d68109e36928375044e0e710284ba4a8ac",
     "policy/deploy_integrity.rego": "100644 sha256:464282ed9fda51b1902469807cfd59e7428bb6a39cf804c953011a73757d326a",
     "policy/deploy_integrity_test.rego": "100644 sha256:7c33ba87f67e248e64be61a34d9e259b639631f25a8c7f569475a6954f230423",
     "policy/dockerfile/dockerfile.rego": "100644 sha256:c22c0e4e4234c427dfea938101a5b01191f03aeffb76d229640374b2edfedb5b",
