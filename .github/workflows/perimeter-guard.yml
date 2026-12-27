@@ -54,3 +54,4 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GATES_LOCK_DIGEST: ${{ vars.GATES_LOCK_DIGEST }}
         run: node scripts/gates-lock.js check --commit "$HEAD_SHA"
+# qa
