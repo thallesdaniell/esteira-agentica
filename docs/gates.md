@@ -1450,19 +1450,23 @@ sequência monotônica assinada.
 **O ruleset não some em silêncio: checagem de deriva no release.** A barreira mora na configuração do GitHub, fora do
 diff e do `gates.lock`. Por isso o job `promote` roda [`scripts/rulesets-check.js`](../scripts/rulesets-check.js)
 **antes** do `promote.sh`: lê os rulesets ativos pela API e compara com `.github/rulesets/`. Ruleset ausente ou
-repetido, `enforcement` diferente de `active`, bypass, alvo (`ref_name`) ou regras diferentes reprovam, e nada é
-promovido. Erro da API também reprova.
+repetido, recriado com outro `id`, ruleset novo num desses alvos fora da fixação, `enforcement` diferente de `active`,
+bypass, alvo (`ref_name`) ou regras diferentes reprovam, e nada é promovido. Erro da API também reprova.
 - **Bypass.** A API só devolve `bypass_actors` a quem administra o repositório, e o `GITHUB_TOKEN` do release não
   administra: para ele o campo vem **ausente**, o que não prova que esteja vazio. Por isso o dono fixa o `id` e o
-  `updated_at` de cada ruleset em [`policy/data/rulesets.json`](../policy/data/rulesets.json) com
-  `node scripts/rulesets-check.js pin`, que só grava com um token que vê `bypass_actors` vazio. Uma edição posterior
-  muda o `updated_at` e reprova até o dono conferir e fixar de novo, inclusive um ruleset desligado e religado. A
-  prova de que uma edição só de bypass muda o `updated_at` fica para quando os rulesets existirem.
+  `updated_at` de cada ruleset em [`policy/data/rulesets.json`](../policy/data/rulesets.json) com `node
+  scripts/rulesets-check.js pin`, que só grava com um token que vê `bypass_actors` vazio. Uma edição posterior muda o
+  `updated_at` (e apagar e recriar troca o `id`) e reprova até o dono conferir e fixar de novo, inclusive um ruleset
+  desligado e religado. A fixação está no perímetro (`gates.lock` e `GATES_LOCK_DIGEST`), sem outra variável. Um token
+  com leitura de administração no release foi recusado: seria mais um secret com poder.
+- **Provas antes de ligar**, num ruleset real: edição só de bypass muda o `updated_at`; edição de alvo também;
+  apagar e recriar troca o `id`. Se a edição só de bypass não mudar o `updated_at`, a flag não é ligada. Estado:
+  **pendente**, os rulesets ainda não existem.
 - **Liga e desliga.** `drift_check` em `policy/data/rulesets.json`: `off` agora, porque os rulesets ainda não existem; o
   release passa com um aviso. Um segundo PR, logo depois de criá-los, grava as fixações e muda para `on`. O arquivo está
   no perímetro, então desligar exige o digest do dono. Valor ausente ou inválido reprova.
-- **Limite.** A checagem roda só no release. Entre dois releases um ruleset desligado não gera alerta; o release
-  seguinte acusa.
+- **Limite.** A checagem **detecta, não impede**: roda só no release, então uma edição feita entre dois releases não
+  gera alerta e só o release seguinte acusa.
 
 **Por que não um número de sequência no `promotion.json`.** O Argo CD não lê o `promotion.json`, só confere a assinatura.
 Recusar um número menor pediria um plugin ou um Job `PreSync`, com o último número guardado no cluster. O Job viria do
@@ -1490,8 +1494,9 @@ código no perímetro para repetir o que o git já garante.
 - `test/scripts/env-branches.test.js` reprova force push em workflow ou script, outro escritor em `env/sandbox` e
   payload de ruleset com bypass; `test/scripts/rulesets.test.js` cobre a checagem de deriva.
 
-**Fora do que o ruleset cobre.** Quem administra o repositório pode desligar o ruleset (o `GITHUB_TOKEN` dos workflows
-não pode): é o mesmo limite do token do dono descrito na correção 11. Quem administra o cluster pode apontar a
+**Fora do modelo de ameaça: o próprio dono.** Como admin do GitHub ele (ou quem tiver o token dele) pode editar, desligar
+ou apagar um ruleset e gravar a fixação e o digest novos; o `GITHUB_TOKEN` dos workflows não pode. É o mesmo limite do
+token do dono descrito na correção 11. A checagem de deriva acusa a mudança no próximo release, mas não impede a edição. Quem administra o cluster pode apontar a
 Application para outra revisão. Ficam para depois da E1: Environment com revisor para o secret, push em `env/sandbox`
 restrito ao bot do release e integridade do conteúdo de `learning-data` e `dora`.
 
