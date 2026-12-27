@@ -3,12 +3,12 @@
  * Sem bibliotecas de gráfico: anel e barras são SVG desenhado aqui; o CSP só
  * libera 'self'.
  *
- * Visual: linha visual do modelo do fundador (painel 2027), recriada do zero.
- * Fundo azul-noite em dois tons (página e cartões), texto branco e cinza,
- * acento azul na manchete e na seleção; status com cor fixa: verde-água para
- * aprovado e sucesso, amarelo para aviso, vermelho só para falha e rollback,
- * laranja só para o que é simulado. Geist no texto e Geist Mono nos números
- * de tabela, eixos e valores (OFL, servidas pelo próprio Worker).
+ * Visual: tema Vantage da skill Hallmark
+ * (github.com/Nutlope/hallmark, MIT). Fundo azul-preto, tinta aço clara,
+ * molduras só nos cantos, Geologica em tudo (números tabulares, sem mono) e um único
+ * sinal lima para o que está medido, selecionado ou ativo. Status: aço para aprovado e
+ * sucesso, amarelo para aviso, vermelho só para falha e rollback, laranja só para o que é
+ * simulado. Geologica (OFL) servida pelo próprio Worker.
  *
  * Tudo o que é cor, fonte, raio, espaçamento e sombra mora num bloco só de
  * variáveis CSS (TOKENS abaixo vira :root): os componentes não têm valor solto,
@@ -29,31 +29,35 @@
 
 /** Tokens: nome do token CSS -> valor. Pares de contraste conferidos no teste (WCAG 2.1, AA). */
 export const TOKENS = {
-  // cor: 60 % fundo, 30 % cartões, 10 % acento e status
-  'cor-fundo': '#0b1118',
-  'cor-superficie': '#14171a',
-  'cor-superficie-2': '#1c2024',
-  'cor-texto': '#ffffff',
-  'cor-texto-2': '#c9cdd1',
-  'cor-texto-3': '#9aa1a8',
-  'cor-linha': 'rgba(255,255,255,.18)',
-  'cor-linha-suave': 'rgba(255,255,255,.10)',
-  'cor-trilho': 'rgba(255,255,255,.14)',
-  'cor-acento': '#6b93ff',
-  'cor-ok': '#2dd4bf',
-  'cor-aviso': '#ffd166',
-  'cor-falha': '#ff4d5e',
-  'cor-simulado': '#ff9f43',
-  'cor-claro': '#ffffff',
-  'cor-sobre-claro': '#161616',
+  // cor: Vantage steel, convertida de oklch para hex (o teste de contraste lê hex)
+  'cor-fundo': '#04090c',
+  'cor-superficie': '#04090c',
+  'cor-superficie-2': '#111a1f',
+  'cor-texto': '#ebeff2',
+  'cor-texto-2': '#bdc6ca',
+  'cor-texto-3': '#89949a',
+  'cor-linha': '#30393f',
+  'cor-linha-suave': '#20282c',
+  'cor-trilho': '#3b5062',
+  'cor-acento': '#bcf053',
+  'cor-ok': '#a2c4d6',
+  'cor-aviso': '#f5c761',
+  'cor-falha': '#f47c70',
+  'cor-simulado': '#f19a4b',
+  'cor-claro': '#bcf053',
+  'cor-sobre-claro': '#0f1703',
+  'cor-claro-hover': '#ccfc76',
   // fonte
-  fonte: '"Geist",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif',
-  'fonte-mono': '"Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
+  fonte: '"Geologica",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif',
+  // o tema não usa mono: valores e hashes em Geologica com algarismos tabulares
+  'fonte-mono': '"Geologica",system-ui,sans-serif',
+  'corte-titulo': '"SHRP" 100',
+  'corte-texto': '"SHRP" 0',
   'peso-leve': '300',
   'peso-normal': '400',
-  'peso-medio': '500',
-  'peso-forte': '600',
-  t11: '.6875rem',
+  'peso-medio': '400',
+  'peso-forte': '400',
+  t11: '.75rem',
   t12: '.75rem',
   t13: '.8125rem',
   t14: '.875rem',
@@ -62,7 +66,7 @@ export const TOKENS = {
   t20: '1.25rem',
   t32: '2rem',
   t44: '2.75rem',
-  't-manchete': 'clamp(1.75rem,1.1rem + 2.4vw,2.75rem)',
+  't-manchete': 'clamp(1.875rem,1.1rem + 2.6vw,3.25rem)',
   // espaçamento (grade de 4 px; e05 só para ajuste fino dentro de controles)
   e05: '2px',
   e1: '4px',
@@ -73,18 +77,18 @@ export const TOKENS = {
   e6: '24px',
   e8: '32px',
   e12: '48px',
-  vao: '16px',
+  vao: '24px',
   // raio
-  'raio-cartao': '28px',
-  'raio-interno': '16px',
-  'raio-pequeno': '6px',
+  'raio-cartao': '4px',
+  'raio-interno': '4px',
+  'raio-pequeno': '2px',
   'raio-pilula': '999px',
   // sombra (tema escuro: profundidade vem dos tons e das linhas)
   'sombra-cartao': 'none',
   'sombra-selecao': 'inset 2px 0 0 var(--cor-acento)',
   // letra
   'letra-titulo': '-.035em',
-  'letra-numero': '-.045em',
+  'letra-numero': '-.035em',
   // medidas
   alvo: '44px',
   'alvo-compacto': '36px',
@@ -93,12 +97,13 @@ export const TOKENS = {
   'coluna-hora': '4.5rem',
   'coluna-hora-celular': '3.75rem',
   icone: '16px',
+  canto: '10px',
   ponto: '8px',
   anel: '148px',
-  'anel-traco': '12px',
+  'anel-traco': '2.5px',
   'largura-max': '1440px',
   'tabela-altura': '32rem',
-  curva: 'cubic-bezier(.2,.7,.2,1)',
+  curva: 'cubic-bezier(.16,1,.3,1)',
 };
 
 const ROOT = Object.entries(TOKENS)
@@ -106,28 +111,38 @@ const ROOT = Object.entries(TOKENS)
   .join('');
 
 const UNICODE_LATIN = 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD';
-const FONT_FACE = `@font-face{font-family:"Geist";font-style:normal;font-weight:300 600;font-display:swap;src:url("/fonts/geist-latin.woff2") format("woff2");unicode-range:${UNICODE_LATIN}}
-@font-face{font-family:"Geist Mono";font-style:normal;font-weight:400 500;font-display:swap;src:url("/fonts/geist-mono-latin.woff2") format("woff2");unicode-range:${UNICODE_LATIN}}`;
+const FONT_FACE = `@font-face{font-family:"Geologica";font-style:normal;font-weight:200 500;font-display:swap;src:url("/fonts/geologica-latin.woff2") format("woff2");unicode-range:${UNICODE_LATIN}}`;
 
-const BASE = `${FONT_FACE}
+// Vantage: a moldura é um fio desenhado só nos quatro cantos
+const CANTOS = 'content:"";position:absolute;inset:0;pointer-events:none;border:1px solid var(--cor-texto-3);-webkit-mask:conic-gradient(at var(--canto) var(--canto),transparent 75%,var(--cor-texto) 0) 0 0/calc(100% - var(--canto)) calc(100% - var(--canto));mask:conic-gradient(at var(--canto) var(--canto),transparent 75%,var(--cor-texto) 0) 0 0/calc(100% - var(--canto)) calc(100% - var(--canto))';
+
+const BASE = `/* Hallmark · shape: app screen · genre: modern-minimal · theme: Vantage (by request) · redesign: restyle
+ * nav: kept · signature: deploys por dia desenhados como nuvem de pontos medidos · states: loading, empty, error, full (kept) · vantage: terrain/steel
+ * axes: dark/grotesk-sans/chromatic-lime · posture: restrained · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S3 R5 V4 · weakest: S, um painel não tem a nuvem do tema; os pontos entram só onde há dado (barras e trilho do anel) */
+${FONT_FACE}
 :root{${ROOT}
-font-family:var(--fonte);font-size:100%;line-height:1.45;color:var(--cor-texto);background:var(--cor-fundo);color-scheme:dark;-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased}
+font-family:var(--fonte);font-variation-settings:var(--corte-texto);font-size:100%;line-height:1.5;scrollbar-color:var(--cor-linha) var(--cor-fundo);color:var(--cor-texto);background:var(--cor-fundo);color-scheme:dark;-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased}
 *{box-sizing:border-box}
-body{margin:0;background:var(--cor-fundo);color:var(--cor-texto);overflow-x:hidden}
-h1,h2,h3{margin:0;font-weight:var(--peso-medio)}
+html{overflow-x:clip}
+body{margin:0;background:var(--cor-fundo);color:var(--cor-texto);overflow-x:clip;caret-color:var(--cor-acento)}
+::selection{background:color-mix(in oklab,var(--cor-acento) 22%,transparent);color:var(--cor-texto)}
+h1,h2,h3{margin:0;font-weight:var(--peso-medio);text-wrap:balance;overflow-wrap:break-word;min-width:0}
 a{color:var(--cor-texto);text-underline-offset:3px;text-decoration-color:var(--cor-texto-3)}
 a:hover{text-decoration-color:currentColor}
 :focus-visible{outline:2px solid var(--cor-acento);outline-offset:2px}
 button{font:inherit;color:inherit;touch-action:manipulation}
+button:active{color:var(--cor-texto-3)}
+button:disabled{opacity:.55;cursor:not-allowed}
 .marca{display:flex;align-items:center;gap:var(--e3);font-size:var(--t15);font-weight:var(--peso-medio)}
 .logo{flex:none;width:var(--logo);height:var(--logo)}
 .logo .traco{stroke:var(--cor-texto)}.logo .bola{fill:var(--cor-texto)}.logo .bola-acento{fill:var(--cor-acento)}
-.oculto{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.oculto{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);opacity:0;white-space:nowrap}
 `;
 
 const STYLE = `${BASE}
-.pular{position:absolute;left:-999px;top:var(--e2);background:var(--cor-claro);color:var(--cor-sobre-claro);padding:var(--e2) var(--e4);border-radius:var(--raio-pilula);z-index:5}
-.pular:focus{left:var(--e2)}
+.pular{position:absolute;left:var(--e2);top:var(--e2);transform:translateY(-200%);background:var(--cor-claro);color:var(--cor-sobre-claro);padding:var(--e2) var(--e4);border-radius:var(--raio-pilula);z-index:5}
+.pular:focus{transform:none}
 .pagina{max-width:var(--largura-max);margin:0 auto;padding:max(var(--e6),env(safe-area-inset-top)) max(var(--e6),env(safe-area-inset-right)) var(--e12) max(var(--e6),env(safe-area-inset-left))}
 /* Cabeça: marca e filtro; depois data, manchete e números de apoio */
 .barra{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--e3) var(--e4)}
@@ -136,48 +151,49 @@ const STYLE = `${BASE}
 .periodo legend{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .periodo button{border:0;background:transparent;color:var(--cor-texto-2);font-size:var(--t13);font-weight:var(--peso-medio);padding:0 var(--e4);min-height:var(--alvo-compacto);border-radius:var(--raio-pilula);cursor:pointer;white-space:nowrap}
 .periodo button:hover{color:var(--cor-texto);background:var(--cor-superficie-2)}
+.periodo button:active{background:var(--cor-linha)}
 .periodo button[aria-pressed=true]{background:var(--cor-claro);color:var(--cor-sobre-claro)}
 .sair{border:0;background:none;color:var(--cor-texto-2);font-size:var(--t13);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--cor-texto-3);cursor:pointer;padding:0 var(--e2);min-height:var(--alvo)}
 .sair:hover{color:var(--cor-texto)}
 .data{margin:var(--e8) 0 0;font-size:var(--t13);color:var(--cor-texto-2)}
 .data .sep,.fatos .sep{color:var(--cor-texto-3);margin:0 var(--e2)}
 .data time{font-family:var(--fonte-mono);font-variant-numeric:tabular-nums}
-.manchete{font-size:var(--t-manchete);font-weight:var(--peso-medio);letter-spacing:var(--letra-titulo);line-height:1.08;margin:var(--e2) 0 var(--e3);max-width:28ch}
-.manchete em{font-style:normal;color:var(--cor-acento)}
-.manchete em.falha{color:var(--cor-falha)}
+.manchete{font-size:var(--t-manchete);font-weight:var(--peso-leve);font-variation-settings:var(--corte-titulo);letter-spacing:var(--letra-titulo);line-height:1.08;margin:var(--e2) 0 var(--e3);max-width:28ch}
+.manchete em{font-style:normal;display:inline-block}
 .fatos{margin:0;font-size:var(--t15);color:var(--cor-texto-2)}
 .fatos b{font-family:var(--fonte-mono);font-weight:var(--peso-normal);color:var(--cor-texto);font-variant-numeric:tabular-nums}
 .alerta{display:flex;align-items:center;gap:var(--e2);margin:var(--e4) 0 0;padding:var(--e3) var(--e4);border:1px solid var(--cor-falha);border-radius:var(--raio-interno);font-size:var(--t14);max-width:60rem}
 .alerta svg{width:var(--icone);height:var(--icone);flex:none;color:var(--cor-falha)}
 /* Grade de cartões: 4 colunas no desktop, 2 no tablet, 1 no celular */
 .grade{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--vao);margin-top:var(--e6);grid-auto-flow:row dense}
-.cartao{min-width:0;display:flex;flex-direction:column;background:var(--cor-superficie);border:1px solid var(--cor-linha);border-radius:var(--raio-cartao);padding:var(--e5);box-shadow:var(--sombra-cartao)}
+.cartao{position:relative;min-width:0;display:flex;flex-direction:column;background:var(--cor-superficie);border-radius:var(--raio-cartao);padding:var(--e5);box-shadow:var(--sombra-cartao)}
+.cartao::before{${CANTOS}}
 .s2{grid-column:span 2}.s4{grid-column:span 4}.r2{grid-row:span 2}
 .cab{display:flex;align-items:center;justify-content:space-between;gap:var(--e2);min-height:var(--e6)}
-.cab h2{font-size:var(--t14);font-weight:var(--peso-medio);min-width:0}
+.cab h2{font-size:var(--t16);font-weight:var(--peso-medio);min-width:0}
 .abre{display:inline-flex;align-items:center;gap:var(--e2);border:0;background:none;padding:0;margin:calc(-1 * var(--e2)) 0;min-height:var(--alvo);cursor:pointer;text-align:left;font-weight:inherit;border-radius:var(--raio-pequeno)}
 .abre .seta{width:var(--icone);height:var(--icone);flex:none;color:var(--cor-texto-3)}
 .abre[aria-expanded=false] .seta{transform:rotate(-90deg)}
-.selo{display:inline-flex;align-items:center;gap:var(--e2);flex:none;min-height:var(--e6);padding:0 var(--e3);border:1px solid var(--cor-linha);border-radius:var(--raio-pilula);font-size:var(--t12);font-weight:var(--peso-medio);color:var(--cor-texto-2);white-space:nowrap}
+.selo{display:inline-flex;align-items:center;gap:var(--e2);flex:none;min-height:var(--e6);font-size:var(--t12);font-weight:var(--peso-medio);color:var(--cor-texto-2);white-space:nowrap}
 .selo:empty{display:none}
-.selo::before{content:"";width:var(--ponto);height:var(--ponto);border-radius:50%;background:var(--cor-texto-3);flex:none}
-.selo.ok::before{background:var(--cor-ok)}.selo.aviso::before{background:var(--cor-aviso)}.selo.falha::before,.selo.rollback::before{background:var(--cor-falha)}.selo.simulado::before{background:var(--cor-simulado)}
-.grande{margin:var(--e3) 0 0;font-size:var(--t44);font-weight:var(--peso-leve);letter-spacing:var(--letra-numero);line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
-.grande small{margin-left:var(--e2);font-size:var(--t15);font-weight:var(--peso-normal);letter-spacing:0;color:var(--cor-texto-2);white-space:normal}
+/* ponto só quando o estado pede atenção; aprovado e neutro ficam só na palavra */
+.selo.aviso::before,.selo.falha::before,.selo.rollback::before,.selo.simulado::before{content:"";width:var(--ponto);height:var(--ponto);border-radius:50%;flex:none}
+.selo.aviso::before{background:var(--cor-aviso)}.selo.falha::before,.selo.rollback::before{background:var(--cor-falha)}.selo.simulado::before{background:var(--cor-simulado)}
+.grande{margin:var(--e3) 0 0;font-size:var(--t44);font-weight:var(--peso-leve);font-variation-settings:var(--corte-titulo);letter-spacing:var(--letra-numero);line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.grande small{font-variation-settings:var(--corte-texto);margin-left:var(--e2);font-size:var(--t15);font-weight:var(--peso-normal);letter-spacing:0;color:var(--cor-texto-2);white-space:normal}
 .sub{margin:var(--e2) 0 0;font-size:var(--t13);color:var(--cor-texto-2)}
 .painel{display:flex;flex-direction:column;flex:1;min-width:0}
 .painel[hidden]{display:none}
 .corpo{display:flex;flex-direction:column;gap:var(--e3);flex:1;min-width:0;margin-top:var(--e4)}
-.origem{display:flex;align-items:flex-start;gap:var(--e2);margin:var(--e4) 0 0;font-size:var(--t12);color:var(--cor-texto-3)}
-.origem::before{content:"";width:var(--ponto);height:var(--ponto);margin-top:var(--e1);border-radius:50%;background:var(--cor-texto-3);flex:none}
+.origem{margin:var(--e4) 0 0;font-size:var(--t12);color:var(--cor-texto-3)}
 .vazio{margin:0;color:var(--cor-texto-2);font-size:var(--t13)}
 .suave{color:var(--cor-texto-2)}
 /* DORA: anel com o número central e a lista das quatro métricas */
 .split{display:flex;align-items:center;gap:var(--e6)}
 .anel{position:relative;flex:none;width:var(--anel);height:var(--anel)}
 .anel svg{display:block;width:100%;height:100%}
-.anel .trilho{fill:none;stroke:var(--cor-trilho);stroke-width:var(--anel-traco)}
-.anel .arco{fill:none;stroke:var(--cor-ok);stroke-width:var(--anel-traco);stroke-linecap:round}
+.anel .trilho{fill:none;stroke:var(--cor-texto-3);stroke-width:1.5;stroke-linecap:round;stroke-dasharray:0 4.608}
+.anel .arco{fill:none;stroke:var(--cor-acento);stroke-width:var(--anel-traco);stroke-linecap:round}
 .anel .centro{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 .anel .centro .grande{margin:0;font-size:var(--t32)}
 .anel .centro span{margin-top:var(--e1);font-size:var(--t12);color:var(--cor-texto-2);max-width:80%;line-height:1.25}
@@ -195,8 +211,8 @@ const STYLE = `${BASE}
 .barras .gl{stroke:var(--cor-linha-suave)}
 .barras text{fill:var(--cor-texto-3);font-family:var(--fonte-mono);font-size:var(--t11)}
 .barras text.hoje{fill:var(--cor-texto)}
-.barras .moldura{fill:none;stroke:var(--cor-acento);stroke-width:1.5}
-.barras .ok{fill:var(--cor-ok)}.barras .falha{fill:var(--cor-falha)}.barras .simulado{fill:var(--cor-simulado)}.barras .outro{fill:var(--cor-texto-3)}
+.barras .moldura{fill:none;stroke:var(--cor-acento);stroke-width:1}
+.barras .ok{fill:url(#pontos)}.barras .medido{fill:var(--cor-ok)}.barras .falha{fill:var(--cor-falha)}.barras .simulado{fill:var(--cor-simulado)}.barras .outro{fill:var(--cor-texto-3)}
 .barras .alvo-dia{fill:transparent}
 .barras g.dia:hover rect:not(.alvo-dia){opacity:.82}
 .legenda{display:flex;flex-wrap:wrap;gap:var(--e1) var(--e4);margin:0;padding:0;list-style:none;font-size:var(--t12);color:var(--cor-texto-2)}
@@ -228,7 +244,7 @@ const STYLE = `${BASE}
 .linha li:last-child::before{display:none}
 .linha time{font-family:var(--fonte-mono);font-size:var(--t13);text-align:right;line-height:var(--e6);font-variant-numeric:tabular-nums}
 .linha time small,.linha time .grav{display:block;font-size:var(--t11);color:var(--cor-texto-3);line-height:1.3}
-.marco{width:var(--e6);height:var(--e6);border-radius:50%;display:grid;place-items:center;background:var(--cor-superficie-2);color:var(--cor-texto-3);border:1px solid var(--cor-linha)}
+.marco{width:var(--e6);height:var(--e6);border-radius:50%;display:grid;place-items:center;background:var(--cor-fundo);color:var(--cor-texto-3);border:1px solid var(--cor-linha)}
 .marco svg{width:var(--icone);height:var(--icone)}
 .marco.ok{color:var(--cor-ok)}.marco.falha,.marco.rollback{color:var(--cor-falha);border-color:var(--cor-falha)}.marco.aviso{color:var(--cor-aviso)}
 .ev{min-width:0;overflow-wrap:anywhere;font-size:var(--t14)}
@@ -245,10 +261,10 @@ code{font-family:var(--fonte-mono);font-size:var(--t12);background:var(--cor-sup
 .motivo{margin:var(--e2) 0;font-size:var(--t13);overflow-wrap:anywhere}
 .falha-meta{display:flex;flex-wrap:wrap;gap:var(--e1) var(--e4);margin:0;font-size:var(--t12);color:var(--cor-texto-2)}
 .mais{align-self:flex-start;border:1px solid var(--cor-linha);background:transparent;border-radius:var(--raio-pilula);padding:0 var(--e4);min-height:var(--alvo);font-size:var(--t13);font-weight:var(--peso-medio);cursor:pointer}
-.mais:hover{background:var(--cor-superficie-2)}
+.mais:hover{background:var(--cor-superficie-2)}.mais:active{background:var(--cor-linha)}
 /* Saúde dos gates: G1 a G9 e W1 a W3, último estado de cada um no período */
-.saude{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--e2);margin:0;padding:0;list-style:none}
-.celula{display:flex;flex-direction:column;gap:var(--e05);min-width:0;padding:var(--e2) var(--e3);border:1px solid var(--cor-linha-suave);border-radius:var(--raio-interno)}
+.saude{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 var(--e4);margin:0;padding:0;list-style:none}
+.celula{display:flex;flex-direction:column;gap:var(--e05);min-width:0;padding:var(--e2) 0 var(--e3);border-top:1px solid var(--cor-linha-suave)}
 .celula b,.celula a{font-family:var(--fonte-mono);font-size:var(--t13);font-weight:var(--peso-medio)}
 .celula a{align-self:flex-start}
 .celula .est{display:flex;align-items:flex-start;gap:var(--e1);font-size:var(--t12);line-height:var(--e4);color:var(--cor-texto-2);min-width:0}
@@ -257,7 +273,27 @@ code{font-family:var(--fonte-mono);font-size:var(--t12);background:var(--cor-sup
 .celula.ok .est svg{color:var(--cor-ok)}.celula.aviso .est svg{color:var(--cor-aviso)}.celula.neutro .est svg{color:var(--cor-texto-3)}
 .celula.falha{border-color:var(--cor-falha)}.celula.falha .est svg{color:var(--cor-falha)}
 .celula .est.sim{color:var(--cor-texto-3)}.celula .est.sim svg{color:var(--cor-texto-3)}
-details.numeros,details.antigas{font-size:var(--t13)}
+/* Gráficos: traço fino, pontos medidos, só tokens que já existiam */
+.topo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--vao);align-items:end}
+.graf h2,.graf h3{font-size:var(--t16);font-weight:var(--peso-medio)}
+.graf h3{font-size:var(--t14)}
+.graf .legenda{margin-top:var(--e3)}
+.graf.cartao .fonte{margin-top:auto;padding-top:var(--e4)}
+.graf .area{margin-top:var(--e3);min-width:0}
+.c-erro{margin-top:var(--e6);min-width:0}
+.c-erro .fonte{margin-top:var(--e2)}
+.plano{display:block;width:100%;overflow:visible}
+.plano text{fill:var(--cor-texto-3);font-family:var(--fonte-mono);font-size:var(--t12);font-variant-numeric:tabular-nums}
+.plano text.forte{fill:var(--cor-texto)}
+.plano .gl{stroke:var(--cor-linha-suave)}
+.plano .guia{stroke:var(--cor-texto-3)}
+.plano .ok{fill:var(--cor-ok)}.plano .falha{fill:var(--cor-falha)}.plano .simulado{fill:var(--cor-simulado)}.plano .outro{fill:var(--cor-texto-3)}
+.plano .pts{fill:url(#pontos)}
+.plano .aro{fill:none;stroke-width:1.5}
+.plano .aro.falha{stroke:var(--cor-falha)}.plano .aro.simulado{stroke:var(--cor-simulado);stroke-dasharray:3 2}
+.etapas{margin-top:auto;padding-top:var(--e4);border-top:1px solid var(--cor-linha-suave)}
+.etapas[hidden]{display:none}
+details.numeros,details.antigas{font-size:var(--t13);font-variant-numeric:tabular-nums}
 .rolagem-x{overflow-x:auto;max-width:100%}
 .rolagem-x .tabela td{white-space:nowrap}
 .rolagem-x .tabela td:nth-child(3){white-space:normal;min-width:12rem}
@@ -274,7 +310,7 @@ details[open]>summary .seta{transform:none}
 .rolagem{max-height:var(--tabela-altura);overflow:auto;margin:0 calc(-1 * var(--e2));padding:0 var(--e2);border-radius:var(--raio-pequeno)}
 .tabela{width:100%;border-collapse:collapse;font-size:var(--t13)}
 .tabela th{text-align:left;font-weight:var(--peso-normal);font-size:var(--t12);color:var(--cor-texto-3);padding:0 var(--e2) var(--e2);border-bottom:1px solid var(--cor-linha)}
-.rolagem .tabela thead th{position:sticky;top:0;background:var(--cor-superficie);z-index:1}
+.rolagem .tabela thead{position:sticky;top:0;background:var(--cor-superficie);z-index:1}
 .tabela td{padding:0 var(--e2);height:var(--alvo);border-bottom:1px solid var(--cor-linha-suave);vertical-align:middle}
 .tabela td.n,.tabela th.n{text-align:right;font-family:var(--fonte-mono);font-variant-numeric:tabular-nums}
 .tabela tbody th{text-align:left;font-family:var(--fonte-mono);font-weight:var(--peso-medio);padding:0 var(--e2);height:var(--alvo);border-bottom:1px solid var(--cor-linha-suave);color:var(--cor-texto);font-size:var(--t13)}
@@ -291,12 +327,13 @@ details[open]>summary .seta{transform:none}
 @media (min-width:1181px){.c-gates .saude{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:1180px){
 .grade{grid-template-columns:repeat(2,minmax(0,1fr))}
-.s4{grid-column:span 2}.r2{grid-row:auto}
+.s4,.c-dur{grid-column:span 2}.r2{grid-row:auto}
+.topo{grid-template-columns:minmax(0,1fr);gap:0}
 }
 @media (max-width:760px){
 .pagina{padding:max(var(--e4),env(safe-area-inset-top)) max(var(--e3),env(safe-area-inset-right)) var(--e8) max(var(--e3),env(safe-area-inset-left))}
 .grade{grid-template-columns:minmax(0,1fr);gap:var(--e3)}
-.s2,.s4{grid-column:auto}
+.s2,.s4,.c-dur{grid-column:auto}
 .cartao{padding:var(--e4);border-radius:var(--raio-interno)}
 .data{margin-top:var(--e6)}
 .split{flex-direction:column;align-items:stretch}
@@ -336,14 +373,15 @@ const SETA = `<svg class="seta" viewBox="0 0 16 16" aria-hidden="true" focusable
 export const LOGIN_HTML = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Esteira: entrar</title><style>${BASE}
 main{min-height:100vh;display:grid;place-items:center;padding:var(--e4)}
-form{width:100%;max-width:24rem;background:var(--cor-superficie);border:1px solid var(--cor-linha);border-radius:var(--raio-cartao);padding:var(--e8) var(--e6);display:grid;gap:var(--e3)}
+form::before{${CANTOS}}
+form{position:relative;width:100%;max-width:24rem;background:var(--cor-superficie);border-radius:var(--raio-cartao);padding:var(--e8) var(--e6);display:grid;gap:var(--e3)}
 h1{font-size:var(--t20)}
 p{margin:0;color:var(--cor-texto-2);font-size:var(--t14)}
 label{font-size:var(--t13);font-weight:var(--peso-medio);margin-top:var(--e2)}
-input{font:inherit;font-size:var(--t16);padding:0 var(--e4);min-height:var(--alvo-grande);border:1px solid var(--cor-linha);border-radius:var(--raio-pilula);background:var(--cor-superficie-2);color:var(--cor-texto)}
+input{font:inherit;font-size:var(--t16);padding:0 var(--e4);min-height:var(--alvo-grande);border:1px solid var(--cor-linha);border-radius:var(--raio-interno);background:var(--cor-superficie-2);color:var(--cor-texto)}
 input:focus{outline:2px solid var(--cor-acento);outline-offset:2px}
 .entrar{margin-top:var(--e2);font-size:var(--t15);font-weight:var(--peso-forte);min-height:var(--alvo-grande);border:0;border-radius:var(--raio-pilula);background:var(--cor-claro);color:var(--cor-sobre-claro);cursor:pointer}
-.entrar:hover{background:var(--cor-texto-2)}
+.entrar:hover{background:var(--cor-claro-hover)}.entrar:active{color:var(--cor-sobre-claro);background:var(--cor-claro)}
 .erro{margin:0;padding:var(--e2) var(--e3);border:1px solid var(--cor-falha);border-radius:var(--raio-interno);color:var(--cor-texto);font-size:var(--t14)}
 </style></head>
 <body><main><form method="post" action="/login"><div class="marca">${LOGO}<h1>Esteira agêntica</h1></div><p>Painel privado da esteira. Entre com a senha do dono.</p><!--erro-->
@@ -528,6 +566,10 @@ export const APP_JS = `'use strict';
     mx = Math.max(2, mx + (mx % 2));
     var y = function (v) { return pt + ih * (1 - v / mx); };
     var s = svg('svg', { class: 'barras', width: String(W), height: String(H), viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Deploys por dia nos últimos 14 dias: ' + plural(total, 'deploy', 'deploys') + ', ' + plural(tot.falha, 'falha real', 'falhas reais') + ', ' + plural(tot.simulado, 'simulado', 'simulados') + '. Hoje ' + n(nh, 0) + '.' });
+    // sucesso desenhado como pontos medidos (Vantage); falha e simulado ficam sólidos
+    var trama = svg('pattern', { id: 'pontos', width: '4', height: '4', patternUnits: 'userSpaceOnUse' });
+    trama.appendChild(svg('circle', { class: 'medido', cx: '2', cy: '2', r: '1.4' }));
+    var defs = svg('defs', {}); defs.appendChild(trama); s.appendChild(defs);
     [mx, mx / 2].forEach(function (v) {
       s.appendChild(svg('line', { class: 'gl', x1: String(pl), x2: String(W), y1: String(y(v)), y2: String(y(v)) }));
       var tx = svg('text', { x: String(pl - 6), y: String(y(v) + 3.5), 'text-anchor': 'end' }); tx.textContent = n(v, 0); s.appendChild(tx);
@@ -536,12 +578,12 @@ export const APP_JS = `'use strict';
     var bw = iw / 14, gap = Math.min(8, bw * 0.32), w = Math.max(2, bw - gap);
     dias.forEach(function (x, i) {
       var x0 = pl + bw * i + gap / 2, g = svg('g', { class: 'dia', style: '--k:' + i }), acc = 0;
-      if (i === 13) g.appendChild(svg('rect', { class: 'moldura', x: String(x0 - 3), y: String(pt - 4), width: String(w + 6), height: String(ih + 8), rx: '6' }));
+      if (i === 13) g.appendChild(svg('rect', { class: 'moldura', x: String(x0 - 3), y: String(pt - 4), width: String(w + 6), height: String(ih + 8), rx: '2' }));
       CATS.forEach(function (c) {
         var v = x[c[0]]; if (!v) return;
         var a = y(acc), b = y(acc + v); acc += v;
         // 2 px de fundo entre segmentos empilhados
-        g.appendChild(svg('rect', { class: 'seg ' + c[0], x: x0.toFixed(1), y: b.toFixed(1), width: w.toFixed(1), height: Math.max(1, a - b - (acc > v ? 2 : 0)).toFixed(1), rx: String(Math.min(3, w / 2)) }));
+        g.appendChild(svg('rect', { class: 'seg ' + c[0], x: x0.toFixed(1), y: b.toFixed(1), width: w.toFixed(1), height: Math.max(1, a - b - (acc > v ? 2 : 0)).toFixed(1), rx: '1' }));
       });
       var nd = x.ok + x.falha + x.simulado + x.outro;
       var tt = svg('title', {}); tt.textContent = (i === 13 ? 'Hoje, ' : '') + dia(x.d) + ': ' + (nd ? CATS.filter(function (c) { return x[c[0]]; }).map(function (c) { return n(x[c[0]], 0) + ' ' + c[1].toLowerCase(); }).join(', ') : 'nenhum deploy');
@@ -561,8 +603,143 @@ export const APP_JS = `'use strict';
       return el('tr', {}, [el('th', { scope: 'row', text: (i === 13 ? 'Hoje, ' : '') + dia(x.d) }), el('td', { class: 'n', text: String(x.ok) }), el('td', { class: 'n', text: String(x.falha) }), el('td', { class: 'n', text: String(x.simulado) }), el('td', { class: 'n', text: String(x.outro) })]);
     }));
   }
+
+  // ---- Gráficos: só leem o que load() já buscou
+  var DESENHOS = {};
+  function desenhar(id, f) { DESENHOS[id] = f; f(); }
+  function tela(id, H, rotulo) {
+    var W = Math.max(220, $(id).clientWidth || 600), s = svg('svg', { class: 'plano', width: String(W), height: String(H), viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': rotulo });
+    $(id).replaceChildren(s);
+    return { s: s, W: W };
+  }
+  function txt(s, x, y, t, cls, anc) { var e = svg('text', { x: x.toFixed(1), y: y.toFixed(1), 'text-anchor': anc || 'start', class: cls || '' }); e.textContent = t; s.appendChild(e); return e; }
+  function fio(s, x1, y1, x2, y2, cls) { s.appendChild(svg('line', { class: cls || 'gl', x1: x1.toFixed(1), y1: y1.toFixed(1), x2: x2.toFixed(1), y2: y2.toFixed(1) })); }
+  function dica(e, t) { var tt = svg('title', {}); tt.textContent = t; e.appendChild(tt); return e; }
+  function faixa(s, x, y, w, h, cls, t) { s.appendChild(dica(svg('rect', { class: cls, x: x.toFixed(1), y: y.toFixed(1), width: Math.max(1, w).toFixed(1), height: String(h) }), t)); }
+  function legenda(id, chaves) { $(id).replaceChildren.apply($(id), CATS.filter(function (c) { return chaves[c[0]]; }).map(function (c) { return el('li', {}, [el('i', { class: c[0], 'aria-hidden': 'true' }), c[1]]); })); }
+  function semDados(id, t) { $(id).replaceChildren(el('p', { class: 'vazio', text: t })); }
+
+  // Taxa de erro: um ponto por deploy medido, no tempo
+  function graficoErro(lista, agoraIso) {
+    var med = lista.filter(function (d) { return typeof d.max_error_rate === 'number' && (d.started_at || d.finished_at); });
+    var fora = lista.length - med.length, tem = {}, pico = null, picoReal = null;
+    med.forEach(function (d) { tem[catDe(d)] = 1; if (!pico || d.max_error_rate > pico.max_error_rate) pico = d; if (!d.simulated && (picoReal === null || d.max_error_rate > picoReal)) picoReal = d.max_error_rate; });
+    legenda('erro-legenda', tem);
+    $('erro-sub').textContent = med.length ? (picoReal === null ? 'Só deploys simulados medidos' : 'Pico real de ' + pct(picoReal)) + (pico.simulated ? ', simulado de ' + pct(pico.max_error_rate) : '') + (fora ? '; ' + plural(fora, 'deploy', 'deploys') + ' sem medição' : '') : '';
+    if (!med.length) { semDados('g-erro', 'Nenhum deploy com taxa de erro medida neste período'); return; }
+    var H = 128, t = tela('g-erro', H, 'Taxa de erro de ' + plural(med.length, 'deploy medido', 'deploys medidos') + '. ' + $('erro-sub').textContent + '.'), s = t.s, pl = 38, pt = 8, ih = H - 30;
+    var quando = function (d) { return Date.parse(d.started_at || d.finished_at); };
+    var t0 = Math.min.apply(null, med.map(quando)), t1 = Math.max(Date.parse(agoraIso), t0 + 3600000), mx = Math.max(0.1, Math.ceil(pico.max_error_rate * 10) / 10);
+    var X = function (v) { return pl + 6 + (t.W - pl - 12) * (v - t0) / (t1 - t0); }, Y = function (v) { return pt + ih * (1 - v / mx); };
+    [0, mx / 2, mx].forEach(function (v) { fio(s, pl, Y(v), t.W, Y(v)); txt(s, pl - 6, Y(v) + 4, n(v * 100, 0) + '\u00a0%', '', 'end'); });
+    txt(s, pl, H - 2, dia(new Date(t0))); txt(s, t.W, H - 2, 'hoje', 'forte', 'end');
+    med.forEach(function (d) {
+      var c = catDe(d);
+      s.appendChild(dica(svg('circle', { class: c, cx: X(quando(d)).toFixed(1), cy: Y(d.max_error_rate).toFixed(1), r: c === 'ok' ? '2.5' : '3.5' }), fmtTime(d.started_at || d.finished_at) + ': ' + pct(d.max_error_rate) + ', ' + (d.simulated ? 'simulado' : deployState(d.result, d.rollback)[1].toLowerCase())));
+    });
+    // chamada do pico: fio até o valor, do lado que tem espaço
+    var px = X(quando(pico)), py = Y(pico.max_error_rate), dir = px < t.W * 0.6 ? 1 : -1, fim = Math.max(px, X(Math.max.apply(null, med.filter(function (d) { return d.max_error_rate > mx / 2; }).map(quando))));
+    var lx = dir > 0 ? Math.min(fim + 28, t.W - 110) : px - 28;
+    if (pico.max_error_rate > 0) { fio(s, px + dir * 5, py, lx, py, 'guia'); var ch = txt(s, lx + dir * 6, py + 4, pct(pico.max_error_rate) + (pico.simulated ? ' simulado' : ''), 'forte', dir > 0 ? 'start' : 'end'); ch.setAttribute('class', 'forte'); }
+  }
+
+  // Duração: quantos deploys em cada faixa de tempo
+  var FAIXAS = [['Até 30 s', 30], ['30 s a 1 min', 60], ['1 a 2 min', 120], ['2 a 3 min', 180], ['3 a 10 min', 600], ['Mais de 10 min', Infinity]];
+  function graficoDuracao(lista) {
+    var com = lista.filter(function (d) { return typeof d.duration_s === 'number'; }), tem = {};
+    var linhas = FAIXAS.map(function (f) { return { nome: f[0], ok: 0, falha: 0, simulado: 0, outro: 0, total: 0 }; });
+    com.forEach(function (d) { var i = 0; while (d.duration_s >= FAIXAS[i][1]) i++; var c = catDe(d); linhas[i][c]++; linhas[i].total++; tem[c] = 1; });
+    var ord = com.map(function (d) { return d.duration_s; }).sort(function (a, b) { return a - b; }), k = ord.length;
+    legenda('dur-legenda', tem);
+    $('dur-sub').textContent = k ? 'Mediana de ' + fmtDur(k % 2 ? ord[(k - 1) / 2] : (ord[k / 2 - 1] + ord[k / 2]) / 2) + ' em ' + plural(k, 'deploy', 'deploys') : '';
+    if (!k) { semDados('g-dur', 'Nenhum deploy com duração neste período'); return; }
+    var passo = 44, t = tela('g-dur', passo * FAIXAS.length, 'Duração dos deploys. ' + linhas.map(function (l) { return l.nome + ': ' + l.total; }).join('; ') + '.');
+    var mx = Math.max.apply(null, linhas.map(function (l) { return l.total; }));
+    linhas.forEach(function (l, i) {
+      var y = i * passo, x = 0;
+      txt(t.s, 0, y + 14, l.nome); txt(t.s, t.W, y + 14, n(l.total, 0), 'forte', 'end');
+      fio(t.s, 0, y + 30, t.W, y + 30);
+      CATS.forEach(function (c) { var v = l[c[0]]; if (!v) return; var w = t.W * v / mx; faixa(t.s, x, y + 24, w - 2, 12, c[0] === 'ok' ? 'pts' : c[0], l.nome + ': ' + n(v, 0) + ' ' + c[1].toLowerCase()); x += w; });
+    });
+  }
+
+  function reprovacoes(g) { return g.failures.concat((g.failures_without_reason || { items: [] }).items); }
+  // A API devolve só as mais recentes: até 20 com motivo e 50 sem motivo
+  function cortadas(g) { var a = g.failures_without_reason || { count: 0, items: [] }; return g.failures.length >= 20 || a.count > a.items.length; }
+
+  // Reprovações: gate por dia; o aro cresce com a contagem, tracejado quando é simulado
+  function graficoDias(g, agoraIso) {
+    var qtd = Math.min(14, days), agora = new Date(agoraIso), cols = [], idx = {}, por = {}, tem = {}, total = 0;
+    for (var i = qtd - 1; i >= 0; i--) { var d = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate() - i); idx[chaveDia(d)] = cols.length; cols.push(d); }
+    reprovacoes(g).forEach(function (f) {
+      var c = idx[chaveDia(new Date(f.at || f.time))]; if (c === undefined) return;
+      var l = por[f.gate] = por[f.gate] || {}, cel = l[c] = l[c] || { falha: 0, simulado: 0 }, k = f.simulated ? 'simulado' : 'falha';
+      cel[k]++; tem[k] = 1; total++;
+    });
+    var linhas = GATES.filter(function (x) { return por[x]; });
+    legenda('dias-legenda', tem);
+    $('dias-sub').textContent = total ? plural(total, 'reprovação', 'reprovações') + ' em ' + qtd + ' dias' + (cortadas(g) ? ', só as mais recentes' : '') : '';
+    if (!total) { semDados('g-dias', 'Nenhuma reprovação nos últimos ' + qtd + ' dias'); return; }
+    var passo = 40, pl = 34, H = linhas.length * passo + 22;
+    var t = tela('g-dias', H, 'Reprovações por gate nos últimos ' + qtd + ' dias. ' + linhas.map(function (x) { var a = 0, b = 0; Object.keys(por[x]).forEach(function (c) { a += por[x][c].falha; b += por[x][c].simulado; }); return x + ': ' + a + ' reais, ' + b + ' simuladas'; }).join('; ') + '.');
+    var bw = (t.W - pl) / qtd;
+    linhas.forEach(function (x, j) {
+      var y = j * passo + passo / 2;
+      txt(t.s, 0, y + 4, x, 'forte'); fio(t.s, pl, y + passo / 2, t.W, y + passo / 2);
+      Object.keys(por[x]).forEach(function (c) {
+        var cel = por[x][c], ks = ['falha', 'simulado'].filter(function (k) { return cel[k]; }), cx = pl + bw * (Number(c) + 0.5);
+        // real e simulado no mesmo dia: lado a lado; em coluna estreita, só o aro, sem sobrepor
+        var teto = Math.min(12, bw / (ks.length * 2) - 1);
+        ks.forEach(function (k, q) {
+          var ox = ks.length === 2 ? (q ? 1 : -1) * (teto + 1) : 0, rr = Math.max(2.5, Math.min(teto, 6 + 2.2 * Math.sqrt(cel[k])));
+          t.s.appendChild(dica(svg('circle', { class: 'aro ' + k, cx: (cx + ox).toFixed(1), cy: y.toFixed(1), r: rr.toFixed(1) }), x + ', ' + dia(cols[c]) + ': ' + plural(cel[k], 'reprovação', 'reprovações') + (k === 'simulado' ? ' de teste' : '')));
+          if (rr >= 7) txt(t.s, cx + ox, y + 4, String(cel[k]), 'forte', 'middle');
+        });
+      });
+    });
+    [0, Math.floor(qtd / 2)].forEach(function (c) { txt(t.s, pl + bw * (c + 0.5), H - 4, dia(cols[c]), '', 'middle'); });
+    txt(t.s, t.W, H - 4, 'hoje', 'forte', 'end');
+  }
+
+  // Execuções: aprovadas em pontos, reprovadas sólidas; simuladas separadas das reais
+  function graficoExecucoes(g) {
+    var sim = {}, tem = {}, tot = 0, rep = 0;
+    reprovacoes(g).forEach(function (f) { if (f.simulated) sim[f.gate] = (sim[f.gate] || 0) + 1; });
+    var linhas = g.gates.filter(function (x) { return x.total; });
+    linhas.forEach(function (x) { tot += x.total; rep += x.fail; });
+    $('exec-sub').textContent = tot ? plural(tot, 'execução', 'execuções') + ', ' + plural(rep, 'reprovação', 'reprovações') + (cortadas(g) ? '; simuladas separadas só entre as mais recentes' : '') : '';
+    if (!tot) { legenda('exec-legenda', {}); semDados('g-exec', 'Nenhuma execução de gate neste período'); return; }
+    var passo = 24, pl = 34, pr = 76, t = tela('g-exec', linhas.length * passo, 'Execuções por gate. ' + linhas.map(function (x) { return x.gate + ': ' + x.pass + ' aprovadas de ' + x.total; }).join('; ') + '.');
+    var mx = Math.max.apply(null, linhas.map(function (x) { return x.total; })), iw = t.W - pl - pr;
+    linhas.forEach(function (x, i) {
+      var y = i * passo, px = pl, s0 = Math.min(x.fail, sim[x.gate] || 0);
+      txt(t.s, 0, y + 18, x.gate, 'forte'); txt(t.s, t.W, y + 18, n(x.pass, 0) + ' de ' + n(x.total, 0), '', 'end');
+      [['ok', x.pass, 'aprovadas'], ['falha', x.fail - s0, 'reprovadas'], ['simulado', s0, 'reprovadas de teste'], ['outro', x.warn + x.skip, 'com aviso ou puladas']].forEach(function (c) {
+        if (!c[1]) return; tem[c[0]] = 1;
+        var w = iw * c[1] / mx; faixa(t.s, px, y + 8, w - 2, 12, c[0] === 'ok' ? 'pts' : c[0], x.gate + ': ' + n(c[1], 0) + ' ' + c[2]); px += w;
+      });
+    });
+    var nomes = { ok: 'Aprovada', falha: 'Reprovada', simulado: 'Reprovada em teste', outro: 'Aviso ou pulada' };
+    $('exec-legenda').replaceChildren.apply($('exec-legenda'), Object.keys(nomes).filter(function (k) { return tem[k]; }).map(function (k) { return el('li', {}, [el('i', { class: k, 'aria-hidden': 'true' }), nomes[k]]); }));
+  }
+
+  // Etapas do deploy com rollback escolhido: quanto tempo cada uma levou
+  function graficoEtapas(d) {
+    var ini = Date.parse(d.started_at), rb = Date.parse(d.rolled_back_at), rs = Date.parse(d.restored_at), fim = Date.parse(d.finished_at);
+    var et = [['Início até o rollback', ini, rb, 'pts'], ['Rollback até restaurar', rb, rs, d.simulated ? 'simulado' : 'falha'], ['Restaurado até o fim', rs, fim, 'pts']].filter(function (e) { return e[2] >= e[1]; });
+    var mostra = Boolean(d.rolled_back_at) && et.length > 0;
+    $('etapas').hidden = !mostra;
+    if (!mostra) { $('g-etapas').replaceChildren(); return; }
+    var passo = 40, t0 = et[0][1], t1 = Math.max(et[et.length - 1][2], t0 + 1), seg = function (e) { return fmtDur(Math.round((e[2] - e[1]) / 1000)); };
+    var t = tela('g-etapas', passo * et.length, 'Tempo de cada etapa. ' + et.map(function (e) { return e[0] + ': ' + seg(e); }).join('; ') + '.');
+    et.forEach(function (e, i) {
+      var y = i * passo, X = function (v) { return t.W * (v - t0) / (t1 - t0); };
+      txt(t.s, 0, y + 14, e[0]); txt(t.s, t.W, y + 14, seg(e), 'forte', 'end');
+      fio(t.s, 0, y + 30, t.W, y + 30); faixa(t.s, Math.min(X(e[1]), t.W - 2), y + 24, X(e[2]) - X(e[1]), 12, e[3], e[0] + ': ' + seg(e));
+    });
+  }
   var redim = null;
-  window.addEventListener('resize', function () { clearTimeout(redim); redim = setTimeout(function () { if (ultimaBarra) renderBarras(ultimaBarra[0], ultimaBarra[1]); }, 150); });
+  window.addEventListener('resize', function () { clearTimeout(redim); redim = setTimeout(function () { if (ultimaBarra) renderBarras(ultimaBarra[0], ultimaBarra[1]); Object.keys(DESENHOS).forEach(function (k) { DESENHOS[k](); }); }, 150); });
 
   // ---- Deploys
   function renderDeploys(r) {
@@ -653,11 +830,12 @@ export const APP_JS = `'use strict';
   function vazioTl(txt) { return el('li', {}, [el('span'), el('span'), el('p', { class: 'vazio', text: txt })]); }
   function showTimeline(t, modo) {
     $('tl-titulo').textContent = TITULOS[modo] || 'Linha do tempo';
-    if (!t) { selo('r-tl', 'neutro', 'Sem deploys'); $('tl-sub').textContent = ''; $('tl-head').replaceChildren(); $('tl').replaceChildren(vazioTl('Nenhum deploy neste período. Escolha 90 dias para ver mais')); return; }
+    if (!t) { delete DESENHOS.etapas; $('etapas').hidden = true; selo('r-tl', 'neutro', 'Sem deploys'); $('tl-sub').textContent = ''; $('tl-head').replaceChildren(); $('tl').replaceChildren(vazioTl('Nenhum deploy neste período. Escolha 90 dias para ver mais')); return; }
     var d = t.deploy, st = deployState(d.result, d.rollback);
     selo('r-tl', st[0] === 'andamento' ? 'neutro' : st[0], st[1]);
     $('tl-sub').textContent = (modo === 'ultimo' ? 'Sem incidente no período. ' : '') + 'Iniciado ' + fmtTime(d.started_at || d.finished_at) + (d.duration_s !== null && d.duration_s !== undefined ? ', durou ' + fmtDur(d.duration_s) : '');
     $('tl-head').replaceChildren(d.simulated ? simChip() : '', el('span', { class: 'versao', text: d.version || d.deployid }), el('span', { class: 'suave', text: 'código' }), el('code', { text: short(d.source_commit) }));
+    desenhar('etapas', function () { graficoEtapas(d); });
     // ordem causal vem da API (momento do fato; empate: reprovação, rollback, fim): não reordenar aqui
     var items = group(t.timeline.slice());
     $('tl').replaceChildren.apply($('tl'), items.length ? items.map(line) : [vazioTl('Sem eventos para este deploy')]);
@@ -783,6 +961,10 @@ export const APP_JS = `'use strict';
         el('span', { text: plural(meta.total_events, 'evento', 'eventos') + ' na base' + (meta.conflicts_30d ? ', atenção: ' + plural(meta.conflicts_30d, 'conflito', 'conflitos') + ' de id em 30 dias' : '') })]));
       if (primeira) document.body.classList.add('entra');
       renderManchete(r[1], r[2].deploys); renderDora(r[1]); renderBarras((r[5] || r[2]).deploys, meta.now); renderDeploys(r[2]); renderGates(r[3]); renderAi(r[4]);
+      desenhar('erro', function () { graficoErro(r[2].deploys, meta.now); });
+      desenhar('dias', function () { graficoDias(r[3], meta.now); });
+      desenhar('dur', function () { graficoDuracao(r[2].deploys); });
+      desenhar('exec', function () { graficoExecucoes(r[3]); });
       primeira = false;
     }).catch(function (e) { if (e.message !== '401') $('atualizado').textContent = 'Erro ao carregar os dados (' + e.message + '). A página tenta de novo em 5 minutos'; })
       .then(function () { $('atualizado').removeAttribute('aria-busy'); });
@@ -836,12 +1018,14 @@ function cab(id, titulo, tituloId) {
   return `<header class="cab"><h2 id="h-${id}"><button type="button" class="abre" aria-expanded="true" aria-controls="p-${id}">${SETA}<span${tituloId ? ` id="${tituloId}"` : ''}>${titulo}</span></button></h2><span class="selo" id="r-${id}"></span></header>`;
 }
 const ORIGEM = (t) => `<p class="origem">${t}</p>`;
+// gráficos: a fonte do dado embaixo de cada um
+const FONTE = (t) => `<p class="origem fonte">${t}</p>`;
 const SETA_SUMMARY = SETA;
 
 export const DASHBOARD_HTML = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Esteira: deploys e gates</title>
-<link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/geist-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="description" content="Painel da esteira: deploys, gates, canary, rollbacks e métricas DORA.">
+<link rel="preload" href="/fonts/geologica-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>${STYLE}</style></head>
 <body data-auth="__AUTH_MODE__">
 <a class="pular" href="#conteudo">Pular para o conteúdo</a>
@@ -850,9 +1034,14 @@ export const DASHBOARD_HTML = `<!doctype html><html lang="pt-BR"><head><meta cha
 <div class="barra"><div class="marca">${LOGO}<span>Esteira agêntica</span></div>
 <div class="controles"><fieldset class="periodo" id="periodo"><legend>Período</legend><button type="button" data-days="7" aria-pressed="false">7 dias</button><button type="button" data-days="30" aria-pressed="true">30 dias</button><button type="button" data-days="90" aria-pressed="false">90 dias</button></fieldset>
 <form method="post" action="/logout" id="sair"><button class="sair" type="submit">Sair</button></form></div></div>
+<div class="topo"><div>
 <p class="data" id="atualizado" role="status" aria-live="polite">Carregando…</p>
 <h1 class="manchete"><span id="m-estado">Carregando a esteira</span> <em id="m-numero"></em></h1>
 <p class="fatos" id="fatos"></p>
+</div>
+<section class="graf c-erro" aria-labelledby="h-erro"><h2 id="h-erro">Taxa de erro por deploy</h2><p class="sub" id="erro-sub"></p><div class="area" id="g-erro"></div><ul class="legenda" id="erro-legenda"></ul>
+${FONTE('Fonte: /api/deploys, maior taxa de erro medida no canary de cada deploy')}</section>
+</div>
 <div id="alerta"></div>
 </header>
 <main id="conteudo" class="grade" tabindex="-1">
@@ -860,23 +1049,31 @@ export const DASHBOARD_HTML = `<!doctype html><html lang="pt-BR"><head><meta cha
 <div class="corpo"><div class="split"><div id="dora-anel"></div><dl class="metricas" id="dora"></dl></div><p class="nota" id="dora-amostra" hidden></p><p class="nota" id="dora-nota" hidden></p></div>
 ${ORIGEM('Eventos de deploy do e2e (GitHub Actions) e do Argo Rollouts')}</section>
 <section class="cartao s2 r2 c-tl" aria-labelledby="h-tl" id="sec-tl" tabindex="-1" data-celular="aberto">${cab('tl', 'Último incidente', 'tl-titulo')}
-<div class="painel" id="p-tl"><p class="sub" id="tl-sub"></p><div class="corpo"><div class="tl-cab" id="tl-head"></div><ol class="linha" id="tl" aria-label="Linha do tempo do deploy, em ordem causal"><li><span></span><span></span><p class="vazio">Carregando a linha do tempo</p></li></ol></div>
+<div class="painel" id="p-tl"><p class="sub" id="tl-sub"></p><div class="corpo"><div class="tl-cab" id="tl-head"></div><ol class="linha" id="tl" aria-label="Linha do tempo do deploy, em ordem causal"><li><span></span><span></span><p class="vazio">Carregando a linha do tempo</p></li></ol>
+<div class="graf etapas" id="etapas" hidden><h3>Tempo de cada etapa do incidente</h3><div class="area" id="g-etapas"></div>
+${FONTE('Fonte: /api/deploys, horários de início, rollback, restauração e fim')}</div></div>
 ${ORIGEM('CloudEvents do deploy, do canary e dos gates, na ordem em que aconteceram')}</div></section>
 <section class="cartao s2 c-barras" aria-labelledby="h-barras"><header class="cab"><h2 id="h-barras">Deploys por dia</h2><span class="selo" id="r-barras"></span></header>
-<p class="grande" id="barras-total">–</p><p class="sub" id="barras-sub"></p>
+<p class="grande" id="barras-total">…</p><p class="sub" id="barras-sub"></p>
 <div class="corpo"><div id="barras"></div><ul class="legenda" id="barras-legenda"></ul>
 <div class="oculto"><table><caption>Deploys por dia nos últimos 14 dias</caption><thead><tr><th scope="col">Dia</th><th scope="col">Sucesso</th><th scope="col">Falha real</th><th scope="col">Simulado</th><th scope="col">Sem desfecho</th></tr></thead><tbody id="barras-tabela"></tbody></table></div></div>
 ${ORIGEM('Deploys do período, últimos 14 dias contados no navegador')}</section>
 <section class="cartao s2 c-falhas" aria-labelledby="h-falhas" data-celular="aberto">${cab('falhas', 'Reprovações recentes')}
-<div class="painel" id="p-falhas"><p class="grande" id="falhas-total">–</p><div class="corpo"><ol class="lista" id="falhas"></ol></div>
+<div class="painel" id="p-falhas"><p class="grande" id="falhas-total">…</p><div class="corpo"><ol class="lista" id="falhas"></ol></div>
 ${ORIGEM('CloudEvents pipeline.gate.finished com motivo registrado')}</div></section>
-<section class="cartao c-gates" aria-labelledby="h-gates" data-celular="aberto">${cab('gates', 'Saúde dos gates')}
-<div class="painel" id="p-gates"><p class="grande" id="saude-total">–</p><p class="sub">Na última execução real de cada gate no período; simulados à parte</p><div class="corpo"><ul class="saude" id="saude" aria-label="Último estado de cada gate no período"></ul>
+<section class="cartao r2 c-gates" aria-labelledby="h-gates" data-celular="aberto">${cab('gates', 'Saúde dos gates')}
+<div class="painel" id="p-gates"><p class="grande" id="saude-total">…</p><p class="sub">Na última execução real de cada gate no período; simulados à parte</p><div class="corpo"><ul class="saude" id="saude" aria-label="Último estado de cada gate no período"></ul>
 <details class="numeros"><summary>${SETA_SUMMARY}Ver números em tabela</summary><div class="rolagem-x" tabindex="0" role="region" aria-label="Números por gate"><table class="tabela"><thead><tr><th scope="col">Gate</th><th scope="col">Último estado</th><th scope="col">Motivo</th><th scope="col" class="n">Aprovado</th><th scope="col" class="n">Reprovado</th><th scope="col" class="n">Aviso</th><th scope="col" class="n">Aprovação</th></tr></thead><tbody id="gates-tabela"></tbody></table></div></details></div>
 ${ORIGEM('Último CloudEvent pipeline.gate.finished de cada gate (PR, release e deploy)')}</div></section>
 <section class="cartao c-antigas" aria-labelledby="h-antigas" data-celular="aberto">${cab('antigas', 'Reprovações antigas')}
-<div class="painel" id="p-antigas"><p class="grande" id="antigas-total">–</p><p class="sub">Histórico anterior à base, sem motivo registrado</p><div class="corpo" id="falhas-antigas"></div>
+<div class="painel" id="p-antigas"><p class="grande" id="antigas-total">…</p><p class="sub">Histórico anterior à base, sem motivo registrado</p><div class="corpo" id="falhas-antigas"></div>
 ${ORIGEM('Backfill do learning-data')}</div></section>
+<section class="cartao s2 c-dias graf" aria-labelledby="h-dias"><h2 id="h-dias">Reprovações por dia e gate</h2><p class="sub" id="dias-sub"></p><div class="area" id="g-dias"></div><ul class="legenda" id="dias-legenda"></ul>
+${FONTE('Fonte: /api/gates, reprovações do período com e sem motivo')}</section>
+<section class="cartao c-dur graf" aria-labelledby="h-dur"><h2 id="h-dur">Duração dos deploys</h2><p class="sub" id="dur-sub"></p><div class="area" id="g-dur"></div><ul class="legenda" id="dur-legenda"></ul>
+${FONTE('Fonte: /api/deploys, do início ao fim de cada deploy')}</section>
+<section class="cartao s4 c-exec graf" aria-labelledby="h-exec"><h2 id="h-exec">Execuções por gate</h2><p class="sub" id="exec-sub"></p><div class="area" id="g-exec"></div><ul class="legenda" id="exec-legenda"></ul>
+${FONTE('Fonte: /api/gates, contagem do período; aprovações incluem runs simulados')}</section>
 <section class="cartao s4 c-deploys deploys" aria-labelledby="h-deploys" data-celular="fechado">${cab('deploys', 'Deploys')}
 <div class="painel" id="p-deploys"><p class="sub">Escolha um deploy para ver a linha do tempo</p><div class="corpo"><div class="rolagem" tabindex="0" role="region" aria-labelledby="h-deploys"><table class="tabela"><caption class="oculto">Deploys do período, do mais recente ao mais antigo</caption><thead><tr><th scope="col">Início</th><th scope="col">Versão</th><th scope="col">Resultado</th><th scope="col" class="n">Duração</th><th scope="col" class="n">Erro máx.</th></tr></thead><tbody id="deploys"></tbody></table></div></div>
 ${ORIGEM('Eventos de deploy agrupados por deployid')}</div></section>

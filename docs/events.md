@@ -414,7 +414,7 @@ reservado basta acrescentar o tipo e o `$defs` dele no schema (sem subir `schema
 | `GET /api/gates?days=` | idem | contagens por gate (`gates`), reprovações com motivo (`failures`), antigas sem motivo (`failures_without_reason`) e, aditivos, o último estado de cada gate (`last`, real ou simulado) e o último estado real (`last_real`) ([abaixo](#apigates-último-estado-de-cada-gate)) |
 | `GET /login`, `POST /login`, `POST /logout` | – | modo senha: 5 erros do mesmo IP (ou 50 no total) em 15 min bloqueiam o login com `429` + `Retry-After` |
 | `GET /healthz` | nenhuma | |
-| `GET /fonts/geist-latin.woff2`, `GET /fonts/geist-mono-latin.woff2` | nenhuma | fontes do dashboard (Geist e Geist Mono, SIL OFL 1.1, [`events/src/fonts/`](../events/src/fonts)), servidas pelo Worker com cache longo; o CSP só aceita fonte e script de `self` |
+| `GET /fonts/geologica-latin.woff2` | nenhuma | fonte do dashboard (Geologica, SIL OFL 1.1, [`events/src/fonts/`](../events/src/fonts)), servida pelo Worker com cache longo; o CSP só aceita fonte e script de `self` |
 
 ## Quem grava o quê
 

@@ -231,12 +231,13 @@ O que vem do marco 2 e continua valendo:
 - **Seções recolhíveis**: o título fica no `h2` e o botão de abrir dentro dele (`aria-expanded`),
   para o leitor de tela achar a seção pelo título; DORA sempre aberto. 360 px sem rolagem horizontal.
 
-<sub>Visual: linha visual do modelo do fundador (painel 2027), recriada do zero: fundo azul-noite em
-dois tons, texto branco e cinza, acento azul na manchete, verde-água para aprovado, amarelo para
-aviso, vermelho só para falha e rollback, laranja só para simulado; Geist e Geist Mono (SIL OFL 1.1)
-servidas pelo próprio Worker, sem CDN. Todas as cores, fontes, raios, espaçamentos e sombras são
+<sub>Visual: tema Vantage da skill [Hallmark](https://github.com/Nutlope/hallmark) (MIT): fundo
+azul-preto, molduras só nos cantos, um único sinal lima para seleção e medida, aço para aprovado,
+amarelo para aviso, vermelho só para falha e rollback, laranja só para simulado; Geologica (SIL OFL 1.1)
+servida pelo próprio Worker, sem CDN. Cinco gráficos com os dados que a tela já carrega: taxa de erro
+por deploy, etapas do incidente, reprovações por dia e gate, duração dos deploys e execuções por gate. Todas as cores, fontes, raios, espaçamentos e sombras são
 tokens num bloco só (`TOKENS` em [`events/src/dashboard.js`](events/src/dashboard.js)), com os
-contrastes AA conferidos no teste. Sem Chart.js: anel e barras são SVG próprio. Estados sempre com
+contrastes AA conferidos no teste. Sem Chart.js: todos os gráficos são SVG próprio. Estados sempre com
 ícone e palavra (Sucesso, Aprovado, Reprovado, Rollback, Aviso, Simulado). Capturas anteriores:
 [marco 2](docs/img/dashboard-m2.png), [marco 1](docs/img/dashboard-local.png).</sub>
 

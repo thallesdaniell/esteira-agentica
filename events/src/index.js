@@ -7,7 +7,7 @@
  *   GET  /login, POST /login, POST /logout
  *   GET  /api/dora|deploys|deploys/:id|deploys/:id/deliveries|gates|ai|meta   (?days=7|30|90)
  *   GET  /healthz
- *   GET  /fonts/geist-latin.woff2, /fonts/geist-mono-latin.woff2   fontes Geist (públicas, OFL)
+ *   GET  /fonts/geologica-latin.woff2   fonte Geologica (pública, OFL)
  */
 import schema from '../schema/event.v1.json';
 import { createValidator } from './lib/validate.js';
@@ -16,12 +16,11 @@ import { insertEvents } from './store.js';
 import { aiApi, deliveriesApi, deployTimelineApi, deploysApi, doraApi, gatesApi, metaApi, periodDays } from './api.js';
 import { canRead, createSession, hasWriteToken, loginBlocked, loginClient, recordLoginFailure, safeEqual, sessionCookie } from './auth.js';
 import { APP_JS, APP_JS_VERSION, DASHBOARD_HTML, LOGIN_HTML } from './dashboard.js';
-import { geistWoff2 } from './fonts/geist.js';
-import { geistMonoWoff2 } from './fonts/geist-mono.js';
+import { geologicaWoff2 } from './fonts/geologica.js';
 
 // (só o default export: o runtime trata todo export nomeado como handler)
 const MAX_BATCH = 500;
-const FONTS = { '/fonts/geist-latin.woff2': geistWoff2, '/fonts/geist-mono-latin.woff2': geistMonoWoff2 };
+const FONTS = { '/fonts/geologica-latin.woff2': geologicaWoff2 };
 const MAX_BODY_BYTES = 1024 * 1024;
 const validate = createValidator(schema);
 

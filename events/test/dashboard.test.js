@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { call, login } from './helpers.js';
 import { APP_JS, APP_JS_VERSION, DASHBOARD_HTML, LOGIN_HTML, TOKENS } from '../src/dashboard.js';
-import { GEIST_SHA256 } from '../src/fonts/geist.js';
-import { GEIST_MONO_SHA256 } from '../src/fonts/geist-mono.js';
+import { GEOLOGICA_SHA256 } from '../src/fonts/geologica.js';
 
 // WCAG 2.1: luminância relativa e razão de contraste
 function lum(hex) {
@@ -77,16 +76,38 @@ describe('dashboard: visual e acessibilidade', () => {
     for (const d of ['7', '30', '90']) expect(DASHBOARD_HTML).toContain(`data-days="${d}"`);
     for (const s of ['class="manchete"', 'id="fatos"', 'Linha do tempo', 'Último incidente', 'Deploys por dia', 'Reprovações recentes', 'Saúde dos gates', 'Reprovações antigas', 'id="atualizado"', 'Recomendações da IA', 'Pular para o conteúdo', 'role="status"']) expect(DASHBOARD_HTML).toContain(s);
     // cada cartão diz de onde vem o dado
-    expect(DASHBOARD_HTML.match(/class="origem"/g).length).toBe(DASHBOARD_HTML.match(/<section class="cartao/g).length);
+    const cartoes = DASHBOARD_HTML.split('<section class="cartao').slice(1).map((s) => s.slice(0, s.indexOf('</section>')));
+    for (const c of cartoes) expect(c, c.slice(0, 80)).toMatch(/<p class="origem(?: fonte)?">[^<]+<\/p>/);
     // ordem do celular (uma coluna, ordem do DOM)
     const ordem = [...DASHBOARD_HTML.matchAll(/<section class="cartao [^"]*\bc-([a-z]+)\b/g)].map((m) => m[1]);
-    expect(ordem).toEqual(['dora', 'tl', 'barras', 'falhas', 'gates', 'antigas', 'deploys', 'ia']);
+    expect(ordem).toEqual(['dora', 'tl', 'barras', 'falhas', 'gates', 'antigas', 'dias', 'dur', 'exec', 'deploys', 'ia']);
     expect(APP_JS).toContain('Atualizado às ');
     // a grade de saúde tem os 13 gates do catálogo (G1 a G10, W1 a W3)
     expect(APP_JS).toContain("var GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'W1', 'W2', 'W3'];");
     // motivo completo: nada de cortar o texto do motivo
     expect(DASHBOARD_HTML).not.toContain('line-clamp');
     expect(DASHBOARD_HTML).not.toMatch(/\.motivo\{[^}]*overflow:hidden/);
+  });
+
+  it('os cinco gráficos: título, área e fonte do dado, na ordem da página, cada um desenhado com texto alternativo', () => {
+    const graficos = [
+      ['erro', 'Taxa de erro por deploy', '/api/deploys'],
+      ['etapas', 'Tempo de cada etapa do incidente', '/api/deploys'],
+      ['dias', 'Reprovações por dia e gate', '/api/gates'],
+      ['dur', 'Duração dos deploys', '/api/deploys'],
+      ['exec', 'Execuções por gate', '/api/gates'],
+    ];
+    const blocos = DASHBOARD_HTML.split(/<(?:section|div) class="(?=[^"]*\bgraf\b)/).slice(1);
+    expect(blocos).toHaveLength(graficos.length);
+    graficos.forEach(([id, titulo, api], i) => {
+      const b = blocos[i].slice(0, blocos[i].indexOf('</section>'));
+      expect(b, id).toMatch(new RegExp(`<h[23][^>]*>${titulo}</h[23]>`));
+      expect(b, id).toContain(`<div class="area" id="g-${id}"></div>`);
+      expect(b, id).toContain(`<p class="origem fonte">Fonte: ${api}`);
+      expect(APP_JS, id).toContain(`desenhar('${id}', function`);
+      expect(APP_JS, id).toContain(`tela('g-${id}', `);
+    });
+    expect(APP_JS).toContain("role: 'img', 'aria-label': rotulo");
   });
 
   it('marco 2: seções recolhíveis com o título fora do botão; DORA sempre aberto; no celular fecham Deploys e IA', () => {
@@ -127,8 +148,8 @@ describe('dashboard: visual e acessibilidade', () => {
     expect(APP_JS).toContain("class: 'barras'");
   });
 
-  it('fontes Geist e Geist Mono servidas pelo Worker, sem CDN de fontes', async () => {
-    for (const [rota, sha] of [['/fonts/geist-latin.woff2', GEIST_SHA256], ['/fonts/geist-mono-latin.woff2', GEIST_MONO_SHA256]]) {
+  it('fonte Geologica servida pelo Worker, sem CDN de fontes', async () => {
+    for (const [rota, sha] of [['/fonts/geologica-latin.woff2', GEOLOGICA_SHA256]]) {
       const res = await call(rota);
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toBe('font/woff2');
@@ -139,8 +160,8 @@ describe('dashboard: visual e acessibilidade', () => {
       expect(hash).toBe(sha);
     }
     for (const page of [DASHBOARD_HTML, LOGIN_HTML]) {
-      expect(page).toContain('/fonts/geist-latin.woff2');
-      expect(page).toContain('/fonts/geist-mono-latin.woff2');
+      expect(page).toContain('/fonts/geologica-latin.woff2');
+      expect(page).not.toContain('Geist');
       expect(page).not.toContain('fonts.googleapis.com');
       expect(page).not.toContain('Outfit');
     }
