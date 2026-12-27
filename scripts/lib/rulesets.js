@@ -48,12 +48,24 @@ function compareRuleset(want, got) {
 /** Diferenças entre o ruleset ativo e a fixação (id e updated_at) feita por um admin. */
 function comparePin(name, pin, got) {
   if (!pin) return [`ruleset "${name}": sem fixação em ${FLAG_FILE} (rode: node scripts/rulesets-check.js pin)`];
+  if (pin.id !== got.id) return [`ruleset "${name}": id ${got.id}; o fixado é ${pin.id}. O ruleset foi apagado e RECRIADO: o dono confere e fixa de novo`];
   const at = Date.parse(got.updated_at);
-  if (pin.id === got.id && !Number.isNaN(at) && at === Date.parse(pin.updated_at)) return [];
+  if (!Number.isNaN(at) && at === Date.parse(pin.updated_at)) return [];
   return [
-    `ruleset "${name}": id ${got.id}, alterado em ${got.updated_at}; o fixado é id ${pin.id}, ${pin.updated_at}. ` +
-      'Alguém recriou ou editou o ruleset (pode ter ganhado bypass, que o token do release não vê): o dono confere e fixa de novo',
+    `ruleset "${name}": alterado em ${got.updated_at}; o fixado é ${pin.updated_at}. ` +
+      'Alguém EDITOU o ruleset (pode ter ganhado bypass, que o token do release não vê): o dono confere e fixa de novo',
   ];
+}
+
+/**
+ * Dois padrões de ref_name podem casar com o mesmo branch? Compara o trecho antes do primeiro
+ * curinga; na dúvida responde que sim (um alarme a mais, nunca um ruleset despercebido).
+ */
+function overlaps(a, b) {
+  if (a === '~ALL' || b === '~ALL') return true;
+  const [pa, pb] = [a, b].map((p) => p.split(/[*?[{\\]/)[0]);
+  const [wa, wb] = [pa !== a, pb !== b];
+  return (!wa && !wb && a === b) || (wa && pb.startsWith(pa)) || (wb && pa.startsWith(pb));
 }
 
 /** Lê a lista e o detalhe de cada ruleset versionado. api: { list(), get(id) } */
@@ -70,6 +82,13 @@ async function fetchActive(expected, api) {
     }
     found.push({ want, got: await api.get(hits[0].id) });
   }
+  // ruleset fora dos versionados nos mesmos alvos, ativo ou não. exclude é ignorado de propósito
+  const targets = expected.flatMap((w) => w.conditions.ref_name.include);
+  const known = new Set(expected.map((w) => w.name));
+  for (const r of all.filter((x) => !known.has(x.name) && (x.target === undefined || x.target === 'branch'))) {
+    const refs = ((await api.get(r.id)).conditions?.ref_name?.include || []).filter((p) => targets.some((t) => overlaps(p, t)));
+    if (refs.length) errors.push(`ruleset "${r.name}" (id ${r.id}): NOVO, fora de .github/rulesets/ e da fixação, no alvo ${show(refs)}`);
+  }
   return { found, errors };
 }
 
@@ -79,6 +98,9 @@ async function checkDrift({ config, expected, api }) {
   if (mode === 'off') return { mode, ok: true, errors: [] };
   const { found, errors } = await fetchActive(expected, api);
   const pins = config.rulesets.pins || {};
+  for (const name of Object.keys(pins)) {
+    if (!expected.some((w) => w.name === name)) errors.push(`ruleset "${name}": fixado em ${FLAG_FILE}, mas sem payload em .github/rulesets/`);
+  }
   for (const { want, got } of found) errors.push(...compareRuleset(want, got), ...comparePin(want.name, pins[want.name], got));
   return { mode, ok: errors.length === 0, errors };
 }
@@ -95,4 +117,4 @@ async function buildPins({ expected, api }) {
   return { ok: errors.length === 0, errors, pins };
 }
 
-module.exports = { FLAG_FILE, driftMode, compareRuleset, comparePin, checkDrift, buildPins };
+module.exports = { FLAG_FILE, driftMode, compareRuleset, comparePin, overlaps, checkDrift, buildPins };
