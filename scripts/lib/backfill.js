@@ -3,13 +3,15 @@
 /**
  * Backfill (uma vez) da base de eventos com o histórico que já existe:
  *  - branch learning-data (data/gates.jsonl e data/deploys.jsonl, docs/learning-data.md);
- *  - GitHub Deployments do ambiente sandbox (API, ou docs/dora.json offline).
+ *  - docs/dora.json do branch dora (um evento por promoção assinada de env/sandbox,
+ *    correções 14 e 15) ou, com --deployments github, a API de Deployments.
  * Puro (sem rede nem git): testado em test/scripts/backfill.test.js.
  *
  * Ids determinísticos: rodar de novo não duplica nada. Um gate do
  * learning-data recebe o MESMO id que o emit-event.js daria ao mesmo gate
  * (repo + run + tentativa + estágio + gate). Deploys do histórico usam
- * deployid "gh-<id do GitHub Deployment>".
+ * deployid "gh-<id do GitHub Deployment>"; promoção sem GitHub Deployment conhecido usa o
+ * deployid do emissor (run + commit de promoção).
  *
  * Simulados: deploys (e o G9 do mesmo run) vindos de incident/<run> ou com
  * FAULT_RATE injetado levam simulated=true no envelope. Quem descobre isso é o
@@ -100,16 +102,34 @@ async function gateEventsFromLearning(lines, { thresholds = {}, simulatedRuns = 
 }
 
 /**
- * Junta GitHub Deployments e linhas "deploy" do learning-data pelo id do deployment.
+ * Evento de docs/dora.json -> deployment de deployEventsFromHistory. Desde a correção 14 o id é o
+ * commit da promoção assinada e o GitHub Deployment vem em deployment_id (null nas anteriores à
+ * correção 13); antes, o id era o do GitHub Deployment.
+ */
+function fromDoraEvent(e) {
+  if (!/^[0-9a-f]{40}$/.test(String(e.id))) return e;
+  return { ...e, id: e.deployment_id ?? null, deploy_commit: e.id };
+}
+
+/**
+ * Junta os deploys do histórico e as linhas "deploy" do learning-data pelo id do deployment ou,
+ * sem ele, pelo run e commit de promoção.
  * deployments: [{ id, sha, created_at, state, rollback, at, started_at, aborted_at, restored_at, deploy_commit?, image?, run_id? }]
- *   (formato de docs/dora.json "events" ou normalizado da API por normalizeApiDeployment)
+ *   (docs/dora.json "events" por fromDoraEvent, ou a API por normalizeApiDeployment)
  * leadHoursBySha: { sha: horas } (docs/dora.json "lead_times") ou firstCommitBySha (ISO).
  */
 async function deployEventsFromHistory({ deployments = [], learningDeploys = [], leadHoursBySha = {}, firstCommitBySha = {}, repository = null, simulatedRuns = [], simulatedCommits = [] }) {
   const sim = { simulatedRuns: asSet(simulatedRuns), simulatedCommits: asSet(simulatedCommits) };
   const learn = new Map(learningDeploys.filter((l) => l.kind === 'deploy' && l.deployment_id).map((l) => [Number(l.deployment_id), l]));
   // docs/dora.json da fonte GitHub Deployments usa o id numérico; o da base de eventos, "gh-<id>"
-  const byId = new Map(deployments.map((d) => [Number(String(d.id).replace(/^gh-/, '')), d]).filter(([id]) => Number.isFinite(id)));
+  const byId = new Map();
+  const noId = [];
+  for (const d of deployments) {
+    const same = d.id === null && [...learn].find(([, l]) => l.run_id === d.run_id && l.deploy_commit === d.deploy_commit);
+    const id = d.id === null ? same && same[0] : Number(String(d.id).replace(/^gh-/, ''));
+    if (Number.isFinite(id)) byId.set(id, d);
+    else if (d.id === null && d.run_id && d.deploy_commit) noId.push([null, d]);
+  }
   // deploys que só existem no learning-data (sem GitHub Deployment listado)
   for (const [id, l] of learn) {
     if (!byId.has(id)) {
@@ -126,7 +146,7 @@ async function deployEventsFromHistory({ deployments = [], learningDeploys = [],
     }
   }
   const out = [];
-  for (const [id, d] of [...byId].sort((a, b) => a[0] - b[0])) {
+  for (const [id, d] of [...[...byId].sort((a, b) => a[0] - b[0]), ...noId]) {
     const l = learn.get(id) || {};
     const sha = l.source_commit || d.sha || l.commit;
     if (!SHA_RE.test(sha || '')) continue;
@@ -135,7 +155,7 @@ async function deployEventsFromHistory({ deployments = [], learningDeploys = [],
     const digest = image && /@(sha256:[0-9a-f]{64})$/.exec(image);
     const runId = l.run_id || d.run_id;
     const simulated = d.simulated === true || simulatedOf({ runId, deployCommit }, sim) || /^incident\b/i.test(d.description || '');
-    const ctx = { repository: l.repository || repository, workflow: wfName(l.workflow) || 'release.yml', runId, runAttempt: l.run_attempt || 1, deployId: `gh-${id}`, simulated: simulated || undefined };
+    const ctx = { repository: l.repository || repository, workflow: wfName(l.workflow) || 'release.yml', runId, runAttempt: l.run_attempt || 1, deployId: id === null ? shared.deployId(runId, deployCommit) : `gh-${id}`, simulated: simulated || undefined };
     const startedAt = iso(l.started_at) || iso(d.started_at) || iso(d.created_at) || iso(d.at);
     const finishedAt = iso(d.at) || iso(l.date);
     const restoredAt = iso(l.restored_at) || iso(d.restored_at);
@@ -153,7 +173,7 @@ async function deployEventsFromHistory({ deployments = [], learningDeploys = [],
         ctx,
         time: startedAt || finishedAt,
         subject: sha,
-        data: { version: `sandbox-${sha.slice(0, 7)}`, image_digest: digest ? digest[1] : null, image, source_commit: sha, deploy_commit: deployCommit, github_deployment_id: id, backfill: true },
+        data: { version: `sandbox-${sha.slice(0, 7)}`, image_digest: digest ? digest[1] : null, image, source_commit: sha, deploy_commit: deployCommit, github_deployment_id: id ?? undefined, backfill: true },
       }),
     );
     if (d.state !== 'success' && d.state !== 'failure') continue; // ainda em andamento: só o início
@@ -180,7 +200,7 @@ async function deployEventsFromHistory({ deployments = [], learningDeploys = [],
           duration_s: startedAt && finishedAt ? Math.max(0, Math.round((Date.parse(finishedAt) - Date.parse(startedAt)) / 1000)) : null,
           error_rate: rate,
           source_commit: sha,
-          github_deployment_id: id,
+          github_deployment_id: id ?? undefined,
           log_url: https(l.log_url),
           observed_by: 'backfill',
           backfill: true,
@@ -226,4 +246,4 @@ function normalizeApiDeployment(d) {
   };
 }
 
-module.exports = { parseJsonl, gateEventsFromLearning, deployEventsFromHistory, normalizeApiDeployment, abortedAtByRun, simulatedOf };
+module.exports = { parseJsonl, fromDoraEvent, gateEventsFromLearning, deployEventsFromHistory, normalizeApiDeployment, abortedAtByRun, simulatedOf };

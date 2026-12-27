@@ -114,7 +114,7 @@ export function computeDoraFromEvents(allEvents, { now = new Date(), windowDays 
 /**
  * Mesmo cálculo a partir de desfechos já montados ({ id, sha, state, rollback,
  * at, started_at, restored_at, lead_time_s, simulated }): usado também pelo
- * scripts/lib/dora.js (fonte GitHub Deployments), para as duas fontes darem o
+ * scripts/lib/dora.js (promoções assinadas), para as duas fontes darem o
  * mesmo resultado com a mesma regra de real/simulado e de amostra pequena.
  */
 export function computeDoraFromOutcomes(outcomes, { now = new Date(), windowDays = 30 } = {}) {

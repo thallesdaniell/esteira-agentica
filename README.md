@@ -372,7 +372,7 @@ existe, secret faltando, subdomínio ausente, URL do arquivo coincide/diverge/pl
 valor no log) e `node --test test/scripts/events-url.test.js` (leitura do arquivo e workflows
 emissores com placeholder e com URL preenchida).
 
-6. **Backfill** (uma vez): `git fetch origin learning-data && EVENTS_URL=$(scripts/events-url.sh) EVENTS_TOKEN=<valor do secret> GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=thallesdaniell/esteira-agentica node scripts/backfill-events.js --deployments github`.
+6. **Backfill** (uma vez): `git fetch origin && EVENTS_URL=$(scripts/events-url.sh) EVENTS_TOKEN=<valor do secret> GITHUB_REPOSITORY=thallesdaniell/esteira-agentica node scripts/backfill-events.js`.
 7. **Conferir**: abrir o dashboard e entrar; abrir um PR e ver os gates chegarem.
 8. **Validar as duas fontes do canary** (Argo Rollouts notifications + observador do runner; hoje só o runner,
     ver [Duas fontes do canary](docs/events.md#duas-fontes-do-canary)) no kind

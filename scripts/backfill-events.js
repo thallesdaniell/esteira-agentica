@@ -3,8 +3,8 @@
 
 /**
  * Backfill ÚNICO da base de eventos (docs/events.md): importa o histórico do
- * branch learning-data e dos GitHub Deployments. Ids determinísticos: rodar
- * de novo não duplica nada.
+ * branch learning-data e do docs/dora.json do branch dora (um deploy por promoção
+ * assinada de env/sandbox). Ids determinísticos: rodar de novo não duplica nada.
  *
  *   node scripts/backfill-events.js [--learning-ref origin/learning-data | --learning-dir <pasta com data/*.jsonl>]
  *        [--deployments github | --deployments-json <arquivo dora.json> | --dora-ref origin/dora]
@@ -12,7 +12,8 @@
  *        [--incident-runs <run>,<run> | --incident-runs none]
  *
  * Simulados (simulated=true): deploys e o G9 de runs com branch incident/<run>
- * e deploys cujo commit de ambiente tem FAULT_RATE > 0 em deploy/rollout.yaml.
+ * e deploys cujo commit de ambiente tem FAULT_RATE > 0 em deploy/rollout.yaml, e os
+ * deploys de teste do QA (policy/data/dora-simulated.json, a mesma fonte do DORA).
  * Por padrão descobre pelo git (refs origin/incident/* e git show do commit);
  * --incident-runs dá a lista explícita (sem git; usado no teste do fixture).
  *
@@ -26,8 +27,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { parseJsonl, gateEventsFromLearning, deployEventsFromHistory, normalizeApiDeployment, abortedAtByRun } = require('./lib/backfill');
+const { parseJsonl, gateEventsFromLearning, deployEventsFromHistory, normalizeApiDeployment, abortedAtByRun, fromDoraEvent } = require('./lib/backfill');
 const { deliver, toNdjson, THRESHOLDS } = require('./lib/events');
+const { MARKS_FILE, parseMarks } = require('./lib/dora-source');
 const { parseArgs } = require('./emit-event');
 
 function readLearning(args) {
@@ -75,7 +77,7 @@ function readDoraJson(args, show = (ref) => spawnSync('git', ['show', ref], { en
   if (args['deployments-json']) {
     const file = args['deployments-json'];
     if (!fs.existsSync(file)) {
-      console.log(`aviso: ${file} não existe; sem GitHub Deployments no backfill`);
+      console.log(`aviso: ${file} não existe; só o learning-data no backfill`);
       return null;
     }
     return fs.readFileSync(file, 'utf8');
@@ -83,7 +85,7 @@ function readDoraJson(args, show = (ref) => spawnSync('git', ['show', ref], { en
   const ref = `${args['dora-ref'] || 'origin/dora'}:docs/dora.json`;
   const r = show(ref);
   if (r.status !== 0) {
-    console.log(`aviso: ${ref} indisponível (${(r.stderr || '').trim().slice(0, 120)}); rode git fetch origin dora; sem GitHub Deployments no backfill`);
+    console.log(`aviso: ${ref} indisponível (${(r.stderr || '').trim().slice(0, 120)}); rode git fetch origin dora; só o learning-data no backfill`);
     return null;
   }
   return r.stdout;
@@ -93,7 +95,7 @@ function parseDoraJson(text) {
   if (!text) return { deployments: [], leadHoursBySha: {}, firstCommitBySha: {} };
   const dora = JSON.parse(text);
   const leadHoursBySha = Object.fromEntries((dora.lead_times || []).map((x) => [x.sha, x.hours]));
-  return { deployments: dora.events || [], leadHoursBySha, firstCommitBySha: {} };
+  return { deployments: (dora.events || []).map(fromDoraEvent), leadHoursBySha, firstCommitBySha: {} };
 }
 
 const git = (...a) => spawnSync('git', a, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -109,7 +111,8 @@ function faultRateAt(commit) {
 /**
  * Runs e commits de falha injetada. Explícito (--incident-runs) ou pelo git:
  * branches incident/<run> (o e2e publica um por incidente) e FAULT_RATE > 0 no
- * commit de ambiente de cada deploy do histórico.
+ * commit de ambiente de cada deploy do histórico, mais os runs dos deploys de teste
+ * aprovados em policy/data/dora-simulated.json (nunca a marca do learning-data).
  */
 function discoverSimulated(args, deployCommits = []) {
   if (args['incident-runs']) {
@@ -126,6 +129,7 @@ function discoverSimulated(args, deployCommits = []) {
     commits.add(sha);
   }
   for (const c of new Set(deployCommits.filter(Boolean))) if ((faultRateAt(c) || 0) > 0) commits.add(c);
+  for (const m of parseMarks(fs.readFileSync(path.join(__dirname, '..', MARKS_FILE), 'utf8')).values()) runs.add(String(m.run_id));
   return { simulatedRuns: [...runs], simulatedCommits: [...commits] };
 }
 

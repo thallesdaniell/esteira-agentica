@@ -13,7 +13,7 @@ artefato de cada run); o histórico anterior à base foi importado pelo backfill
 | Tabelas (Cloudflare D1): `events`, `event_repeats` (duplicatas e conflitos), `login_failures` | [`events/migrations/0001_events.sql`](../events/migrations/0001_events.sql) |
 | Emissor usado nos workflows (retry, NDJSON, reenvio) | [`scripts/emit-event.js`](../scripts/emit-event.js), [`scripts/lib/events.js`](../scripts/lib/events.js) |
 | URL da base (versionada, não é segredo; placeholder → workflows pulam o envio com aviso) | [`events/config/events-url.txt`](../events/config/events-url.txt), lida por [`scripts/events-url.sh`](../scripts/events-url.sh) |
-| Backfill (learning-data + GitHub Deployments) | [`scripts/backfill-events.js`](../scripts/backfill-events.js) |
+| Backfill (learning-data + `docs/dora.json` do branch `dora`) | [`scripts/backfill-events.js`](../scripts/backfill-events.js) |
 | DORA calculado dos eventos | [`events/src/lib/dora.js`](../events/src/lib/dora.js) (`GET /api/dora`, lido por `scripts/dora.js --source events`) |
 
 ## Envelope
@@ -29,7 +29,7 @@ CloudEvents 1.0, formato JSON (structured mode). Campos fora desta lista são re
 | `time` | sim | RFC 3339; o Worker guarda em UTC |
 | `subject` | sim | SHA do commit de código (`source_commit`, o da `main` ou o head do PR) |
 | `datacontenttype` | sim | `"application/json"` |
-| `deployid` | nos `deploy.*` | `<run_id>-<12 primeiros do commit de promoção em env/sandbox>`; no histórico, `gh-<id do GitHub Deployment>` |
+| `deployid` | nos `deploy.*` | `<run_id>-<12 primeiros do commit de promoção em env/sandbox>`; no histórico, `gh-<id do GitHub Deployment>` quando ele é conhecido |
 | `runid`, `runattempt` | quando há run | `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` |
 | `pr` | quando há PR | número do PR |
 | `simulated` | não (extensão) | `true` quando a falha foi **injetada de propósito**: cenário `incident` do e2e, deploy a partir de `incident/<run>` ou `FAULT_RATE` > 0 no commit de ambiente. Ausente = real (os emissores nunca gravam `false`). Ver [Real e simulado](#real-e-simulado) |
@@ -117,7 +117,7 @@ real não muda de corpo, porque o atributo só aparece quando é `true`). Quem g
 |---|---|
 | `scripts/e2e.sh` | liga `EVENTS_SIMULATED=1` no cenário `incident`, com alvo `incident/<run>` ou com `FAULT_RATE` > 0 no `deploy/rollout.yaml` do alvo; `emit-event.js` põe `simulated: true` em todos os eventos do run (deploy, canary, rollback, G9) |
 | Argo Rollouts notifications | o `context` que o e2e escreve leva `simulated: "true"`; o Worker grava o mesmo `simulated: true`, então as duas fontes continuam com o mesmo corpo |
-| Backfill | deploys, rollbacks e o G9 de runs com branch `incident/<run>` (o e2e publica um por incidente) ou com `FAULT_RATE` > 0 no commit de ambiente (`git show <commit>:deploy/rollout.yaml`); `--incident-runs` dá a lista sem git |
+| Backfill | deploys, rollbacks e o G9 de runs com branch `incident/<run>` (o e2e publica um por incidente) ou com `FAULT_RATE` > 0 no commit de ambiente (`git show <commit>:deploy/rollout.yaml`); e os deploys de teste do QA de [`policy/data/dora-simulated.json`](../policy/data/dora-simulated.json); `--incident-runs` dá a lista sem git e sem esse arquivo |
 
 O DORA (dashboard, `/api/dora`, `docs/dora.md` do branch `dora`) usa só os reais e mostra os simulados à parte
 ("Taxa de falha real 0 %; simulados: 4 rollbacks de teste"). Detalhes no [dora.md do branch `dora`](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md).
@@ -444,7 +444,7 @@ reservado basta acrescentar o tipo e o `$defs` dele no schema (sem subir `schema
 | Release | job `promote`; job `events` | `deploy.started`; gates G1-G8/W* com `deploy_commit`; `pipeline.run.finished` |
 | Canary | `scripts/e2e.sh` (runner) e Argo Rollouts notifications | `deploy.canary.step`, `deploy.rollback` (as duas fontes, mesmo corpo); `deploy.canary.measured` e G9 (só o runner) |
 | Fim do e2e | `scripts/e2e.sh` | `deploy.finished` (+ GitHub Deployment) |
-| Uma vez | `scripts/backfill-events.js` | histórico do learning-data e dos GitHub Deployments |
+| Uma vez | `scripts/backfill-events.js` | histórico do learning-data e do `docs/dora.json` do branch `dora` |
 
 ### Quando a base falha
 
@@ -467,16 +467,18 @@ gravado e a cópia recusada já está em `event_repeats`; o emissor só avisa (`
 ## Backfill
 
 ```bash
-git fetch origin learning-data dora
-EVENTS_URL=$(scripts/events-url.sh) EVENTS_TOKEN=... GITHUB_TOKEN=... GITHUB_REPOSITORY=thallesdaniell/esteira-agentica \
-  node scripts/backfill-events.js --deployments github     # ou, offline, sem --deployments: origin/dora:docs/dora.json
+git fetch origin     # learning-data, dora, env/sandbox e incident/*
+EVENTS_URL=$(scripts/events-url.sh) EVENTS_TOKEN=... GITHUB_REPOSITORY=thallesdaniell/esteira-agentica \
+  node scripts/backfill-events.js
 node scripts/backfill-events.js --out backfill.ndjson     # só gera o arquivo
 ```
 
-Offline (sem `--deployments github`), os GitHub Deployments vêm do `docs/dora.json` do branch `dora`
+Os deploys vêm do `docs/dora.json` do branch `dora`, um por promoção assinada de `env/sandbox`
 (`git show origin/dora:docs/dora.json`; outro ref com `--dora-ref`, um arquivo com `--deployments-json`).
 Desde o PR #41 `docs/dora.*` não existe mais na `main`. Sem o ref, o backfill avisa e segue só com o
-learning-data.
+learning-data. O `id` de cada evento do arquivo é o commit da promoção (correção 14): o backfill acha a linha do
+learning-data pelo `deployment_id` ou pelo par run + commit, e uma promoção sem linha entra com o `deployid` do emissor.
+`--deployments github` lê a API de Deployments, que é só exibição, em vez do arquivo.
 
 Ids determinísticos: rodar de novo não duplica (testado em `test/scripts/backfill.test.js` e
 `events/test/backfill.test.js`). Se o código do backfill mudar a ponto de gerar outro corpo para um
@@ -539,12 +541,13 @@ em D dias)" (a faixa calculada fica em `band`). Mesmas definições de antes (ve
 primeiro deploy até agora, mín. 1, máx. a janela); lead time = mediana de `lead_time_s`; taxa de
 falha = (`failure` + `aborted`) ÷ total; restauração = início do deploy com falha até `restored_at`.
 `test/scripts/backfill.test.js` confere que o cálculo pelos eventos dá o mesmo resultado que o
-cálculo antigo pelos GitHub Deployments. `docs/dora.md` continua gerado pelo `dora.yml` e publicado só
-no branch `dora`. A fonte do DORA publicado é a da [correção 13](gates.md#fonte-do-dora-correção-13): GitHub
-Deployments, artefato do run e `policy/data/dora-simulated.json`. O `scripts/dora.js` só lê `/api/dora` com
+`scripts/lib/dora.js` para os mesmos deploys. `docs/dora.md` continua gerado pelo `dora.yml` e publicado só
+no branch `dora`. A fonte do DORA publicado é a das [correções 13 a 15](gates.md#fonte-do-dora-correções-13-a-15):
+promoções assinadas de `env/sandbox`, passos do job deploy, artefato do run e `policy/data/dora-simulated.json`. O `scripts/dora.js` só lê `/api/dora` com
 `--source events`, para comparar: a base recebeu o histórico do learning-data pelo backfill, sem a conferência
-com o artefato, então não é o padrão nem substitui a fonte em caso de erro. Os números do dashboard podem
-diferir dos do `docs/dora.md` nos deploys de teste do QA, que o backfill não marca como simulados.
+com o artefato, então não é o padrão nem substitui a fonte em caso de erro. Os números do dashboard
+diferem dos do `docs/dora.md` no histórico: o learning-data traz também os deploys de promoções assinadas por chave
+revogada, que o DORA publicado não conta.
 
 ## Portabilidade
 

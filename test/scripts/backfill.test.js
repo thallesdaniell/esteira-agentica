@@ -176,3 +176,32 @@ test('backfill offline lê docs/dora.json do branch dora (origin/dora), não da 
   // arquivo explícito continua valendo e não consulta o git
   assert.equal(readDoraJson({ 'deployments-json': path.join(fx, 'dora-deployments.json') }, () => assert.fail('não deveria ler o git')), fixture);
 });
+
+// ---------------------------------------------- dora.json por promoção assinada (correções 14 e 15)
+test('backfill lê o dora.json atual: id = commit da promoção; casa com o learning-data e não perde deploy', async () => {
+  const { parseDoraJson } = require('../../scripts/backfill-events');
+  const sha = (c) => c.repeat(40);
+  const event = (id, run, extra) => ({ id: sha(id), sha: sha('a'), run_id: run, deployment_id: null, state: 'success', inconsistent: false, rollback: false, failures: [], at: '2026-12-27T05:10:00Z', started_at: '2026-12-27T05:00:00Z', aborted_at: null, restored_at: null, simulated: false, ...extra });
+  const parsed = parseDoraJson(JSON.stringify({
+    events: [event('1', 71, { deployment_id: 901 }), event('2', 72), event('3', 73, { state: 'failure', failures: [{ source: 'passo' }] })],
+    lead_times: [{ sha: sha('a'), hours: 0.5 }],
+  }));
+  assert.deepEqual(parsed.deployments.map((d) => [d.id, d.deploy_commit]), [[901, sha('1')], [null, sha('2')], [null, sha('3')]]);
+  const row = (id, run, commit) => ({ kind: 'deploy', deployment_id: id, run_id: run, run_attempt: 1, deploy_commit: sha(commit), source_commit: sha('a'), status: 'success', measured_value: 0, date: '2026-12-27T05:10:00Z', workflow: 'release', repository: 'o/r' });
+  const evs = await bf.deployEventsFromHistory({ ...parsed, repository: 'o/r', learningDeploys: [row(901, 71, '1'), row(902, 72, '2')], simulatedRuns: ['72'] });
+  for (const e of evs) assert.deepEqual(validate(e), { ok: true }, `${e.type} ${e.deployid}`);
+  const fin = evs.filter((e) => e.type === 'deploy.finished');
+  // 902 veio do learning-data (mesmo run e commit); a falha só no passo do job usa o deployid do emissor
+  assert.deepEqual(fin.map((e) => [e.deployid, e.data.result, e.data.lead_time_s, e.simulated === true]), [
+    ['gh-901', 'success', 1800, false], ['gh-902', 'success', 1800, true], [`73-${'3'.repeat(12)}`, 'failure', null, false],
+  ]);
+  assert.ok(!('github_deployment_id' in fin[2].data));
+});
+
+test('backfill: os deploys de teste do QA saem simulados por policy/data/dora-simulated.json', () => {
+  const { discoverSimulated } = require('../../scripts/backfill-events');
+  const marks = JSON.parse(fs.readFileSync(path.join(root, 'policy/data/dora-simulated.json'), 'utf8')).dora_simulated;
+  const { simulatedRuns } = discoverSimulated({});
+  for (const m of marks) assert.ok(simulatedRuns.includes(String(m.run_id)), String(m.run_id));
+  assert.deepEqual(discoverSimulated({ 'incident-runs': 'none' }), { simulatedRuns: [], simulatedCommits: [] });
+});
