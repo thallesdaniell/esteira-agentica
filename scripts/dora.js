@@ -9,7 +9,7 @@
  *        [--learning-file data/deploys.jsonl | --learning-ref origin/learning-data] [--no-learning]
  *
  * A medição de cada deploy vem do artefato do run que o fez (lib/dora-source.js,
- * correção 13). O learning-data é cache e é obrigatório (falha fechada): se divergir da
+ * correção 13) e os deploys de teste, de policy/data/dora-simulated.json. O learning-data é cache e é obrigatório (falha fechada): se divergir da
  * fonte, o DORA falha dizendo a entrada. --no-learning só para diagnóstico.
  */
 
@@ -19,7 +19,7 @@ const { gh, ghBuffer, paginate } = require('./github');
 const { spawnSync } = require('node:child_process');
 const { computeDora, renderDoraMarkdown, summarizeRuns, applySimulated } = require('./lib/dora');
 const { parseJsonl } = require('./lib/learning');
-const { ARTIFACT, terminal, runIdOf, readSource, compareLearning, applySource } = require('./lib/dora-source');
+const { ARTIFACT, terminal, MARKS_FILE, parseMarks, runIdOf, readSource, compareLearning, applySource } = require('./lib/dora-source');
 
 const ENVIRONMENT = process.env.DORA_ENVIRONMENT || 'sandbox';
 
@@ -31,7 +31,7 @@ function arg(name, fallback) {
 /** data/deploys.jsonl do learning-data: arquivo local ou ref do git (fetch antes, no dora.yml). */
 function loadLearning() {
   if (process.argv.includes('--no-learning')) {
-    console.warn('aviso: --no-learning: o cache não é conferido e os deploys simulados ENTRAM no cálculo');
+    console.warn('aviso: --no-learning: o cache não é conferido');
     return null;
   }
   const file = arg('learning-file');
@@ -117,12 +117,12 @@ async function main() {
   const runs = await paginate(`/repos/${repo}/actions/runs?created=>=${since}`, 'workflow_runs', { max: 1000 });
 
   const maxErrorRate = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'policy', 'data', 'g9.json'), 'utf8')).g9.max_error_rate;
+  const marks = parseMarks(fs.readFileSync(path.join(__dirname, '..', MARKS_FILE), 'utf8'));
   const sources = await loadSources(repo, deployments, runs, windowDays);
   if (learning) {
-    const diff = compareLearning(sources, learning);
-    if (diff.length) throw new Error(`learning-data diverge da fonte (o artefato do run):\n  - ${diff.join('\n  - ')}`);
+    const diff = compareLearning(sources, learning, marks);
+    if (diff.length) throw new Error(`learning-data diverge da fonte (artefato do run e ${MARKS_FILE}):\n  - ${diff.join('\n  - ')}`);
   }
-  const marks = new Map((learning || []).filter((r) => r.kind === 'deploy' && r.simulated === true).map((r) => [Number(r.deployment_id), r.note]));
   const applied = applySimulated(applySource(deployments, sources, { maxErrorRate }), marks);
   for (const x of applied.excluded) console.log(`fora do DORA: deployment ${x.id} (${String(x.sha).slice(0, 7)}): ${x.reason}`);
   const dora = computeDora({ deployments: applied.deployments, firstCommitBySha, windowDays });

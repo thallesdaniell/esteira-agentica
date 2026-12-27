@@ -2,7 +2,9 @@
 'use strict';
 
 /**
- * Marca registros do learning-data como teste (não entram como deploys reais no DORA).
+ * Marca registros do learning-data como teste. Sozinha a marca NÃO tira o deploy do DORA: a
+ * fonte é policy/data/dora-simulated.json (PR na main com o ok do dono, correção 13), e o DORA
+ * falha se as duas diferirem. Rode depois do merge desse PR, para sincronizar o cache.
  *
  *   node scripts/learning-mark.js --dir <checkout do learning-data> --note qa-attack \
  *        [--commit 38c1e79] [--run-id 50450203619] [--deployment-id 8676470297] [--dry-run]

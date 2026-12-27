@@ -1501,7 +1501,7 @@ código no perímetro para repetir o que o git já garante.
 | Branch | Quem escreve | Quem lê | O que protege | O que sobra |
 |---|---|---|---|---|
 | `env/sandbox` | só o job `promote` do `release.yml` (commit assinado, em cima do topo atual) | Argo CD (`targetRevision: env/sandbox`) | ruleset (sem replay, sem exclusão, sem recriação) + `signatureKeys` do AppProject (só a chave do release, `997B73D42BED2261`) | Quem tem escrita pode empurrar um commit **sem assinatura** por cima: não chega ao cluster, mas o Argo CD fica em `ComparisonError` até a próxima promoção. Cura: um release novo ou o re-run do job `promote` do último. **Secret legível** por workflow de qualquer branch do repo (sem Environment com revisor). |
-| `learning-data` | `scripts/learning-append.js` (`pr.yml`, `release.yml`, `e2e-cluster.yml`) | só `scripts/dora.js`; nenhum gate | ruleset: o histórico não é reescrito nem apagado | Registro falso acrescentado distorce o DORA e fica visível no histórico; não aprova nem promove nada. |
+| `learning-data` | `scripts/learning-append.js` (`pr.yml`, `release.yml`, `e2e-cluster.yml`) | só `scripts/dora.js`; nenhum gate | ruleset: o histórico não é reescrito nem apagado | Registro falso ou alterado derruba o DORA com a entrada que divergiu (correção 13); não muda a métrica, não aprova nem promove nada. |
 | `dora` | `dora.yml` | pessoas e o dashboard | ruleset; o conteúdo é regenerado a cada execução | Edição manual vale até a execução seguinte. |
 | `incident/<run>-a<tentativa>` | cenário `incident` do e2e (promoção atual + `FAULT_RATE` alto, chave **efêmera**) | só o kind do próprio run; nenhum gate, promote ou métrica lê estes branches | ruleset (evidência preservada); a chave efêmera só é confiável naquele kind | Guarda a evidência de cada run e **não é fonte de deploy**: um replay aqui não tem efeito. Os branches se acumulam, porque apagar exige desligar o ruleset. Qualquer um com escrita pode criar outro. |
 
@@ -1523,7 +1523,7 @@ código no perímetro para repetir o que o git já garante.
 ou apagar um ruleset e gravar a fixação e o digest novos; o `GITHUB_TOKEN` dos workflows não pode. É o mesmo limite do
 token do dono descrito na correção 11. A checagem de deriva acusa a mudança no próximo release, mas não impede a edição. Quem administra o cluster pode apontar a
 Application para outra revisão. Ficam para depois da E1: Environment com revisor para o secret, push em `env/sandbox`
-restrito ao bot do release e integridade do conteúdo de `learning-data` e `dora`.
+restrito ao bot do release e integridade do conteúdo de `dora` (a do `learning-data` foi resolvida na [correção 13](#fonte-do-dora-correção-13)).
 
 #### Duas variáveis do perímetro: `GATES_LOCK_DIGEST` e `GATES_LOCK_APPROVED` (correção 13)
 
@@ -1549,6 +1549,34 @@ Se o passo 3 for esquecido, a `main` continua verde, mas uma árvore igual à **
 desfaça a mudança na máquina). Commit novo no PR depois da aprovação muda o digest e pede outra aprovação. Só cabe um PR
 aprovado por vez. Testes: [`test/scripts/gates-lock-approved.test.js`](../test/scripts/gates-lock-approved.test.js) roda
 o comando de cada workflow nos quatro casos (igual a `DIGEST`, a `APPROVED`, às duas, a nenhuma).
+
+#### Fonte do DORA (correção 13)
+
+**O problema.** O DORA lia `simulated` e a medição do `learning-data`, que aceita fast-forward de quem tem escrita. Na
+revalidação 12, um commit que só mudava `simulated` levou o DORA de 55 para 67 deploys e a taxa de falha de 32,7% para 31,3%.
+
+| Campo que muda a métrica | Fonte |
+|---|---|
+| Medição e desfecho do deploy | artefato `gates-report-deploy` do run que fez o deploy (`deploy.json`; nos anteriores à correção 13, `G9.json`) |
+| `simulated` | [`policy/data/dora-simulated.json`](../policy/data/dora-simulated.json), no perímetro: só muda com o ok do dono |
+
+[`scripts/lib/dora-source.js`](../scripts/lib/dora-source.js) acha o run pelo `run_url` do GitHub Deployment, exige que
+seja do `release.yml` ou do `e2e-cluster.yml` na `main` deste repositório e confere o `sha256` do zip com o digest da
+API. O `learning-data` é **cache**: linha a mais, a menos ou diferente derruba o DORA com a entrada
+(`deployment … (run …): simulated false no learning-data, true na fonte`).
+
+**Marcação nova.** (1) PR com a entrada em `dora-simulated.json`; é perímetro, então o dono aprova o digest. (2) Depois
+do merge, sincronizar o `learning-data` com `scripts/learning-mark.js` ([como](learning-data.md#registros-de-teste-simulated)).
+**Entre os dois passos o DORA fica vermelho**, de propósito.
+
+Limites:
+- Os quatro "primeiro deploy" anteriores à correção não publicaram artefato e entram com medição nula. Os novos publicam.
+- O artefato dura 90 dias (antes, 30) e a janela do DORA é de 30. Expirado dentro da janela reprova; fora dela, o deploy
+  fica como não conferido.
+- Se o push no `learning-data` falhar num run, a linha fica ausente e o DORA reprova até ela ser reposta a partir do artefato.
+- Horários e estado do deploy continuam vindo do GitHub Deployment. O estado é conferido com o artefato; os horários, não.
+
+Testes: [`test/scripts/dora-source.test.js`](../test/scripts/dora-source.test.js).
 
 #### Checagem de downgrade do promote: casos testados (correção 13)
 

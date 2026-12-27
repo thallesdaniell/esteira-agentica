@@ -45,12 +45,13 @@ function outcome(deployment) {
 
 /**
  * Tira do cálculo os deployments marcados como teste (ex.: ataque do QA) e os devolve em
- * `excluded`. marks: Map deployment_id -> nota.
+ * `excluded`. marks: Map deployment_id -> { note }
+ * (lib/dora-source.js parseMarks).
  */
 function applySimulated(deployments, marks) {
   const excluded = deployments
     .filter((d) => marks.has(Number(d.id)))
-    .map((d) => ({ id: d.id, sha: d.sha, reason: `simulated (${marks.get(Number(d.id)) || 'sem nota'})` }));
+    .map((d) => ({ id: d.id, sha: d.sha, reason: `simulated (${marks.get(Number(d.id)).note})` }));
   return { deployments: deployments.filter((d) => !marks.has(Number(d.id))), excluded };
 }
 
@@ -217,7 +218,7 @@ function renderDoraMarkdown(d, { runs } = {}) {
     `Deploys na janela: ${d.totals.deployments} (success ${d.totals.success}, failure ${d.totals.failure}, dos quais rollback ${d.totals.rollback} e inconsistentes ${d.totals.inconsistent || 0}).`,
     d.totals.inconsistent ? 'Inconsistente = o G9 diz que passou, mas a taxa de erro medida (artefato do run) passou do limite: conta como falha.' : '',
     d.excluded && d.excluded.length
-      ? `Fora do cálculo (registros de teste no learning-data, \`simulated: true\`): ${d.excluded.map((x) => `${x.id} (\`${String(x.sha).slice(0, 7)}\`, ${x.reason})`).join(', ')}.`
+      ? `Fora do cálculo (deploys de teste, \`policy/data/dora-simulated.json\`): ${d.excluded.map((x) => `${x.id} (\`${String(x.sha).slice(0, 7)}\`, ${x.reason})`).join(', ')}.`
       : '',
     m.time_to_restore.failures_without_restored_at
       ? `${m.time_to_restore.failures_without_restored_at} falha(s) sem \`restored_at\` (registradas antes da medição pelo Argo Rollouts, ou sem rollback confirmado) ficam fora do tempo de restauração.`

@@ -150,7 +150,7 @@ test('applySimulated e applySource: simulated sai do cálculo; G9 inconsistente 
   const qaRelease = dep(10, '38c1e79', '2026-12-19T05:38:08Z', [['success', '2026-12-19T05:40:00Z']]);
   const qaIncident = dep(11, '38c1e79', '2026-12-19T05:44:12Z', [['success', '2026-12-19T05:46:40Z']]);
   const realBad = dep(12, 'r12', '2026-12-19T07:00:00Z', [['success', '2026-12-19T07:05:00Z']]);
-  const marks = new Map([[10, 'qa-attack'], [11, 'qa-attack']]);
+  const marks = new Map([[10, { note: 'qa-attack' }], [11, { note: 'qa-attack' }]]);
   const sources = new Map([
     [10, { status: 'success', measured_value: 0 }],
     [11, { status: 'success', measured_value: 0.5833 }],
