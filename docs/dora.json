@@ -1,738 +1,138 @@
 {
-  "generated_at": "2026-12-27T04:25:31.764Z",
+  "generated_at": "2026-12-27T05:13:49.592Z",
   "window_days": 30,
   "totals": {
-    "deployments": 57,
-    "success": 38,
-    "failure": 19,
-    "rollback": 19,
+    "deployments": 7,
+    "success": 7,
+    "failure": 0,
+    "rollback": 0,
     "inconsistent": 0,
     "open_incident": null
   },
   "metrics": {
     "deployment_frequency": {
-      "per_day": 4.167,
-      "per_week": 29.17,
-      "observed_days": 9.12,
+      "per_day": 7,
+      "per_week": 49,
+      "observed_days": 1,
       "class": "elite"
     },
     "lead_time_for_changes": {
-      "median_hours": 0.43,
-      "samples": 23,
+      "median_hours": 0.48,
+      "samples": 7,
       "class": "elite"
     },
     "change_failure_rate": {
-      "ratio": 0.333,
-      "percent": 33.3,
-      "class": "média"
-    },
-    "time_to_restore": {
-      "median_hours": 0.011,
-      "median_minutes": 0.7,
-      "samples": 16,
-      "failures_without_restored_at": 3,
+      "ratio": 0,
+      "percent": 0,
       "class": "elite"
     },
+    "time_to_restore": {
+      "median_hours": null,
+      "median_minutes": null,
+      "samples": 0,
+      "failures_without_restored_at": 0,
+      "class": "sem dados"
+    },
     "time_to_fix": {
-      "median_hours": 2.036,
-      "median_minutes": 122.1,
-      "samples": 18
+      "median_hours": null,
+      "median_minutes": null,
+      "samples": 0
     }
   },
   "events": [
     {
-      "id": 8650978435,
-      "sha": "578eb6f29c94deb009ab8ca78b0f0602ff059bce",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-18T01:33:55Z",
-      "started_at": "2026-12-18T01:33:54Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8651136518,
-      "sha": "167fcb9672e222bcf043bb20379fecf7bf067f66",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-18T01:46:17Z",
-      "started_at": "2026-12-18T01:43:43Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8651228361,
-      "sha": "167fcb9672e222bcf043bb20379fecf7bf067f66",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-18T01:50:01Z",
-      "started_at": "2026-12-18T01:49:20Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8651361608,
-      "sha": "d2965485ec63b1cb8aaf2abf5b71566b319e3808",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-18T02:00:16Z",
-      "started_at": "2026-12-18T01:57:45Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8659245410,
-      "sha": "7da0beb7133db01f4e1e69db0e6c023e9d80e749",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-18T09:42:44Z",
-      "started_at": "2026-12-18T09:40:10Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8659358494,
-      "sha": "7da0beb7133db01f4e1e69db0e6c023e9d80e749",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-18T09:46:27Z",
-      "started_at": "2026-12-18T09:45:42Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8660497707,
-      "sha": "4cdbd8c8120b046461a6f8bc56ecc5ecd1c2e694",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-18T10:38:29Z",
-      "started_at": "2026-12-18T10:38:29Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8660790031,
-      "sha": "5afd4fad6a1fdc43fde72e9e0af4bf2a9b59d7de",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-18T10:54:32Z",
-      "started_at": "2026-12-18T10:51:51Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8660984322,
-      "sha": "5afd4fad6a1fdc43fde72e9e0af4bf2a9b59d7de",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-18T11:02:04Z",
-      "started_at": "2026-12-18T11:01:23Z",
-      "aborted_at": "2026-12-18T11:01:59.000Z",
-      "restored_at": "2026-12-18T11:02:03.000Z"
-    },
-    {
-      "id": 8669014904,
-      "sha": "8f2d7ed4eedd1758b191673237d0c6f1e31198ea",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-18T16:49:37Z",
-      "started_at": "2026-12-18T16:46:58Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8669237446,
-      "sha": "8f2d7ed4eedd1758b191673237d0c6f1e31198ea",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-18T16:57:10Z",
-      "started_at": "2026-12-18T16:56:29Z",
-      "aborted_at": "2026-12-18T16:57:05.000Z",
-      "restored_at": "2026-12-18T16:57:10.000Z"
-    },
-    {
-      "id": 8671864458,
-      "sha": "f9ef9b6907b7fe12585f2d1dd1a81aedfc331d95",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-18T18:51:03Z",
-      "started_at": "2026-12-18T18:48:29Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8675685233,
-      "sha": "adce2c20d6232c990d53512953153fdcd68491fc",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-18T21:55:18Z",
-      "started_at": "2026-12-18T21:52:44Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8676694951,
-      "sha": "bd1b821c44cd1eba07bf74111f2ecd9222505908",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-18T22:48:44Z",
-      "started_at": "2026-12-18T22:46:04Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8680624279,
-      "sha": "b639c33455254e97ffd0940d6fc99ef7f280d3ea",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-19T03:23:50Z",
-      "started_at": "2026-12-19T03:23:49Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8680777368,
-      "sha": "2eb314196b476a1485eff3b1dbb8f6e1a223af9c",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-19T03:39:12Z",
-      "started_at": "2026-12-19T03:36:37Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8682409062,
-      "sha": "1163284ceeba7cd68bb35233ccc14af81dc871a8",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-19T06:01:05Z",
-      "started_at": "2026-12-19T05:58:35Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8682476777,
-      "sha": "1163284ceeba7cd68bb35233ccc14af81dc871a8",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-19T06:04:58Z",
-      "started_at": "2026-12-19T06:04:19Z",
-      "aborted_at": "2026-12-19T06:04:53.000Z",
-      "restored_at": "2026-12-19T06:04:58.000Z"
-    },
-    {
-      "id": 8686649028,
-      "sha": "36929ae408a695a14a0dc38526ea478a4f18b836",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-19T12:05:06Z",
-      "started_at": "2026-12-19T12:02:30Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8688099640,
-      "sha": "32251276ecca44091a0abec04c144b03c1e9d9d0",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-19T13:51:20Z",
-      "started_at": "2026-12-19T13:48:44Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8688169159,
-      "sha": "32251276ecca44091a0abec04c144b03c1e9d9d0",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-19T13:55:16Z",
-      "started_at": "2026-12-19T13:54:35Z",
-      "aborted_at": "2026-12-19T13:55:10.000Z",
-      "restored_at": "2026-12-19T13:55:15.000Z"
-    },
-    {
-      "id": 8688859031,
-      "sha": "dddb1d6d861add6accb38857267c70ebb4b4fccc",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-19T14:51:28Z",
-      "started_at": "2026-12-19T14:48:53Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8688925369,
-      "sha": "dddb1d6d861add6accb38857267c70ebb4b4fccc",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-19T14:54:54Z",
-      "started_at": "2026-12-19T14:54:15Z",
-      "aborted_at": "2026-12-19T14:54:50.000Z",
-      "restored_at": "2026-12-19T14:54:53.000Z"
-    },
-    {
-      "id": 8689392438,
-      "sha": "8664fda63794e615a82c056922d826d75ef95f53",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-19T15:30:06Z",
-      "started_at": "2026-12-19T15:27:34Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8689468943,
-      "sha": "8664fda63794e615a82c056922d826d75ef95f53",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-19T15:33:57Z",
-      "started_at": "2026-12-19T15:33:17Z",
-      "aborted_at": "2026-12-19T15:33:53.000Z",
-      "restored_at": "2026-12-19T15:33:56.000Z"
-    },
-    {
-      "id": 8697249897,
-      "sha": "8f39b69974b88e6ab6bf8e88abaac721e0a20eaa",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-20T01:53:55Z",
-      "started_at": "2026-12-20T01:51:18Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8697476916,
-      "sha": "208f4123284b8f90644896e19b107706643ae7cb",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-20T02:15:01Z",
-      "started_at": "2026-12-20T02:12:26Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8697554838,
-      "sha": "208f4123284b8f90644896e19b107706643ae7cb",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-20T02:19:44Z",
-      "started_at": "2026-12-20T02:19:05Z",
-      "aborted_at": "2026-12-20T02:19:41.000Z",
-      "restored_at": "2026-12-20T02:19:44.000Z"
-    },
-    {
-      "id": 8698192282,
-      "sha": "f0f0db2568ce3a12530ad7d4991dcd38fbe78170",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-20T03:21:27Z",
-      "started_at": "2026-12-20T03:18:49Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8698259447,
-      "sha": "f0f0db2568ce3a12530ad7d4991dcd38fbe78170",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-20T03:25:10Z",
-      "started_at": "2026-12-20T03:24:29Z",
-      "aborted_at": "2026-12-20T03:25:06.000Z",
-      "restored_at": "2026-12-20T03:25:09.000Z"
-    },
-    {
-      "id": 8701906633,
-      "sha": "482bac7a330300488fb0c88efd17e9f5029102c3",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-20T09:03:08Z",
-      "started_at": "2026-12-20T09:00:32Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8702184176,
-      "sha": "f673db51ca9b6e7bf61540d81565855301af37e5",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-20T09:25:29Z",
-      "started_at": "2026-12-20T09:22:49Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8702250629,
-      "sha": "f673db51ca9b6e7bf61540d81565855301af37e5",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-20T09:29:22Z",
-      "started_at": "2026-12-20T09:28:42Z",
-      "aborted_at": "2026-12-20T09:29:18.000Z",
-      "restored_at": "2026-12-20T09:29:22.000Z"
-    },
-    {
-      "id": 8707923706,
-      "sha": "94c3e2567283e95b31ca50172ef097c16e7bf3bf",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-20T16:50:12Z",
-      "started_at": "2026-12-20T16:47:38Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8711795103,
-      "sha": "94c3e2567283e95b31ca50172ef097c16e7bf3bf",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-20T21:34:05Z",
-      "started_at": "2026-12-20T21:33:23Z",
-      "aborted_at": "2026-12-20T21:33:59.000Z",
-      "restored_at": "2026-12-20T21:34:04.000Z"
-    },
-    {
-      "id": 8712632688,
-      "sha": "4520a1588863018b82ff704a0bc6771b4e050f09",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-20T22:38:28Z",
-      "started_at": "2026-12-20T22:35:47Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8712928347,
-      "sha": "95093bed8ec39a0675535cd536ff42542d69fae3",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-20T23:01:55Z",
-      "started_at": "2026-12-20T22:59:19Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8713004020,
-      "sha": "95093bed8ec39a0675535cd536ff42542d69fae3",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-20T23:05:33Z",
-      "started_at": "2026-12-20T23:04:51Z",
-      "aborted_at": "2026-12-20T23:05:28.000Z",
-      "restored_at": "2026-12-20T23:05:32.000Z"
-    },
-    {
-      "id": 8713487342,
-      "sha": "edb0a6b4c29602e08fe233c5ab6e6ee72c241da1",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-20T23:43:44Z",
-      "started_at": "2026-12-20T23:41:09Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8713550292,
-      "sha": "edb0a6b4c29602e08fe233c5ab6e6ee72c241da1",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-20T23:47:01Z",
-      "started_at": "2026-12-20T23:46:20Z",
-      "aborted_at": "2026-12-20T23:46:55.000Z",
-      "restored_at": "2026-12-20T23:47:00.000Z"
-    },
-    {
-      "id": 8714653247,
-      "sha": "8a4d22c3daa618924b91fb4a4a61cfef5ab0ed2a",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-21T01:27:41Z",
-      "started_at": "2026-12-21T01:09:31Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8715259151,
-      "sha": "ee69761b90054532e0812ad840116bb95a46ceca",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-21T01:56:03Z",
-      "started_at": "2026-12-21T01:53:23Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8716257393,
-      "sha": "14f2b9a66b4193f23831db0f3e3144fe2389aed6",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-21T03:06:48Z",
-      "started_at": "2026-12-21T03:04:05Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8716344572,
-      "sha": "14f2b9a66b4193f23831db0f3e3144fe2389aed6",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-21T03:10:43Z",
-      "started_at": "2026-12-21T03:10:03Z",
-      "aborted_at": "2026-12-21T03:10:38.000Z",
-      "restored_at": "2026-12-21T03:10:42.000Z"
-    },
-    {
-      "id": 8741936046,
-      "sha": "e8c79bd20e601f258ae55538b069fd6c9200078c",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-21T23:18:03Z",
-      "started_at": "2026-12-21T23:15:24Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8742059215,
-      "sha": "e8c79bd20e601f258ae55538b069fd6c9200078c",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-21T23:22:01Z",
-      "started_at": "2026-12-21T23:21:18Z",
-      "aborted_at": "2026-12-21T23:21:57.000Z",
-      "restored_at": "2026-12-21T23:22:00.000Z"
-    },
-    {
-      "id": 8755257055,
-      "sha": "93de08f48ee49938b426305144b9b6f8523a3aff",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-22T10:40:00Z",
-      "started_at": "2026-12-22T10:37:25Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8761393779,
-      "sha": "cc001189c475e2e626313966cf8c61a934ce3464",
-      "state": "success",
-      "inconsistent": false,
-      "rollback": false,
-      "at": "2026-12-22T14:41:20Z",
-      "started_at": "2026-12-22T14:38:41Z",
-      "aborted_at": null,
-      "restored_at": null
-    },
-    {
-      "id": 8761564003,
-      "sha": "cc001189c475e2e626313966cf8c61a934ce3464",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-22T14:45:27Z",
-      "started_at": "2026-12-22T14:44:47Z",
-      "aborted_at": "2026-12-22T14:45:23.000Z",
-      "restored_at": "2026-12-22T14:45:27.000Z"
-    },
-    {
-      "id": 8871445274,
+      "id": "f43e870ba20e79e91fcd6e22a0f139826979e11b",
       "sha": "77a445dad31b7db714b0235eac54a5e94c1fac00",
+      "run_id": 52026464874,
+      "deployment_id": null,
       "state": "success",
       "inconsistent": false,
       "rollback": false,
-      "at": "2026-12-26T23:53:28Z",
-      "started_at": "2026-12-26T23:53:27Z",
+      "at": "2026-12-26T23:53:35Z",
+      "started_at": "2026-12-26T23:51:07.000Z",
       "aborted_at": null,
       "restored_at": null
     },
     {
-      "id": 8871895894,
+      "id": "8240c7537d139360ba18ef2769852c2d3fe74ff5",
       "sha": "e48c8341607ed6fa071ffe7ed084ac3e8fd677cc",
+      "run_id": 52030613894,
+      "deployment_id": null,
       "state": "success",
       "inconsistent": false,
       "rollback": false,
-      "at": "2026-12-27T00:33:12Z",
+      "at": "2026-12-27T00:33:12.092Z",
       "started_at": "2026-12-27T00:30:41Z",
       "aborted_at": null,
       "restored_at": null
     },
     {
-      "id": 8872179143,
+      "id": "004a6a94274c11144a20584baa5ef27f42e9bfe4",
       "sha": "289ef6f650ada94fcb85876f7695b0fe99640227",
+      "run_id": 52032977412,
+      "deployment_id": null,
       "state": "success",
       "inconsistent": false,
       "rollback": false,
-      "at": "2026-12-27T00:54:32Z",
+      "at": "2026-12-27T00:54:32.091Z",
       "started_at": "2026-12-27T00:52:01Z",
       "aborted_at": null,
       "restored_at": null
     },
     {
-      "id": 8873354025,
+      "id": "1d09945d35a0a6b0096c7f0fed39a1187cbf5144",
       "sha": "2b72b74bb31ec07460e0b8caaf8cfbfdf8ebfd7a",
+      "run_id": 52043307213,
+      "deployment_id": null,
       "state": "success",
       "inconsistent": false,
       "rollback": false,
-      "at": "2026-12-27T02:30:58Z",
+      "at": "2026-12-27T02:30:57.837Z",
       "started_at": "2026-12-27T02:28:26Z",
       "aborted_at": null,
       "restored_at": null
     },
     {
-      "id": 8873767621,
+      "id": "a0aa40e5e80ed2a6ffef78e5facc2858415d5b6a",
       "sha": "95a5571bb798d3ba20f972148db94e2af51ffc04",
+      "run_id": 52046966249,
+      "deployment_id": null,
       "state": "success",
       "inconsistent": false,
       "rollback": false,
-      "at": "2026-12-27T03:06:23Z",
+      "at": "2026-12-27T03:06:23.579Z",
       "started_at": "2026-12-27T03:03:53Z",
       "aborted_at": null,
       "restored_at": null
     },
     {
-      "id": 8874166117,
+      "id": "77a6927c6715da71c184066b38d27b308cc6ae7d",
       "sha": "0369d3f5abb7bd1802ad6668c7dcf269a588e194",
+      "run_id": 52048981579,
+      "deployment_id": null,
       "state": "success",
       "inconsistent": false,
       "rollback": false,
-      "at": "2026-12-27T03:39:15Z",
+      "at": "2026-12-27T03:39:15.301Z",
       "started_at": "2026-12-27T03:36:45Z",
       "aborted_at": null,
       "restored_at": null
     },
     {
-      "id": 8874265036,
-      "sha": "0369d3f5abb7bd1802ad6668c7dcf269a588e194",
-      "state": "failure",
-      "inconsistent": false,
-      "rollback": true,
-      "at": "2026-12-27T03:46:12Z",
-      "started_at": "2026-12-27T03:45:33Z",
-      "aborted_at": "2026-12-27T03:46:07.000Z",
-      "restored_at": "2026-12-27T03:46:12.000Z"
-    },
-    {
-      "id": 8874689453,
+      "id": "71d5164c7c68f6513427cbedbcd3e3af29b6bb0b",
       "sha": "fff761ca23be8fa6deaa748985f80e5c2f3355fe",
+      "run_id": 52055046399,
+      "deployment_id": 8874689453,
       "state": "success",
       "inconsistent": false,
       "rollback": false,
-      "at": "2026-12-27T04:24:12Z",
-      "started_at": "2026-12-27T04:21:42Z",
+      "at": "2026-12-27T04:24:15.246Z",
+      "started_at": "2026-12-27T04:21:41.000Z",
       "aborted_at": null,
       "restored_at": null
     }
   ],
   "lead_times": [
-    {
-      "sha": "578eb6f29c94deb009ab8ca78b0f0602ff059bce",
-      "hours": 0.24
-    },
-    {
-      "sha": "167fcb9672e222bcf043bb20379fecf7bf067f66",
-      "hours": 0.13
-    },
-    {
-      "sha": "d2965485ec63b1cb8aaf2abf5b71566b319e3808",
-      "hours": 0.14
-    },
-    {
-      "sha": "4cdbd8c8120b046461a6f8bc56ecc5ecd1c2e694",
-      "hours": 0.11
-    },
-    {
-      "sha": "5afd4fad6a1fdc43fde72e9e0af4bf2a9b59d7de",
-      "hours": 0.15
-    },
-    {
-      "sha": "f9ef9b6907b7fe12585f2d1dd1a81aedfc331d95",
-      "hours": 1.63
-    },
-    {
-      "sha": "adce2c20d6232c990d53512953153fdcd68491fc",
-      "hours": 0.22
-    },
-    {
-      "sha": "b639c33455254e97ffd0940d6fc99ef7f280d3ea",
-      "hours": 0.21
-    },
-    {
-      "sha": "2eb314196b476a1485eff3b1dbb8f6e1a223af9c",
-      "hours": 0.24
-    },
-    {
-      "sha": "36929ae408a695a14a0dc38526ea478a4f18b836",
-      "hours": 5.76
-    },
-    {
-      "sha": "dddb1d6d861add6accb38857267c70ebb4b4fccc",
-      "hours": 0.83
-    },
-    {
-      "sha": "8f39b69974b88e6ab6bf8e88abaac721e0a20eaa",
-      "hours": 6.62
-    },
-    {
-      "sha": "482bac7a330300488fb0c88efd17e9f5029102c3",
-      "hours": 5.13
-    },
-    {
-      "sha": "4520a1588863018b82ff704a0bc6771b4e050f09",
-      "hours": 0.89
-    },
-    {
-      "sha": "ee69761b90054532e0812ad840116bb95a46ceca",
-      "hours": 0.27
-    },
-    {
-      "sha": "93de08f48ee49938b426305144b9b6f8523a3aff",
-      "hours": 11.17
-    },
     {
       "sha": "77a445dad31b7db714b0235eac54a5e94c1fac00",
       "hours": 0.25
@@ -762,277 +162,187 @@
       "hours": 0.48
     }
   ],
-  "restores": [
-    {
-      "failure_id": 8660984322,
-      "started_at": "2026-12-18T11:01:23Z",
-      "restored_at": "2026-12-18T11:02:03.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8669237446,
-      "started_at": "2026-12-18T16:56:29Z",
-      "restored_at": "2026-12-18T16:57:10.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8682476777,
-      "started_at": "2026-12-19T06:04:19Z",
-      "restored_at": "2026-12-19T06:04:58.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8688169159,
-      "started_at": "2026-12-19T13:54:35Z",
-      "restored_at": "2026-12-19T13:55:15.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8688925369,
-      "started_at": "2026-12-19T14:54:15Z",
-      "restored_at": "2026-12-19T14:54:53.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8689468943,
-      "started_at": "2026-12-19T15:33:17Z",
-      "restored_at": "2026-12-19T15:33:56.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8697554838,
-      "started_at": "2026-12-20T02:19:05Z",
-      "restored_at": "2026-12-20T02:19:44.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8698259447,
-      "started_at": "2026-12-20T03:24:29Z",
-      "restored_at": "2026-12-20T03:25:09.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8702250629,
-      "started_at": "2026-12-20T09:28:42Z",
-      "restored_at": "2026-12-20T09:29:22.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8711795103,
-      "started_at": "2026-12-20T21:33:23Z",
-      "restored_at": "2026-12-20T21:34:04.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8713004020,
-      "started_at": "2026-12-20T23:04:51Z",
-      "restored_at": "2026-12-20T23:05:32.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8713550292,
-      "started_at": "2026-12-20T23:46:20Z",
-      "restored_at": "2026-12-20T23:47:00.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8716344572,
-      "started_at": "2026-12-21T03:10:03Z",
-      "restored_at": "2026-12-21T03:10:42.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8742059215,
-      "started_at": "2026-12-21T23:21:18Z",
-      "restored_at": "2026-12-21T23:22:00.000Z",
-      "hours": 0.012
-    },
-    {
-      "failure_id": 8761564003,
-      "started_at": "2026-12-22T14:44:47Z",
-      "restored_at": "2026-12-22T14:45:27.000Z",
-      "hours": 0.011
-    },
-    {
-      "failure_id": 8874265036,
-      "started_at": "2026-12-27T03:45:33Z",
-      "restored_at": "2026-12-27T03:46:12.000Z",
-      "hours": 0.011
-    }
-  ],
-  "fixes": [
-    {
-      "failure_id": 8651228361,
-      "success_id": 8651361608,
-      "hours": 0.182
-    },
-    {
-      "failure_id": 8659358494,
-      "success_id": 8660497707,
-      "hours": 0.88
-    },
-    {
-      "failure_id": 8660984322,
-      "success_id": 8669014904,
-      "hours": 5.804
-    },
-    {
-      "failure_id": 8669237446,
-      "success_id": 8671864458,
-      "hours": 1.909
-    },
-    {
-      "failure_id": 8682476777,
-      "success_id": 8686649028,
-      "hours": 6.013
-    },
-    {
-      "failure_id": 8688169159,
-      "success_id": 8688859031,
-      "hours": 0.948
-    },
-    {
-      "failure_id": 8688925369,
-      "success_id": 8689392438,
-      "hours": 0.598
-    },
-    {
-      "failure_id": 8689468943,
-      "success_id": 8697249897,
-      "hours": 10.344
-    },
-    {
-      "failure_id": 8697554838,
-      "success_id": 8698192282,
-      "hours": 1.039
-    },
-    {
-      "failure_id": 8698259447,
-      "success_id": 8701906633,
-      "hours": 5.644
-    },
-    {
-      "failure_id": 8702250629,
-      "success_id": 8707923706,
-      "hours": 7.358
-    },
-    {
-      "failure_id": 8711795103,
-      "success_id": 8712632688,
-      "hours": 1.085
-    },
-    {
-      "failure_id": 8713004020,
-      "success_id": 8713487342,
-      "hours": 0.648
-    },
-    {
-      "failure_id": 8713550292,
-      "success_id": 8715259151,
-      "hours": 2.162
-    },
-    {
-      "failure_id": 8716344572,
-      "success_id": 8741936046,
-      "hours": 20.133
-    },
-    {
-      "failure_id": 8742059215,
-      "success_id": 8755257055,
-      "hours": 11.312
-    },
-    {
-      "failure_id": 8761564003,
-      "success_id": 8871445274,
-      "hours": 105.145
-    },
-    {
-      "failure_id": 8874265036,
-      "success_id": 8874689453,
-      "hours": 0.644
-    }
-  ],
-  "excluded": [
-    {
-      "id": 8741610561,
-      "sha": "70c85c66933588e4397ad94a6befd34cdfa99309",
-      "reason": "simulated (qa-attack)"
-    },
-    {
-      "id": 8713298428,
-      "sha": "285f4c31ed32b52fe48b6585429cef2eb41bbbd6",
-      "reason": "simulated (qa-attack)"
-    },
-    {
-      "id": 8704494282,
-      "sha": "9d66b49d906ec21b40a9756243c9c20f172a4e37",
-      "reason": "simulated (qa-attack)"
-    },
-    {
-      "id": 8698031920,
-      "sha": "cf3f7321d33f3d80f4fab84aea838cc1ae98686e",
-      "reason": "simulated (qa-attack)"
-    },
-    {
-      "id": 8689190894,
-      "sha": "1bad28080d6d9743197429dc6e4a7810bb854af8",
-      "reason": "simulated (qa-attack)"
-    },
-    {
-      "id": 8687992987,
-      "sha": "d91e2d5c6c2129e6c27a55262b90d514e03a5460",
-      "reason": "simulated (qa-attack)"
-    },
-    {
-      "id": 8687919239,
-      "sha": "d91e2d5c6c2129e6c27a55262b90d514e03a5460",
-      "reason": "simulated (qa-attack)"
-    },
-    {
-      "id": 8682259287,
-      "sha": "38c1e79ddb9c2992883fc56601ae8fcf0cb6584c",
-      "reason": "simulated (qa-attack)"
-    },
-    {
-      "id": 8682194374,
-      "sha": "38c1e79ddb9c2992883fc56601ae8fcf0cb6584c",
-      "reason": "simulated (qa-attack)"
-    },
-    {
-      "id": 8676562507,
-      "sha": "0fb2abd6234e5553bdd61acdabe9a2ec6b363f9f",
-      "reason": "simulated (qa-attack)"
-    },
-    {
-      "id": 8676470297,
-      "sha": "0fb2abd6234e5553bdd61acdabe9a2ec6b363f9f",
-      "reason": "simulated (qa-attack)"
-    },
-    {
-      "id": 8676342865,
-      "sha": "39a52988f10927f818b9955ecf3ce6b3bedb9ed7",
-      "reason": "simulated (qa-attack)"
-    }
-  ],
+  "restores": [],
+  "fixes": [],
+  "excluded": [],
   "learning": {
-    "records": 69
+    "records": 71
   },
   "source": {
+    "branch": "env/sandbox",
     "artifact": "gates-report-deploy",
-    "verified": 69,
-    "unverified": 0
+    "promotions": 8,
+    "verified": 7,
+    "unverified": 0,
+    "ignored": [
+      {
+        "commit": "facf49028a1704f69e0e446debcfbb9a3dbbb202",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "1ec56f2ef45ba3129b5d9405e922886577f6a011",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "c214a2ea904777bfb3681dad8fdafe6898ecc69a",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "c5325789b3e3612e6f4fa250abb73f33b73b53e0",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "6b96a6a83395bfe2356387db4e8bfa7450fb0404",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "7bd77f0af2c09bbf81fcfdac162abd083c0adc47",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "6f586cb866ca8cc9f7a3cca971b47bf316db2735",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "8fe3d1b933d7eaafa90b06efd7933a36b00f4dcd",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "49dc3ec03341b650bc7d659a022d68326bf9cf62",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "56898ba7c5d3fb8929bd5cb2371c3e39f71f5849",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "655c06f152d5122bd92b49a7b757ba299102bcb5",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "755509f99d0501445eb31d550d2cc7fedd85b1c7",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "d182bd5fded65a460253cbea6419a517893c7b4b",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "526c34df9f25d62013569c2c614b50fa66dc93c8",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "0a724f634ef28f16e24fb8c7645040381ce1c8e9",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "0d20dbe9ed2d50cb142b366b81df3a484d1b238d",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "a2947c1dfa9c8ab45b76a904dea283cf1c2a9595",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "3b5f360b9da45ad2551d63e955cc7e996baef081",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "f9e91b2381360be4ab0e361164f7d9364bd8352f",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "ced06adbaa8b705f0c73139efbf75682f4750d6e",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "6d95431e424cf20e530481de17da9577a22c41c2",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "4e86e59774df7399ec3d09df7ba86b48802776b1",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "85b4918684b3aa4e3cf264305269c4eb3266b592",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "af6f8d2bfcaa7a8c8136fe0f8d5cc45bf699c8e7",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "cd268adb204d419d81cbebfe3c196f6264df725f",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "10cb41f7bbffd714097d95efeb62b40dadd7c213",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "f23b54edce4b79645510330289f3dfd94da6a5dd",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "340bf12e249b91c74bfbfed7ed8aba8ec1f5b1e2",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "2db9eb6869bf2229bbcc576b42715dc4592da7a4",
+        "reason": "assinada pela chave revogada 5FD637A1ABDCB542"
+      },
+      {
+        "commit": "f3609bebcc1b6c5a5c607d6123772989865876eb",
+        "reason": "assinada pela chave revogada 8DEEEB6F97019A48"
+      },
+      {
+        "commit": "b8f62759d230ffe12727327800e9336ec342da4f",
+        "reason": "assinada pela chave revogada 8DEEEB6F97019A48"
+      },
+      {
+        "commit": "993de995248a67cb02d791f91c568f1b97fbf29a",
+        "reason": "assinada pela chave revogada 8DEEEB6F97019A48"
+      },
+      {
+        "commit": "0ab17be48d739bdde865b8711af826da476639f1",
+        "reason": "assinada pela chave revogada 8DEEEB6F97019A48"
+      },
+      {
+        "commit": "b70e8f689d385c68d4be324bd23933c516eee6af",
+        "reason": "assinada pela chave revogada 8DEEEB6F97019A48"
+      },
+      {
+        "commit": "11855f8b4dc6a9a3735ec9cb58f8c6228ca6eb89",
+        "reason": "assinada pela chave revogada 8DEEEB6F97019A48"
+      },
+      {
+        "commit": "5c07e30a98c90fd9b73faef46a7a2d56776a69ed",
+        "reason": "assinada pela chave revogada 8DEEEB6F97019A48"
+      },
+      {
+        "commit": "3ee82875d0e031b05fc8ee16fda6ac6e947ea263",
+        "reason": "assinada pela chave revogada 8DEEEB6F97019A48"
+      }
+    ],
+    "no_outcome": [
+      {
+        "commit": "7082d399a922a70497fc605138fba90ae403a500",
+        "run_id": 52059092701,
+        "reason": "o run terminou em failure sem medir o deploy"
+      }
+    ]
   },
   "pipeline": [
     {
       "workflow": "dora",
-      "total": 33,
-      "success": 33,
+      "total": 34,
+      "success": 34,
       "median_minutes": 0.7
     },
     {
       "workflow": "e2e-cluster",
-      "total": 57,
-      "success": 49,
+      "total": 60,
+      "success": 52,
       "median_minutes": 3.2
     },
     {
@@ -1043,19 +353,19 @@
     },
     {
       "workflow": "perimeter-guard",
-      "total": 24,
-      "success": 15,
+      "total": 27,
+      "success": 18,
       "median_minutes": 0.2
     },
     {
       "workflow": "pr",
-      "total": 62,
-      "success": 42,
+      "total": 64,
+      "success": 44,
       "median_minutes": 0.9
     },
     {
       "workflow": "release",
-      "total": 60,
+      "total": 61,
       "success": 46,
       "median_minutes": 13.2
     }
