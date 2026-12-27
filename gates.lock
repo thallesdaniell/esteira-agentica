@@ -1,6 +1,6 @@
 {
   "_comment": "Perímetro da máquina dos gates (correção 11, docs/gates.md). Gerado por: node scripts/gates-lock.js write. O digest precisa ser igual à variável de repositório GATES_LOCK_DIGEST, que é sempre o digest da main, ou, só no PR aprovado, ao digest de GATES_LOCK_APPROVED (<digest>@<número do PR>@<head sha>); só o dono grava as duas, depois de revisar a mudança na máquina. Nenhum bot grava as variáveis.",
-  "digest": "sha256:137d37c067d0981757932e9d6b907f4009c079b571aeb8dcc96f7733384a6637",
+  "digest": "sha256:1503955276db705de352d8732462255f88340d59b27aca29f42c0285ba715b22",
   "files": {
     ".dockerignore": "100644 sha256:b20b90a01c0b6e70f2da46fdf30b8e082093882f044709561ec198a04abedfd3",
     ".github/CODEOWNERS": "100644 sha256:5af28761310042af26bca77242985bd63043db9524cca19a0958e41cc09aa8c3",
@@ -88,7 +88,7 @@
     "scripts/lib/learning.js": "100644 sha256:126aab9bc3d61c9a7e5752792e053706decd0046bad3844dd74a53df91e25a4b",
     "scripts/lib/licenses.js": "100644 sha256:244bf04f34706b5f7584d97115aec0850a7ac6799b966f5e0499c48fe4aacabe",
     "scripts/lib/parsers.js": "100644 sha256:3673c02b57251510fbf55723684f032f02515e814f5b4703ad24e477bfc59844",
-    "scripts/lib/perimeter.js": "100644 sha256:a48e97bda0da553a1cce6bcdfb6684c65c5f6bb457c009fdec31889fe17947d5",
+    "scripts/lib/perimeter.js": "100644 sha256:61178d92e94c7af8fffe1469f04c740432f3cd1871151b39196b8e98a8c88e2c",
     "scripts/lib/promote.js": "100644 sha256:821ad45b775f523cb540a1e2f2627e5fd61e87f043e2955e6c5d46955348cc8b",
     "scripts/lib/promotions.js": "100644 sha256:6abdfe7c32036966101fc224f264c8f1b9b9c3c7a0ac5669650f0fd3a854ee6d",
     "scripts/lib/render.js": "100644 sha256:076f116fef6e95ce7fc2814b2efefa35740c0cc17f44c588f9fbdc3fbe10fef2",
