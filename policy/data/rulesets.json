@@ -1,6 +1,6 @@
 {
   "rulesets": {
-    "drift_check": "off",
+    "drift_check": "on",
     "pins": {
       "fast-forward-only: dora": {
         "id": 30599591,
