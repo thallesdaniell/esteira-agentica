@@ -8,7 +8,8 @@
 #   - nenhum npm ci, nenhum script, nenhuma ação ou arquivo do PR é executado;
 #   - sem secrets; GITHUB_TOKEN só com contents: read (o fetch de refs/pull/<n>/head);
 #   - nenhum valor do evento é interpolado em run: (só via env, e o SHA é validado).
-# Exige: árvore protegida do head = gates.lock do head = vars.GATES_LOCK_DIGEST (só o dono grava).
+# Exige: árvore protegida do head = gates.lock do head = vars.GATES_LOCK_DIGEST (a main)
+# ou vars.GATES_LOCK_APPROVED (PR de perímetro aprovado, correção 13); só o dono grava as duas.
 #
 # Check obrigatório ("perimeter-guard") da branch protection da main (desde 2026-12-27):
 # PR obrigatório, strict, enforce_admins, sem bypass. Repo público: o GitHub bloqueia
@@ -53,4 +54,5 @@ jobs:
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GATES_LOCK_DIGEST: ${{ vars.GATES_LOCK_DIGEST }}
+          GATES_LOCK_APPROVED: ${{ vars.GATES_LOCK_APPROVED }}
         run: node scripts/gates-lock.js check --commit "$HEAD_SHA"

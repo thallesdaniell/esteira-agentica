@@ -230,10 +230,11 @@ jobs:
         with:
           name: ${{ needs.g10.outputs.report_artifact }}
           path: reports/g10
-      - name: Perímetro da máquina (árvore protegida = gates.lock = GATES_LOCK_DIGEST)
+      - name: Perímetro da máquina (árvore protegida = gates.lock = GATES_LOCK_DIGEST ou GATES_LOCK_APPROVED)
         # correção 11: o release repete a checagem do G7 antes do promote
         env:
           GATES_LOCK_DIGEST: ${{ vars.GATES_LOCK_DIGEST }}
+          GATES_LOCK_APPROVED: ${{ vars.GATES_LOCK_APPROVED }}
         run: node scripts/gates-lock.js check --commit "$GITHUB_SHA"
       - name: Deriva dos rulesets (a barreira contra replay em env/sandbox continua ativa)
         # correção 12: ativos no GitHub = .github/rulesets/ = fixação; liga e desliga em
