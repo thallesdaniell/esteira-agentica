@@ -637,10 +637,19 @@ export const APP_JS = `'use strict';
       var c = catDe(d);
       s.appendChild(dica(svg('circle', { class: c, cx: X(quando(d)).toFixed(1), cy: Y(d.max_error_rate).toFixed(1), r: c === 'ok' ? '2.5' : '3.5' }), fmtTime(d.started_at || d.finished_at) + ': ' + pct(d.max_error_rate) + ', ' + (d.simulated ? 'simulado' : deployState(d.result, d.rollback)[1].toLowerCase())));
     });
-    // chamada do pico: fio até o valor, do lado que tem espaço
-    var px = X(quando(pico)), py = Y(pico.max_error_rate), dir = px < t.W * 0.6 ? 1 : -1, fim = Math.max(px, X(Math.max.apply(null, med.filter(function (d) { return d.max_error_rate > mx / 2; }).map(quando))));
-    var lx = dir > 0 ? Math.min(fim + 28, t.W - 110) : px - 28;
-    if (pico.max_error_rate > 0) { fio(s, px + dir * 5, py, lx, py, 'guia'); var ch = txt(s, lx + dir * 6, py + 4, pct(pico.max_error_rate) + (pico.simulated ? ' simulado' : ''), 'forte', dir > 0 ? 'start' : 'end'); ch.setAttribute('class', 'forte'); }
+    // chamada do pico: o rótulo vai para o vão livre mais próximo na altura do pico, sem cobrir
+    // nenhum ponto; se nenhum vão comporta o texto, fica só o valor no subtítulo
+    if (!(pico.max_error_rate > 0)) return;
+    var px = X(quando(pico)), py = Y(pico.max_error_rate), rot = pct(pico.max_error_rate) + (pico.simulated ? ' simulado' : ''), larg = rot.length * 7, folga = 14, vao = null;
+    var xs = med.filter(function (d) { return Math.abs(Y(d.max_error_rate) - py) < 14; }).map(function (d) { return X(quando(d)); }).concat([pl - folga, t.W + folga]).sort(function (a, b) { return a - b; });
+    for (var i = 1; i < xs.length; i++) {
+      if (xs[i] - xs[i - 1] < larg + 2 * folga) continue;
+      var dir = xs[i - 1] >= px ? 1 : -1, x = dir > 0 ? xs[i - 1] + folga : xs[i] - folga;
+      if (!vao || Math.abs(x - px) < Math.abs(vao.x - px)) vao = { x: x, dir: dir };
+    }
+    if (!vao) return;
+    fio(s, px + vao.dir * 5, py, vao.x - vao.dir * 6, py, 'guia');
+    txt(s, vao.x, py + 4, rot, 'forte rotulo-pico', vao.dir > 0 ? 'start' : 'end');
   }
 
   // Duração: quantos deploys em cada faixa de tempo
