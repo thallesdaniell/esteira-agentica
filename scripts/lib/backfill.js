@@ -191,9 +191,25 @@ async function deployEventsFromHistory({ deployments = [], learningDeploys = [],
   return out;
 }
 
-/** GitHub Deployment da API (com statuses) -> formato de docs/dora.json "events". */
-function normalizeApiDeployment(d, outcome) {
-  const o = outcome(d) || {};
+function stamp(description, key) {
+  const m = new RegExp(`${key}=(\\S+)`).exec(description || '');
+  return m ? iso(m[1]) : null;
+}
+
+/** Desfecho de um GitHub Deployment: último status terminal; null = sem desfecho. */
+function apiOutcome(d) {
+  const last = (d.statuses || [])
+    .filter((s) => ['success', 'failure', 'error'].includes(s.state))
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+    .at(-1);
+  if (!last) return null;
+  const ok = last.state === 'success';
+  return { state: ok ? 'success' : 'failure', rollback: !ok && /rollback/i.test(last.description || ''), at: last.created_at, started_at: d.created_at, aborted_at: stamp(last.description, 'aborted_at'), restored_at: stamp(last.description, 'restored_at') };
+}
+
+/** GitHub Deployment da API (com statuses) -> formato de deployEventsFromHistory. */
+function normalizeApiDeployment(d) {
+  const o = apiOutcome(d) || {};
   return {
     id: d.id,
     sha: (d.payload && d.payload.source_sha) || d.sha,

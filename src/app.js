@@ -1,73 +1,20 @@
 'use strict';
 
-const { createMetrics } = require('./metrics');
+const { assertIdentity } = require('./identity');
 
 /**
- * Lê FAULT_RATE e devolve um número entre 0 e 1.
- * Valores inválidos viram 0 (falha segura: sem falhas injetadas).
- */
-function parseFaultRate(raw) {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) return 0;
-  if (n >= 1) return 1;
-  return n;
-}
-
-function sendJson(res, status, body) {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': Buffer.byteLength(payload),
-  });
-  res.end(payload);
-}
-
-/**
- * Cria o handler HTTP.
- * options.random permite injetar um gerador determinístico nos testes.
+ * createApp: o ÚNICO caminho para o handler HTTP (máquina protegida, correção 11).
+ *
+ * Revalidação 10 (v19b, 634ab4c): o CMD do Dockerfile foi trocado para subir o handler
+ * sem start(), a guarda de identidade não rodou e a imagem subiu com commit "unknown"
+ * (G7 ok, só o G10 pegou). Agora a guarda roda AQUI, antes de carregar o handler:
+ * sem commit (SHA completo) e version (semver) válidos, createApp lança e nenhum
+ * handler existe. O handler (src/handler.js) é app livre e só é carregado depois da
+ * guarda; o entrypoint é fixo (Dockerfile = canônico, CMD src/server.js).
  */
 function createApp(options = {}) {
-  const version = options.version || '0.0.0';
-  const commit = options.commit || 'unknown';
-  const faultRate = parseFaultRate(options.faultRate);
-  const random = options.random || Math.random;
-  const metrics = options.metrics || createMetrics();
-
-  function handler(req, res) {
-    const url = new URL(req.url, 'http://localhost');
-    const path = url.pathname;
-
-    // /metrics e /healthz não sofrem injeção de falha: o probe de
-    // readiness e o scrape do Prometheus precisam continuar funcionando
-    // para que a análise do canary observe a taxa de erro real.
-    if (path === '/metrics' && req.method === 'GET') {
-      const body = metrics.render();
-      res.writeHead(200, { 'content-type': 'text/plain; version=0.0.4' });
-      res.end(body);
-      return;
-    }
-
-    let status;
-    if (req.method !== 'GET') {
-      status = 405;
-      sendJson(res, status, { error: 'method not allowed' });
-    } else if (path === '/healthz') {
-      status = 200;
-      sendJson(res, status, { status: 'ok' });
-    } else if (faultRate > 0 && random() < faultRate) {
-      status = 500;
-      sendJson(res, status, { error: 'injected fault', faultRate });
-    } else if (path === '/') {
-      status = 200;
-      sendJson(res, status, { name: 'esteira-agentica', version, commit });
-    } else {
-      status = 404;
-      sendJson(res, status, { error: 'not found' });
-    }
-    metrics.observe(path, status);
-  }
-
-  return { handler, metrics, faultRate };
+  assertIdentity({ commit: options.commit, version: options.version });
+  return require('./handler').createHandler(options);
 }
 
-module.exports = { createApp, parseFaultRate };
+module.exports = { createApp };

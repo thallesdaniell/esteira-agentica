@@ -3,9 +3,40 @@
 # CODEOWNERS como regra obrigatória (exige branch protection, indisponível).
 # O arquivo continua útil: o dono é sugerido/solicitado como revisor
 # automaticamente e a regra fica pronta para quando o plano permitir.
+#
+# Risco residual (docs/gates.md): quem tem escrita pode mudar a política e o
+# arquivo canônico no MESMO PR. O G7 compara os manifests com os dados do
+# próprio commit, então isso só é bloqueado com CODEOWNERS obrigatório nestes
+# caminhos + branch protection. Na empresa: review obrigatório do dono aqui.
 /deploy/   @thallesdaniell
 /.github/  @thallesdaniell
 /policy/   @thallesdaniell
 /argocd/   @thallesdaniell
+# valores canônicos do G9 e de argocd/ (critério do G9 e confiança do Argo CD)
+/policy/data/                    @thallesdaniell
+/deploy/analysis-template.yaml   @thallesdaniell
+/deploy/rollout.yaml             @thallesdaniell
 /scripts/promote.sh   @thallesdaniell
 /scripts/bootstrap.sh @thallesdaniell
+/scripts/check-argocd.sh @thallesdaniell
+/scripts/e2e.sh       @thallesdaniell
+/scripts/gates-catalog.js @thallesdaniell
+/scripts/lib/g9-canonical.js @thallesdaniell
+/docs/gates.md        @thallesdaniell
+# terceira correção (PR #15): values dos charts (G7 cluster/) e o G10
+/cluster/              @thallesdaniell
+/scripts/g10.sh        @thallesdaniell
+/scripts/lib/g10.js    @thallesdaniell
+/policy/strict.rego    @thallesdaniell
+# quinta correção (revalidação 4): medidor EXTERNO do G9. A fonte da imagem do
+# loadgen, o script que fixa o digest, a leitura estrita do YAML do G7 e o resumo
+# loadgen x app. Um commit só do app (src/) não toca nada disto.
+/loadgen/                  @thallesdaniell
+/scripts/loadgen-pin.js    @thallesdaniell
+/scripts/lib/yaml-strict.js @thallesdaniell
+/scripts/lib/analysis.js   @thallesdaniell
+/scripts/g10.js            @thallesdaniell
+/scripts/lib/promote.js    @thallesdaniell
+/scripts/promote.js        @thallesdaniell
+/scripts/render.js         @thallesdaniell
+/scripts/lib/render.js     @thallesdaniell

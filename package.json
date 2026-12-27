@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test \"test/**/*.test.js\"",
-    "coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**/*.js\" --test-coverage-include=\"scripts/lib/**/*.js\" \"test/**/*.test.js\"",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**/*.js\" --test-coverage-include=\"scripts/lib/**/*.js\" --test-coverage-include=\"loadgen/**/*.js\" \"test/**/*.test.js\"",
     "lint": "eslint .",
     "gates": "node scripts/gate.js run-all --stage local"
   },

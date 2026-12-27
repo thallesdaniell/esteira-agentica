@@ -18,10 +18,13 @@ on:
         type: string
         default: ''
       learning:
-        description: gravar os eventos dos gates aqui (o release grava no job events, com o deploy_commit)
+        description: gravar no learning-data e na base de eventos aqui (o release grava no fim, jobs learning e events, com o deploy_commit)
         type: boolean
         default: true
     outputs:
+      report_artifact:
+        description: nome do artifact de evidência DESTA tentativa (gates-report-<stage>-a<run_attempt>)
+        value: ${{ jobs.gates.outputs.report_artifact }}
       evidence_url:
         description: URL do artifact gates-report (evidence_url dos eventos)
         value: ${{ jobs.gates.outputs.evidence_url }}
@@ -32,6 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
+      report_artifact: ${{ steps.report.outputs.name }}
       evidence_url: ${{ steps.evidence.outputs.artifact-url }}
     env:
       GATE_STAGE: ${{ inputs.stage }}
@@ -39,6 +43,9 @@ jobs:
       GATE_COMMIT: ${{ inputs.head_sha || github.sha }}
       GATE_JOB_NAME: G1-G7
       GITHUB_TOKEN: ${{ github.token }}
+      # correção 11: âncora do perímetro da máquina (só o dono grava; nenhum bot)
+      GATES_LOCK_DIGEST: ${{ vars.GATES_LOCK_DIGEST }}
+      GATES_LOCK_APPROVED: ${{ vars.GATES_LOCK_APPROVED }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -71,14 +78,26 @@ jobs:
         if: always() && inputs.pr != ''
         continue-on-error: true
         run: node scripts/gate.js comment
+      # nome único por tentativa (run_attempt): num "re-run failed jobs" a tentativa
+      # anterior deixa o seu artifact no run; com o mesmo nome o promote baixava o
+      # relatório reprovado da tentativa 1 (release 51967336186). Quem consome lê o
+      # nome pelo output report_artifact, nunca um nome fixo.
+      - name: Nome do artifact desta tentativa
+        id: report
+        if: always()
+        run: echo "name=gates-report-${GATE_STAGE}-a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - name: Publicar evidência (artifact)
         id: evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: gates-report-${{ inputs.stage }}
+          name: ${{ steps.report.outputs.name }}
           path: gates-report/
           retention-days: 30
+      - name: Dados de aprendizado (branch learning-data)
+        if: always() && inputs.learning
+        continue-on-error: true
+        run: node scripts/learning-append.js gates
       # Base de eventos (docs/events.md): um pipeline.gate.finished por gate. Nunca
       # decide nada: se a base falhar, vira NDJSON (artifact abaixo) e o job events reenvia.
       - name: Base de eventos (gates)

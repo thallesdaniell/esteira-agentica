@@ -191,7 +191,7 @@ const SHA_RE = /^[0-9a-f]{7,40}$/;
 const isTrue = (v) => v === true || v === 'true' || v === '1';
 
 /**
- * Converte o corpo enviado pelo template de webhook (cluster/rollouts-notifications.yaml)
+ * Converte o corpo enviado pelo template de webhook (events/config/rollouts-notifications.yaml, não aplicado; ver docs/events.md)
  * em eventos. Devolve [] quando o gatilho não corresponde a um fato registrado
  * (ex.: passo concluído que não é de análise, ou cluster sem deployId no contexto).
  * Gera só os fatos que o runner também grava, com o mesmo corpo:

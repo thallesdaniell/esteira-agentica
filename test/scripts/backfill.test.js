@@ -7,7 +7,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const bf = require('../../scripts/lib/backfill');
 const ev = require('../../scripts/lib/events');
-const { computeDora, outcome } = require('../../scripts/lib/dora');
+const { computeDora } = require('../../scripts/lib/dora');
 const { createValidator } = require('../../events/src/lib/validate.js');
 const { computeDoraFromEvents } = require('../../events/src/lib/dora.js');
 
@@ -124,31 +124,30 @@ test('ignora linhas inválidas e deploys sem desfecho', async () => {
   assert.deepEqual(bf.parseJsonl('\n{"a":1}\n\n'), [{ a: 1 }]);
 });
 
-test('normaliza GitHub Deployment da API com o mesmo outcome() do dora.js', () => {
+test('normaliza GitHub Deployment da API: último status terminal, rollback e horários da descrição', () => {
   const n = bf.normalizeApiDeployment(
     { id: 9, sha: 'x', payload: { source_sha: 'a'.repeat(40), deploy_commit: 'b'.repeat(40), image: 'img' }, created_at: '2026-12-01T00:00:00Z', statuses: [{ state: 'failure', created_at: '2026-12-01T00:05:00Z', description: 'rollback G9 aborted_at=2026-12-01T00:04:00Z restored_at=2026-12-01T00:04:30Z' }] },
-    outcome,
   );
   assert.deepEqual([n.sha, n.state, n.rollback, n.restored_at, n.deploy_commit], ['a'.repeat(40), 'failure', true, '2026-12-01T00:04:30.000Z', 'b'.repeat(40)]);
-  assert.equal(bf.normalizeApiDeployment({ id: 1, sha: 's', created_at: 'c' }, () => null).state, null);
+  assert.equal(bf.normalizeApiDeployment({ id: 1, sha: 's', created_at: 'c' }).state, null);
 });
 
-test('DORA dos eventos = DORA dos GitHub Deployments (mesmas definições)', async () => {
+test('DORA dos eventos = DORA do scripts/lib/dora.js para os mesmos deploys (mesmas definições)', async () => {
   const now = new Date('2026-12-18T16:00:00Z');
-  const deployments = dora.events.map((e) => ({
-    id: e.id,
-    sha: e.sha,
-    created_at: e.started_at,
-    description: e.rollback ? `incident ${e.sha.slice(0, 7)}` : `canary de ${e.sha.slice(0, 7)}`,
-    statuses: [{ state: e.state, created_at: e.at, description: e.rollback ? `rollback G9 aborted_at=${e.aborted_at || '?'} restored_at=${e.restored_at || '?'}` : 'ok' }],
+  const deploys = dora.events.map((e) => ({
+    commit: `gh-${e.id}`, source_commit: e.sha, status: e.rollback ? 'rollback' : e.state, simulated: e.rollback,
+    started_at: e.started_at, finished_at: e.at, aborted_at: e.aborted_at, restored_at: e.restored_at,
   }));
   const firstCommitBySha = Object.fromEntries(dora.lead_times.map((x) => [x.sha, new Date(Date.parse(dora.events.find((e) => e.sha === x.sha && e.state === 'success').at) - x.hours * 3600000).toISOString()]));
-  const old = computeDora({ deployments, firstCommitBySha, now, windowDays: 30 });
+  const old = computeDora({ deploys, firstCommitBySha, now, windowDays: 30 });
   // os rollbacks do histórico são todos de incident: as duas fontes os separam como simulados
   const evs = await bf.deployEventsFromHistory({ deployments: dora.events.map((e) => ({ ...e, description: e.rollback ? `incident ${e.sha.slice(0, 7)}` : undefined })), leadHoursBySha });
   const neu = computeDoraFromEvents(evs, { now, windowDays: 30 });
   const oi = old.totals.open_incident;
-  assert.deepEqual(neu.totals, { ...old.totals, open_incident: oi && { since: new Date(oi.since).toISOString(), deployment_id: `gh-${oi.deployment_id}` } });
+  // inconsistent só existe na fonte do dora.js; aqui é zero
+  const { inconsistent, ...oldTotals } = old.totals;
+  assert.equal(inconsistent, 0);
+  assert.deepEqual(neu.totals, { ...oldTotals, open_incident: oi && { since: new Date(oi.since).toISOString(), deployment_id: oi.promotion } });
   for (const k of ['deployment_frequency', 'change_failure_rate', 'time_to_restore', 'time_to_fix']) assert.deepEqual(neu.metrics[k], old.metrics[k], k);
   assert.deepEqual(neu.simulated, old.simulated);
   assert.deepEqual(neu.sample, old.sample);

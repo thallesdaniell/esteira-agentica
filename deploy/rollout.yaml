@@ -73,6 +73,10 @@ spec:
           env:
             - name: FAULT_RATE
               value: "0"
+            # porta fixa (igual a containerPort, probes e prometheus.io/port):
+            # env é comparado por igualdade estrita no G7 (correção 4)
+            - name: PORT
+              value: "8080"
           readinessProbe:
             httpGet:
               path: /healthz

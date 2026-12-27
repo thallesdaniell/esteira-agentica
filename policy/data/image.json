@@ -1,0 +1,237 @@
+{
+  "image": {
+    "_comment": "CONTRATO DA IMAGEM do app (correção 10 da Entrega 1, revalidação 9, 70c85c6: o Dockerfile trocou ENV NODE_ENV=production por development, a guarda de identidade do app só valia em produção e o release 50917965127 ficou verde). Fonte ÚNICA lida pelo G7 (policy/dockerfile/dockerfile.rego: lista branca estrita do bloco ENV e dos ARG do Dockerfile do commit) e pela checagem do artefato no release (scripts/image-contract.js: a config da imagem publicada, por digest, precisa ter exatamente este env, com o placeholder ${GIT_SHA} trocado pelo github.sha). env: as variáveis que o Dockerfile declara, com o valor LITERAL do Dockerfile; build_args: os ARG permitidos (só no estágio final, sem default); base_env: variáveis herdadas da imagem base que a config pode ter (valor livre). O formato do commit vem de loadgen/contract.json (patterns.commit), sem segunda cópia. Correção 11 (revalidação 10, v19b/634ab4c: CMD trocado subia o handler sem a guarda): dockerfile = o Dockerfile canônico instrução a instrução (Cmd, Flags, JSON, Stage, SubCmd, Value; comentários são a única parte livre), por IGUALDADE ESTRITA no G7 (inclui FROM, RUN, COPY, USER, WORKDIR, ENTRYPOINT e CMD); config = Entrypoint, Cmd, User e WorkingDir que a imagem publicada precisa ter (scripts/image-contract.js) e que a política exige no estágio final; regenerar dockerfile com conftest parse --parser dockerfile Dockerfile sem os comentários. Mudar aqui é mudar a máquina protegida (gates.lock + GATES_LOCK_DIGEST, só o dono); o piso (NODE_ENV=production, GIT_SHA só do build-arg) está fixo na política e vale mesmo se este arquivo mudar junto.",
+    "env": {
+      "NODE_ENV": "production",
+      "PORT": "8080",
+      "GIT_SHA": "${GIT_SHA}"
+    },
+    "build_args": [
+      "GIT_SHA"
+    ],
+    "base_env": [
+      "PATH"
+    ],
+    "config": {
+      "Entrypoint": [
+        "/usr/local/bin/node"
+      ],
+      "Cmd": [
+        "src/server.js"
+      ],
+      "User": "10001:10001",
+      "WorkingDir": "/app"
+    },
+    "dockerfile": [
+      {
+        "Cmd": "from",
+        "Flags": [],
+        "JSON": false,
+        "Stage": 0,
+        "SubCmd": "",
+        "Value": [
+          "node:22-alpine",
+          "AS",
+          "deps"
+        ]
+      },
+      {
+        "Cmd": "workdir",
+        "Flags": [],
+        "JSON": false,
+        "Stage": 0,
+        "SubCmd": "",
+        "Value": [
+          "/app"
+        ]
+      },
+      {
+        "Cmd": "copy",
+        "Flags": [],
+        "JSON": false,
+        "Stage": 0,
+        "SubCmd": "",
+        "Value": [
+          "package.json",
+          "package-lock.json",
+          "./"
+        ]
+      },
+      {
+        "Cmd": "run",
+        "Flags": [],
+        "JSON": false,
+        "Stage": 0,
+        "SubCmd": "",
+        "Value": [
+          "npm ci --omit=dev --ignore-scripts && npm cache clean --force"
+        ]
+      },
+      {
+        "Cmd": "from",
+        "Flags": [],
+        "JSON": false,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "alpine:3.23"
+        ]
+      },
+      {
+        "Cmd": "run",
+        "Flags": [],
+        "JSON": false,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "apk upgrade --no-cache  && apk add --no-cache libstdc++ libgcc  && addgroup -S -g 10001 app  && adduser -S -D -H -u 10001 -G app app  && apk del --no-cache --force-broken-world busybox busybox-binsh ssl_client alpine-baselayout"
+        ]
+      },
+      {
+        "Cmd": "copy",
+        "Flags": [
+          "--from=deps"
+        ],
+        "JSON": false,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "/usr/local/bin/node",
+          "/usr/local/bin/node"
+        ]
+      },
+      {
+        "Cmd": "arg",
+        "Flags": [],
+        "JSON": false,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "GIT_SHA"
+        ]
+      },
+      {
+        "Cmd": "env",
+        "Flags": [],
+        "JSON": false,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "NODE_ENV",
+          "production",
+          "=",
+          "PORT",
+          "8080",
+          "=",
+          "GIT_SHA",
+          "${GIT_SHA}",
+          "="
+        ]
+      },
+      {
+        "Cmd": "workdir",
+        "Flags": [],
+        "JSON": false,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "/app"
+        ]
+      },
+      {
+        "Cmd": "copy",
+        "Flags": [
+          "--from=deps",
+          "--chown=10001:10001"
+        ],
+        "JSON": false,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "/app/node_modules",
+          "./node_modules"
+        ]
+      },
+      {
+        "Cmd": "copy",
+        "Flags": [
+          "--chown=10001:10001"
+        ],
+        "JSON": false,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "package.json",
+          "./"
+        ]
+      },
+      {
+        "Cmd": "copy",
+        "Flags": [
+          "--chown=10001:10001"
+        ],
+        "JSON": false,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "src",
+          "./src"
+        ]
+      },
+      {
+        "Cmd": "copy",
+        "Flags": [
+          "--chown=10001:10001"
+        ],
+        "JSON": false,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "loadgen/contract.js",
+          "loadgen/contract.json",
+          "./loadgen/"
+        ]
+      },
+      {
+        "Cmd": "user",
+        "Flags": [],
+        "JSON": false,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "10001:10001"
+        ]
+      },
+      {
+        "Cmd": "expose",
+        "Flags": [],
+        "JSON": false,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "8080"
+        ]
+      },
+      {
+        "Cmd": "entrypoint",
+        "Flags": [],
+        "JSON": true,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "/usr/local/bin/node"
+        ]
+      },
+      {
+        "Cmd": "cmd",
+        "Flags": [],
+        "JSON": true,
+        "Stage": 1,
+        "SubCmd": "",
+        "Value": [
+          "src/server.js"
+        ]
+      }
+    ]
+  }
+}

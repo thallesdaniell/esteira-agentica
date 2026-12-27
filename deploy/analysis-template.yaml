@@ -1,6 +1,18 @@
 # G9: análise determinística do canary. Falha (=> abort + rollback) se:
-#  - a taxa de erro 5xx dos pods canary passar de 5%, ou
+#  - a taxa de erro do canary VISTA PELO CLIENTE (loadgen, alvo "canary" =
+#    service web-canary do Rollout, rota /) passar de 5%;
+#  - o erro informado pelo app (http_errors_total/http_requests_total dos pods
+#    do canary, rota /) divergir do erro visto pelo loadgen além da tolerância
+#    max(5 p.p., 25% do erro do loadgen) (conferência cruzada: instrumentação do
+#    app quebrada ou adulterada reprova);
 #  - GET /healthz no serviço canary não responder {"status":"ok"}.
+# Princípio (correção 5): o sistema sob teste não produz a evidência que o aprova.
+# Integridade das séries (correção 6, revalidação 5, 1bad280): as consultas filtram
+# SÓ por rótulos que o Prometheus escreve a partir da descoberta (job, namespace,
+# pod; cluster/values-prometheus.yaml com honor_labels: false), nunca por rótulo
+# que o pod possa publicar (app, rollouts_pod_template_hash). Loadgen: job
+# "loadgen" + pod loadgen-*; app: job "kubernetes-pods" + pods do canary
+# (web-<canary-hash>-*). Série loadgen_* publicada pelo app é descartada no scrape.
 apiVersion: argoproj.io/v1alpha1
 kind: AnalysisTemplate
 metadata:
@@ -19,12 +31,44 @@ spec:
       provider:
         prometheus:
           address: http://prometheus-server.monitoring.svc.cluster.local
-          # Sem nenhum 5xx a série de erros não existe: "or vector(0)" vira 0.
-          # Sem tráfego no canary o denominador é vazio => medição Error (não passa).
+          # Contagem do CLIENTE (loadgen), alvo canary, rota /. Sem nenhuma falha a
+          # série de erros vale 0; sem tráfego o denominador é vazio => Error (não passa).
           query: |
-            (sum(rate(http_errors_total{namespace="sandbox",app="web",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s])) or vector(0))
+            ((sum(rate(loadgen_errors_total{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}[30s])) or vector(0))
             /
-            sum(rate(http_requests_total{namespace="sandbox",app="web",rollouts_pod_template_hash="{{args.canary-hash}}"}[30s]))
+            sum(rate(loadgen_requests_total{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}[30s])))
+    - name: app-divergence
+      interval: 10s
+      count: 3
+      initialDelay: 20s
+      failureLimit: 0
+      consecutiveErrorLimit: 3
+      successCondition: result[0] >= -1 && result[0] <= 1
+      provider:
+        prometheus:
+          address: http://prometheus-server.monitoring.svc.cluster.local
+          # (erro informado pelo app nos pods do canary, rota / MENOS erro visto pelo
+          # loadgen, alvo canary, rota /), em unidades da tolerância
+          # max(0.05, 0.25 x erro do loadgen): fora de [-1, 1] reprova. Sem as
+          # séries do app o denominador da taxa do app é vazio => Error (não passa).
+          query: |
+            (
+              ((sum(rate(http_errors_total{job="kubernetes-pods",namespace="sandbox",pod=~"web-{{args.canary-hash}}-[a-z0-9]+",route="/"}[30s])) or vector(0))
+              /
+              sum(rate(http_requests_total{job="kubernetes-pods",namespace="sandbox",pod=~"web-{{args.canary-hash}}-[a-z0-9]+",route="/"}[30s])))
+              -
+              ((sum(rate(loadgen_errors_total{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}[30s])) or vector(0))
+              /
+              sum(rate(loadgen_requests_total{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}[30s])))
+            )
+            /
+            clamp_min(
+              0.25 *
+              ((sum(rate(loadgen_errors_total{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}[30s])) or vector(0))
+              /
+              sum(rate(loadgen_requests_total{job="loadgen",namespace="sandbox",pod=~"loadgen-[a-z0-9]+-[a-z0-9]+",target="canary",route="/"}[30s]))),
+              0.05
+            )
     - name: healthz
       interval: 10s
       count: 3

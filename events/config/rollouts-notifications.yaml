@@ -1,3 +1,8 @@
+# NÃO APLICADO. Template do Argo Rollouts notifications guardado para quando o dono
+# aprovar a entrada em cluster/ (correção 11: cluster/ só com os arquivos de
+# policy/data/g9.json tree_whitelist e igual a policy/data/cluster.json). Até lá
+# o canary chega só pelo runner (scripts/e2e.sh). Ver docs/events.md, Duas fontes do canary.
+#
 # Argo Rollouts notifications -> base de eventos (POST /hooks/argo-rollouts do
 # Worker, docs/events.md). Aplicado pelo scripts/bootstrap.sh SÓ quando
 # EVENTS_URL e EVENTS_TOKEN existem no ambiente; o token vira o Secret

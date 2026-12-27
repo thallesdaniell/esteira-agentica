@@ -5,20 +5,27 @@ on:
     - cron: '17 9 * * *' # diário, 06:17 BRT
   workflow_dispatch:
 
-permissions:
-  contents: write      # commit de docs/dora.md e docs/dora.json
-  deployments: read
-  actions: read
-  pull-requests: read
+# Nada por padrão; a permissão de escrita fica só no job dora.
+permissions: {}
 
 concurrency:
   group: dora
   cancel-in-progress: true
 
+# Publica docs/dora.md e docs/dora.json SÓ no branch "dora" (órfão na primeira
+# execução, mesmo padrão do learning-data). Nunca dá push na main: a main é
+# protegida (PR obrigatório, sem bypass) e esses arquivos não existem nela.
 jobs:
   dora:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: write      # push só no branch dora
+      actions: read
+      deployments: read    # só a lista dos failure fora da conta (correção 15)
+      pull-requests: read
+    env:
+      DORA_BRANCH: dora
     steps:
       - uses: actions/checkout@v7
         with:
@@ -30,22 +37,40 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          node scripts/dora.js --window 30 --out docs
-          cat docs/dora.md >> "$GITHUB_STEP_SUMMARY"
+          # fonte (correções 14 e 15): promoções assinadas de env/sandbox + passos do job deploy e artefato
+          # gates-report-deploy do run que cada uma cita; a API de Deployments é só exibição. O learning-data é cache conferido contra ela
+          git fetch --quiet origin +refs/heads/env/sandbox:refs/remotes/origin/env/sandbox +refs/heads/learning-data:refs/remotes/origin/learning-data
+          node scripts/dora.js --window 30 --out "$RUNNER_TEMP/dora" --env-ref origin/env/sandbox --learning-ref origin/learning-data
+          cat "$RUNNER_TEMP/dora/dora.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           name: dora
-          path: docs/dora.*
-      - name: Commitar relatório (só docs/dora.*)
+          path: ${{ runner.temp }}/dora/dora.*
+      - name: Publicar no branch dora (nunca na main)
         run: |
-          git config user.name "esteira-bot"
-          git config user.email "esteira-bot@users.noreply.github.com"
-          git add docs/dora.md docs/dora.json
-          if git diff --cached --quiet; then echo "sem mudanças"; exit 0; fi
-          git commit --quiet -m "docs: atualiza métricas DORA (run ${GITHUB_RUN_ID})"
+          W="$RUNNER_TEMP/dora-branch"
+          git config --global user.name "esteira-bot"
+          git config --global user.email "esteira-bot@users.noreply.github.com"
+          git worktree add --quiet --detach "$W"
+          cd "$W"
           for attempt in 1 2 3 4 5; do
-            git push --quiet origin HEAD:main && exit 0
-            git pull --quiet --rebase origin main
+            if git fetch --quiet origin "+refs/heads/$DORA_BRANCH:refs/remotes/origin/$DORA_BRANCH"; then
+              git checkout --quiet --detach "origin/$DORA_BRANCH"
+            else
+              # primeiro uso: branch órfão só com o relatório
+              git checkout --quiet --orphan "dora-tmp-$attempt"
+              git rm -r -f --quiet . || true
+              git clean -fdxq
+            fi
+            mkdir -p docs
+            cp "$RUNNER_TEMP/dora/dora.md" "$RUNNER_TEMP/dora/dora.json" docs/
+            printf '%s\n' "# dora" "" \
+              "Métricas DORA do sandbox, escritas pelo workflow dora.yml (scripts/dora.js da main)." \
+              "Relatório: docs/dora.md e docs/dora.json. Não edite à mão." > README.md
+            git add -A
+            if git diff --cached --quiet; then echo "sem mudanças"; exit 0; fi
+            git commit --quiet -m "dora: atualiza métricas DORA (run ${GITHUB_RUN_ID})"
+            git push --quiet origin "HEAD:refs/heads/$DORA_BRANCH" && exit 0
             sleep $((attempt * 2))
           done
           exit 1

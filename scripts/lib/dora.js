@@ -4,12 +4,13 @@
  * Cálculo das quatro métricas DORA a partir de dados já coletados
  * (puro: sem rede, testado com dados fixos em test/scripts/dora.test.js).
  *
- * deployments: [{ id, sha, created_at, statuses: [{ state, created_at, description }] }]
- * firstCommitBySha: { [sha]: ISO date do primeiro commit do PR que gerou o deploy }
+ * deploys: um por promoção assinada (lib/dora-source.js readSource):
+ *   [{ commit, source_commit, run_id, status: success|rollback|failure|null, started_at,
+ *      finished_at, aborted_at, restored_at, inconsistent?, simulated?, failures, infra, passed }]
+ * firstCommitBySha: { [source_commit]: ISO date do primeiro commit do PR que gerou o deploy }
  *
- * O e2e registra no status final de um rollback "aborted_at=<ISO> restored_at=<ISO>":
- * os horários do Argo Rollouts (abort da análise e fim do rollback, ver
- * scripts/lib/rollback.js). restored_at alimenta o tempo de restauração (DORA).
+ * aborted_at/restored_at são os horários do Argo Rollouts (abort da análise e fim do
+ * rollback, ver scripts/lib/rollback.js). restored_at alimenta o tempo de restauração (DORA).
  */
 
 const HOUR = 3600 * 1000;
@@ -17,35 +18,61 @@ const DAY = 24 * HOUR;
 const shared = require('../../events/src/lib/dora.js');
 const { SMALL_SAMPLE } = shared;
 
-/** Deploy de falha injetada (e2e incident: descrição "incident <sha>"; ou payload.simulated). */
-function isSimulatedDeployment(d) {
-  return Boolean((d.payload && d.payload.simulated === true) || /^incident\b/i.test(d.description || ''));
-}
-
-function stamp(description, key) {
-  const m = new RegExp(`${key}=(\\S+)`).exec(description || '');
-  return m && Number.isFinite(Date.parse(m[1])) ? new Date(Date.parse(m[1])).toISOString() : null;
-}
-
-/** Desfecho final de um deploy: último status terminal (success/failure/error). */
-function outcome(deployment) {
-  const terminal = (deployment.statuses || [])
-    .filter((s) => ['success', 'failure', 'error'].includes(s.state))
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-  if (terminal.length === 0) return null;
-  const last = terminal[terminal.length - 1];
-  const rollback = /rollback/i.test(last.description || '');
+/** Desfecho de um deploy para o cálculo; null = sem desfecho medido (fora da conta). */
+function outcome(deploy) {
+  if (!deploy.status) return null;
+  // inconsistente (medição da fonte, lib/dora-source.js: G9 "passou" com a medição acima do limite): conta como falha
+  const inconsistent = deploy.inconsistent === true;
   return {
-    id: deployment.id,
-    sha: deployment.sha,
-    state: last.state === 'success' ? 'success' : 'failure',
-    rollback: last.state !== 'success' && rollback,
-    at: last.created_at,
-    started_at: deployment.created_at,
-    aborted_at: stamp(last.description, 'aborted_at'),
-    restored_at: stamp(last.description, 'restored_at'),
-    simulated: isSimulatedDeployment(deployment),
+    id: deploy.commit,
+    sha: deploy.source_commit,
+    run_id: deploy.run_id,
+    deployment_id: deploy.deployment_id ?? null,
+    state: deploy.status === 'success' && !inconsistent ? 'success' : 'failure',
+    inconsistent,
+    rollback: deploy.status === 'rollback',
+    failures: deploy.failures || [],
+    at: deploy.finished_at,
+    started_at: deploy.started_at,
+    aborted_at: deploy.aborted_at || null,
+    restored_at: deploy.restored_at || null,
+    simulated: deploy.simulated === true,
   };
+}
+
+/**
+ * Tira do cálculo as promoções marcadas como teste (ex.: ataque do QA) e as devolve em
+ * `excluded`. marks: Map deployment_id -> { run_id, source_commit, note } (lib/dora-source.js
+ * parseMarks); casa pelo run e pelo código que a promoção assinada cita.
+ */
+function applySimulated(deploys, marks) {
+  const markOf = (d) => [...marks.values()].find((m) => m.run_id === d.run_id && m.source_commit === d.source_commit);
+  const excluded = deploys.filter(markOf).map((d) => ({ id: d.commit, sha: d.source_commit, reason: `simulated (${markOf(d).note})` }));
+  return { deploys: deploys.filter((d) => !markOf(d)), excluded };
+}
+
+const RESULT = { success: 'sucesso', failure: 'falha de mudança', none: 'fora da conta' };
+
+/** Cada promoção com o desfecho e o porquê (run, tentativa e passo). */
+function classification(deploys) {
+  return deploys.map((d) => {
+    const o = outcome(d);
+    const result = o ? o.state : 'none';
+    const p = d.passed;
+    const why = {
+      success: [{ run_id: d.run_id, run_attempt: p && p.run_attempt, step: p && p.step, reason: 'verde' }],
+      failure: o && o.failures,
+      none: [{ run_id: d.run_id, run_attempt: null, step: null, reason: d.reason }],
+    }[result];
+    return { promotion: d.commit, source_commit: d.source_commit, run_id: d.run_id, result, why, infra_attempts: (d.infra || []).map((x) => x.run_attempt) };
+  });
+}
+
+/** Tentativas do job deploy que pararam antes de a imagem nova ser aplicada: fora da taxa de falha. */
+function infraFailures(deploys, { now = new Date(), windowDays = 30 } = {}) {
+  const since = now.getTime() - windowDays * DAY;
+  const items = deploys.flatMap((d) => (d.infra || []).map((x) => ({ promotion: d.commit, ...x }))).filter((x) => Date.parse(x.finished_at) >= since);
+  return { count: items.length, items };
 }
 
 function median(values) {
@@ -90,8 +117,8 @@ function classify(metric, value) {
  * Mesmo cálculo da base de eventos (events/src/lib/dora.js, computeDoraFromOutcomes):
  * só deploys reais nas métricas, simulados à parte, amostra pequena pela mesma constante.
  */
-function computeDora({ deployments, firstCommitBySha = {}, now = new Date(), windowDays = 30 }) {
-  const outcomes = deployments
+function computeDora({ deploys, firstCommitBySha = {}, now = new Date(), windowDays = 30 }) {
+  const outcomes = deploys
     .map(outcome)
     .filter(Boolean)
     .map((e) => {
@@ -99,11 +126,52 @@ function computeDora({ deployments, firstCommitBySha = {}, now = new Date(), win
       const lead = e.state === 'success' && first ? (Date.parse(e.at) - Date.parse(first)) / 1000 : null;
       return { ...e, lead_time_s: lead !== null && lead >= 0 ? lead : null };
     });
-  return shared.computeDoraFromOutcomes(outcomes, { now, windowDays });
+  const d = shared.computeDoraFromOutcomes(outcomes, { now, windowDays });
+  // inconsistente (medição da fonte, G9 "passou" acima do limite): já conta como falha; aqui só o total
+  d.totals.inconsistent = d.events.filter((e) => !e.simulated && e.inconsistent).length;
+  const open = d.totals.open_incident;
+  if (open) d.totals.open_incident = { since: open.since, promotion: open.deployment_id };
+  return d;
 }
 
 function fmt(v, suffix = '') {
   return v === null || v === undefined ? 'sem dados' : `${v}${suffix}`;
+}
+
+/** O que ficou fora da conta por não ter assinatura aceita ou desfecho medido. */
+function sourceLines({ ignored = [], no_outcome: noOutcome = [] }) {
+  const byReason = new Map();
+  for (const x of ignored) byReason.set(x.reason, (byReason.get(x.reason) || 0) + 1);
+  return [
+    ignored.length ? `Commits de \`env/sandbox\` fora do cálculo, sem assinatura da chave atual do release: ${[...byReason].map(([r, n]) => `${n} (${r})`).join(', ')}.` : '',
+    noOutcome.length ? `Promoções sem desfecho medido, fora do cálculo: ${noOutcome.map((x) => `\`${x.commit.slice(0, 7)}\` (run ${x.run_id}: ${x.reason})`).join(', ')}.` : '',
+  ];
+}
+
+/** texto numa célula de tabela markdown */
+const cell = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ');
+
+const whyText = (w, runId) => `${w.run_id !== runId ? `run ${w.run_id}, ` : ''}${w.run_attempt ? `tentativa ${w.run_attempt}, ` : ''}${w.step ? `passo \`${w.step}\`: ` : ''}${w.reason}`;
+
+/** Correção 15: por que cada promoção conta como conta, a infra à parte e o que ficou fora. */
+function explainLines({ classification: list, infra_failures: infra, uncounted_failures: out }) {
+  const lines = [];
+  if (list) {
+    lines.push('', '## Classificação das promoções', '', '| Promoção | Run | Resultado | Por quê |', '|---|---|---|---|');
+    for (const c of list) {
+      const extra = c.infra_attempts.length ? [`tentativa(s) ${c.infra_attempts.join(', ')}: infra, ver abaixo`] : [];
+      lines.push(`| \`${c.promotion.slice(0, 7)}\` | ${c.run_id} | ${RESULT[c.result]} | ${cell([...c.why.map((w) => whyText(w, c.run_id)), ...extra].join('; '))} |`);
+    }
+  }
+  if (infra) {
+    lines.push('', '## Falhas de pipeline por infra (fora da taxa de falha)', '', `Tentativas do job deploy que falharam **antes** de a imagem nova ser aplicada no cluster (\`policy/data/dora-steps.json\`): ${infra.count}.`);
+    if (infra.count) lines.push('', '| Run | Tentativa | Promoção | Passo | Motivo |', '|---|---|---|---|---|', ...infra.items.map((x) => `| ${x.run_id} | ${x.run_attempt} | \`${x.promotion.slice(0, 7)}\` | \`${cell(x.step)}\` | ${cell(x.reason)} |`));
+  }
+  if (out) {
+    lines.push('', '## Deployments em failure fora da conta', '', `GitHub Deployments em failure na janela sem falha correspondente numa promoção assinada: ${out.length}. Só exibição: não mudam nenhum número.`);
+    if (out.length) lines.push('', '| Deployment | Environment | Commit | Run | Criado em | Motivo |', '|---|---|---|---|---|---|', ...out.map((x) => `| ${x.id} | ${cell(x.environment)} | \`${x.sha.slice(0, 7)}\` | ${x.run_id || ''} | ${x.created_at} | ${cell(x.reason)} |`));
+  }
+  return lines;
 }
 
 function plural(n, um, varios) {
@@ -112,7 +180,6 @@ function plural(n, um, varios) {
 
 /** Linha "simulados: ..." (falhas injetadas de propósito; fora das métricas). */
 function simulatedLine(sim) {
-  if (!sim || !sim.deployments) return 'Simulados (falha injetada: cenário incident, FAULT_RATE): nenhum na janela.';
   const restore = sim.time_to_restore && sim.time_to_restore.median_minutes !== null ? `; restauração mediana ${sim.time_to_restore.median_minutes} min` : '';
   return `Simulados (falha injetada: cenário incident, FAULT_RATE; fora das métricas): ${plural(sim.deployments, 'deploy', 'deploys')}, ${plural(sim.rollback, 'rollback de teste', 'rollbacks de teste')}${restore}.`;
 }
@@ -125,10 +192,12 @@ function renderDoraMarkdown(d, { runs } = {}) {
     '# Métricas DORA (sandbox)',
     '',
     `> Gerado automaticamente por \`scripts/dora.js\` em ${d.generated_at}. Janela: últimos ${d.window_days} dias.`,
-    d.source === 'events'
-      ? '> Fonte: base de eventos (`deploy.started`/`deploy.rollback`/`deploy.finished`, docs/events.md; rollback = failure)'
-      : '> Fonte: GitHub Deployments do ambiente `sandbox` (um por deploy, status success/failure; rollback = failure)',
-    '> e runs do GitHub Actions. Não edite à mão. Só deploys **reais** entram nas métricas; os simulados aparecem à parte.',
+    ...(d.source === 'events'
+      ? ['> Fonte: base de eventos (`deploy.started`/`deploy.rollback`/`deploy.finished`, docs/events.md; rollback = failure). Não edite à mão.']
+      : [
+          '> Fonte: promoções assinadas pela chave do release em `env/sandbox` (uma por deploy), os passos do job deploy e o',
+          '> artefato do run que cada uma cita. A API de Deployments não entra na conta: só exibição. Não edite à mão.',
+        ]),
     '',
     sample.small
       ? `**${sample.label[0].toUpperCase()}${sample.label.slice(1)}**: com menos de ${rule.min_days} dias observados ou menos de ${rule.min_real_deploys} deploys reais a classificação não é mostrada ([regra](#amostra-pequena)).`
@@ -138,16 +207,21 @@ function renderDoraMarkdown(d, { runs } = {}) {
     '|---|---|---|---|',
     `| Frequência de deploy | ${fmt(m.deployment_frequency.per_day, '/dia')} · ${fmt(m.deployment_frequency.per_week, '/semana')} | ${m.deployment_frequency.class} | deploys reais com sucesso ÷ dias observados (${fmt(m.deployment_frequency.observed_days, ' dia(s)')}: do primeiro deploy real até agora, mín. 1, máx. ${d.window_days}) |`,
     `| Lead time para mudanças | ${fmt(m.lead_time_for_changes.median_hours, ' h')} (mediana de ${m.lead_time_for_changes.samples}) | ${m.lead_time_for_changes.class} | primeiro commit do PR → deploy success |`,
-    `| Taxa de falha em mudanças | ${fmt(m.change_failure_rate.percent, '%')} | ${m.change_failure_rate.class} | (failure + rollback) ÷ total de deploys reais |`,
+    `| Taxa de falha em mudanças | ${fmt(m.change_failure_rate.percent, '%')} | ${m.change_failure_rate.class} | promoções com falha a partir da aplicação da imagem nova (passo do job deploy, canary abortado ou rollback), em qualquer tentativa ÷ total de promoções com desfecho |`,
     `| Tempo de restauração (DORA) | ${fmt(m.time_to_restore.median_minutes, ' min')} (mediana de ${m.time_to_restore.samples}) | ${m.time_to_restore.class} | início do deploy real com falha → rollback concluído (\`restored_at\`, registrado pelo Argo Rollouts) |`,
     `| Tempo até a correção | ${fmt(m.time_to_fix.median_minutes, ' min')} (mediana de ${m.time_to_fix.samples}) | não classificado | início do deploy real com falha → próximo deploy success |`,
     '',
-    `Deploys reais na janela: ${d.totals.deployments} (success ${d.totals.success}, failure ${d.totals.failure}, dos quais rollback ${d.totals.rollback}).`,
-    simulatedLine(d.simulated),
+    `Deploys reais na janela: ${d.totals.deployments} (success ${d.totals.success}, failure ${d.totals.failure}, dos quais rollback ${d.totals.rollback} e inconsistentes ${d.totals.inconsistent || 0}).`,
+    d.simulated && d.simulated.deployments ? simulatedLine(d.simulated) : '',
+    d.totals.inconsistent ? 'Inconsistente = o G9 diz que passou, mas a taxa de erro medida (artefato do run) passou do limite: conta como falha.' : '',
+    d.excluded && d.excluded.length
+      ? `Fora do cálculo (deploys de teste, \`policy/data/dora-simulated.json\`): ${d.excluded.map((x) => `\`${String(x.id).slice(0, 7)}\` (\`${String(x.sha).slice(0, 7)}\`, ${x.reason})`).join(', ')}.`
+      : '',
+    ...(d.source ? sourceLines(d.source) : []),
     m.time_to_restore.failures_without_restored_at
       ? `${m.time_to_restore.failures_without_restored_at} falha(s) real(is) sem \`restored_at\` (registradas antes da medição pelo Argo Rollouts, ou sem rollback confirmado) ficam fora do tempo de restauração.`
       : '',
-    d.totals.open_incident ? `**Incidente aberto** desde ${d.totals.open_incident.since} (deployment ${d.totals.open_incident.deployment_id}): falta um deploy success para fechar o tempo até a correção.` : 'Nenhum incidente aberto.',
+    d.totals.open_incident ? `**Incidente aberto** desde ${d.totals.open_incident.since} (${d.totals.open_incident.promotion ? `promoção \`${d.totals.open_incident.promotion.slice(0, 7)}\`` : d.totals.open_incident.deployment_id}): falta um deploy success para fechar o tempo até a correção.` : 'Nenhum incidente aberto.',
     '',
     '## Classificação',
     '',
@@ -169,17 +243,18 @@ function renderDoraMarkdown(d, { runs } = {}) {
     '',
     '### Real e simulado',
     '',
-    'Deploys com falha injetada de propósito (cenário `incident` do e2e, deploy a partir de `incident/<run>`,',
-    '`FAULT_RATE` no commit de ambiente) são gravados com `simulated: true` (docs/events.md) e ficam fora',
-    'das quatro métricas e da classificação. Eles provam que o rollback funciona; não são falha de mudança.',
+    'O `incident` do e2e (falha injetada, `FAULT_RATE`) não é promoção assinada e não entra na conta; os testes',
+    'do QA saem por `policy/data/dora-simulated.json`. Na base de eventos (docs/events.md) os dois são gravados com',
+    '`simulated: true` e ficam fora das quatro métricas. Provam que o rollback funciona; não são falha de mudança.',
     '',
     '## Deploys',
     '',
-    '| Início | Fim | Deployment | Commit | Desfecho | Restaurado em |',
+    '| Início | Fim | Promoção | Commit | Desfecho | Restaurado em |',
     '|---|---|---|---|---|---|',
     ...[...d.events]
       .reverse()
-      .map((e) => `| ${e.started_at || ''} | ${e.at} | ${e.id} | \`${String(e.sha).slice(0, 7)}\` | ${e.state}${e.rollback ? ' (rollback)' : ''}${e.simulated ? ' · simulado' : ''} | ${e.restored_at || ''} |`),
+      .map((e) => `| ${e.started_at || ''} | ${e.at} | \`${String(e.id).slice(0, 7)}\` | \`${String(e.sha).slice(0, 7)}\` | ${e.state}${e.rollback ? ' (rollback)' : ''}${e.inconsistent ? ' (inconsistente)' : ''}${e.simulated ? ' · simulado' : ''} | ${e.restored_at || ''} |`),
+    ...explainLines(d),
   ].filter((l) => l !== null);
   if (runs) {
     lines.push(
@@ -213,4 +288,4 @@ function summarizeRuns(runs, { now = new Date(), windowDays = 30 } = {}) {
     .sort((a, b) => a.workflow.localeCompare(b.workflow));
 }
 
-module.exports = { CLASS_TABLE, SMALL_SAMPLE, outcome, median, classify, computeDora, renderDoraMarkdown, summarizeRuns, isSimulatedDeployment };
+module.exports = { CLASS_TABLE, SMALL_SAMPLE, outcome, classification, infraFailures, applySimulated, median, classify, computeDora, renderDoraMarkdown, summarizeRuns };

@@ -51,14 +51,13 @@ async function readDeployments(args) {
   if (args.deployments === 'github') {
     const repo = process.env.GITHUB_REPOSITORY;
     const { paginate, firstCommitOfPr } = require('./github');
-    const { outcome } = require('./lib/dora');
     const raw = await paginate(`/repos/${repo}/deployments?environment=sandbox`);
     const deployments = [];
     const firstCommitBySha = {};
     const cache = new Map();
     for (const d of raw) {
       d.statuses = await paginate(`/repos/${repo}/deployments/${d.id}/statuses`);
-      const n = normalizeApiDeployment(d, outcome);
+      const n = normalizeApiDeployment(d);
       deployments.push(n);
       const first = await firstCommitOfPr(repo, n.sha, cache);
       if (first) firstCommitBySha[n.sha] = first;

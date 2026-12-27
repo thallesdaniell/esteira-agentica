@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write       # push no branch learning-data
   pull-requests: write  # comentário com a evidência
   issues: write
   statuses: write       # um commit status por gate

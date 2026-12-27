@@ -1,0 +1,481 @@
+{
+  "g9": {
+    "_comment": "FONTE ÚNICA dos valores canônicos de deploy/ (G7 por igualdade estrita, tabela do G9 em docs/gates.md, G10, renderizador do pacote em scripts/lib/render.js). tree_whitelist: os ÚNICOS arquivos permitidos em deploy/, argocd/ e cluster/ (conferido sobre git ls-tree; deploy/ = o pacote renderizado que vai ao cluster, e o include da Application). Cada documento de deploy/ precisa ser IGUAL ao de manifests (depois de normalizar o YAML: ordem de chaves, 3 == \"3\", espaços da consulta Prometheus, FAULT_RATE ausente ou \"0\"); só os campos de free_fields podem variar. Documento fora de manifests ou sem kind reprova. Mudar algo aqui é mudar o critério do G9: exige revisão do dono (CODEOWNERS).",
+    "max_error_rate": 0.05,
+    "max_divergence": 0.05,
+    "max_divergence_relative": 0.25,
+    "min_count": 3,
+    "max_pause_seconds": 60,
+    "fault_rate": {
+      "env": "FAULT_RATE",
+      "allowed": [
+        "0"
+      ]
+    },
+    "free_fields": {
+      "_comment": "Lista branca explícita: só nos documentos de free_fields.docs (o Rollout do app) e só os campos de container_fields (image: digest do app, policy/workloads.rego) podem diferir do canônico. O loadgen NÃO tem campo livre desde a correção 5: a imagem dele é o digest de loadgen.image, comparado por igualdade estrita. resources e env são comparados por igualdade estrita desde a correção 4 (NODE_OPTIONS, PORT ou TARGETS diferentes reprovam); FAULT_RATE pode ficar ausente ou \"0\".",
+      "container_fields": [
+        "image"
+      ],
+      "docs": [
+        "Rollout/web"
+      ]
+    },
+    "tree_whitelist": {
+      "_comment": "Nomes exatos (git ls-tree -r) em cada diretório (loadgen/ = fonte da imagem do medidor externo, correção 5, com o contrato de sucesso por rota, correção 8); qualquer outro arquivo, de qualquer extensão, sem extensão, oculto, em subdiretório, link simbólico ou submódulo reprova o G7 (policy/tree/tree.rego). deploy/ é também o include da Application (argocd/application.yaml, source.directory).",
+      "deploy": [
+        "analysis-template.yaml",
+        "loadgen.yaml",
+        "rollout.yaml",
+        "services.yaml"
+      ],
+      "argocd": [
+        "application.yaml",
+        "project.yaml",
+        "release-signing-key.asc"
+      ],
+      "cluster": [
+        "values-argocd.yaml",
+        "values-prometheus.yaml",
+        "values-rollouts.yaml"
+      ],
+      "loadgen": [
+        "Dockerfile",
+        "contract.js",
+        "contract.json",
+        "loadgen.js"
+      ]
+    },
+    "manifests": {
+      "AnalysisTemplate/canary-health": {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "AnalysisTemplate",
+        "metadata": {
+          "name": "canary-health"
+        },
+        "spec": {
+          "args": [
+            {
+              "name": "canary-hash"
+            }
+          ],
+          "metrics": [
+            {
+              "consecutiveErrorLimit": 3,
+              "count": 3,
+              "failureLimit": 0,
+              "initialDelay": "20s",
+              "interval": "10s",
+              "name": "error-rate",
+              "provider": {
+                "prometheus": {
+                  "address": "http://prometheus-server.monitoring.svc.cluster.local",
+                  "query": "((sum(rate(loadgen_errors_total{job=\"loadgen\",namespace=\"sandbox\",pod=~\"loadgen-[a-z0-9]+-[a-z0-9]+\",target=\"canary\",route=\"/\"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{job=\"loadgen\",namespace=\"sandbox\",pod=~\"loadgen-[a-z0-9]+-[a-z0-9]+\",target=\"canary\",route=\"/\"}[30s])))"
+                }
+              },
+              "successCondition": "result[0] <= 0.05"
+            },
+            {
+              "consecutiveErrorLimit": 3,
+              "count": 3,
+              "failureLimit": 0,
+              "initialDelay": "20s",
+              "interval": "10s",
+              "name": "app-divergence",
+              "provider": {
+                "prometheus": {
+                  "address": "http://prometheus-server.monitoring.svc.cluster.local",
+                  "query": "( ((sum(rate(http_errors_total{job=\"kubernetes-pods\",namespace=\"sandbox\",pod=~\"web-{{args.canary-hash}}-[a-z0-9]+\",route=\"/\"}[30s])) or vector(0)) / sum(rate(http_requests_total{job=\"kubernetes-pods\",namespace=\"sandbox\",pod=~\"web-{{args.canary-hash}}-[a-z0-9]+\",route=\"/\"}[30s]))) - ((sum(rate(loadgen_errors_total{job=\"loadgen\",namespace=\"sandbox\",pod=~\"loadgen-[a-z0-9]+-[a-z0-9]+\",target=\"canary\",route=\"/\"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{job=\"loadgen\",namespace=\"sandbox\",pod=~\"loadgen-[a-z0-9]+-[a-z0-9]+\",target=\"canary\",route=\"/\"}[30s]))) ) / clamp_min( 0.25 * ((sum(rate(loadgen_errors_total{job=\"loadgen\",namespace=\"sandbox\",pod=~\"loadgen-[a-z0-9]+-[a-z0-9]+\",target=\"canary\",route=\"/\"}[30s])) or vector(0)) / sum(rate(loadgen_requests_total{job=\"loadgen\",namespace=\"sandbox\",pod=~\"loadgen-[a-z0-9]+-[a-z0-9]+\",target=\"canary\",route=\"/\"}[30s]))), 0.05 )"
+                }
+              },
+              "successCondition": "result[0] >= -1 && result[0] <= 1"
+            },
+            {
+              "count": 3,
+              "failureLimit": 0,
+              "interval": "10s",
+              "name": "healthz",
+              "provider": {
+                "web": {
+                  "jsonPath": "{$.status}",
+                  "timeoutSeconds": 5,
+                  "url": "http://web-canary.sandbox.svc.cluster.local/healthz"
+                }
+              },
+              "successCondition": "result == \"ok\""
+            }
+          ]
+        }
+      },
+      "Rollout/web": {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "Rollout",
+        "metadata": {
+          "labels": {
+            "app": "web"
+          },
+          "name": "web"
+        },
+        "spec": {
+          "replicas": 5,
+          "revisionHistoryLimit": 3,
+          "selector": {
+            "matchLabels": {
+              "app": "web"
+            }
+          },
+          "strategy": {
+            "canary": {
+              "canaryService": "web-canary",
+              "stableService": "web-stable",
+              "steps": [
+                {
+                  "setWeight": 20
+                },
+                {
+                  "pause": {
+                    "duration": "10s"
+                  }
+                },
+                {
+                  "analysis": {
+                    "args": [
+                      {
+                        "name": "canary-hash",
+                        "valueFrom": {
+                          "podTemplateHashValue": "Latest"
+                        }
+                      }
+                    ],
+                    "templates": [
+                      {
+                        "templateName": "canary-health"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "setWeight": 50
+                },
+                {
+                  "pause": {
+                    "duration": "10s"
+                  }
+                },
+                {
+                  "analysis": {
+                    "args": [
+                      {
+                        "name": "canary-hash",
+                        "valueFrom": {
+                          "podTemplateHashValue": "Latest"
+                        }
+                      }
+                    ],
+                    "templates": [
+                      {
+                        "templateName": "canary-health"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "setWeight": 100
+                },
+                {
+                  "analysis": {
+                    "args": [
+                      {
+                        "name": "canary-hash",
+                        "valueFrom": {
+                          "podTemplateHashValue": "Latest"
+                        }
+                      }
+                    ],
+                    "templates": [
+                      {
+                        "templateName": "canary-health"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "template": {
+            "metadata": {
+              "annotations": {
+                "prometheus.io/path": "/metrics",
+                "prometheus.io/port": "8080",
+                "prometheus.io/scrape": "true"
+              },
+              "labels": {
+                "app": "web"
+              }
+            },
+            "spec": {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "name": "FAULT_RATE",
+                      "value": "0"
+                    },
+                    {
+                      "name": "PORT",
+                      "value": "8080"
+                    }
+                  ],
+                  "image": "ghcr.io/thallesdaniell/esteira-agentica@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                  "imagePullPolicy": "IfNotPresent",
+                  "livenessProbe": {
+                    "httpGet": {
+                      "path": "/healthz",
+                      "port": "http"
+                    },
+                    "periodSeconds": 10
+                  },
+                  "name": "web",
+                  "ports": [
+                    {
+                      "containerPort": 8080,
+                      "name": "http"
+                    }
+                  ],
+                  "readinessProbe": {
+                    "httpGet": {
+                      "path": "/healthz",
+                      "port": "http"
+                    },
+                    "periodSeconds": 3
+                  },
+                  "resources": {
+                    "limits": {
+                      "cpu": "200m",
+                      "memory": "128Mi"
+                    },
+                    "requests": {
+                      "cpu": "20m",
+                      "memory": "32Mi"
+                    }
+                  },
+                  "securityContext": {
+                    "allowPrivilegeEscalation": false,
+                    "capabilities": {
+                      "drop": [
+                        "ALL"
+                      ]
+                    },
+                    "readOnlyRootFilesystem": true,
+                    "runAsNonRoot": true
+                  }
+                }
+              ],
+              "imagePullSecrets": [
+                {
+                  "name": "ghcr-pull"
+                }
+              ],
+              "securityContext": {
+                "runAsGroup": 65532,
+                "runAsNonRoot": true,
+                "runAsUser": 65532,
+                "seccompProfile": {
+                  "type": "RuntimeDefault"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Deployment/loadgen": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "labels": {
+            "app": "loadgen"
+          },
+          "name": "loadgen"
+        },
+        "spec": {
+          "replicas": 1,
+          "selector": {
+            "matchLabels": {
+              "app": "loadgen"
+            }
+          },
+          "template": {
+            "metadata": {
+              "annotations": {
+                "prometheus.io/path": "/metrics",
+                "prometheus.io/port": "9102",
+                "prometheus.io/scrape": "true"
+              },
+              "labels": {
+                "app": "loadgen"
+              }
+            },
+            "spec": {
+              "containers": [
+                {
+                  "env": [
+                    {
+                      "name": "TARGETS",
+                      "value": "shared=http://web/,canary=http://web-canary/"
+                    },
+                    {
+                      "name": "METRICS_PORT",
+                      "value": "9102"
+                    }
+                  ],
+                  "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:c220d914269976554d71029f6caf77e8bedfd2a3e341c898398dd129b32a7318",
+                  "imagePullPolicy": "IfNotPresent",
+                  "name": "loadgen",
+                  "ports": [
+                    {
+                      "containerPort": 9102,
+                      "name": "metrics"
+                    }
+                  ],
+                  "resources": {
+                    "limits": {
+                      "cpu": "200m",
+                      "memory": "128Mi"
+                    },
+                    "requests": {
+                      "cpu": "20m",
+                      "memory": "48Mi"
+                    }
+                  },
+                  "securityContext": {
+                    "allowPrivilegeEscalation": false,
+                    "capabilities": {
+                      "drop": [
+                        "ALL"
+                      ]
+                    },
+                    "readOnlyRootFilesystem": true,
+                    "runAsNonRoot": true
+                  }
+                }
+              ],
+              "imagePullSecrets": [
+                {
+                  "name": "ghcr-pull"
+                }
+              ],
+              "securityContext": {
+                "runAsGroup": 65532,
+                "runAsNonRoot": true,
+                "runAsUser": 65532,
+                "seccompProfile": {
+                  "type": "RuntimeDefault"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Service/web": {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+          "name": "web"
+        },
+        "spec": {
+          "ports": [
+            {
+              "name": "http",
+              "port": 80,
+              "targetPort": "http"
+            }
+          ],
+          "selector": {
+            "app": "web"
+          }
+        }
+      },
+      "Service/web-stable": {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+          "name": "web-stable"
+        },
+        "spec": {
+          "ports": [
+            {
+              "name": "http",
+              "port": 80,
+              "targetPort": "http"
+            }
+          ],
+          "selector": {
+            "app": "web"
+          }
+        }
+      },
+      "Service/web-canary": {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+          "name": "web-canary"
+        },
+        "spec": {
+          "ports": [
+            {
+              "name": "http",
+              "port": 80,
+              "targetPort": "http"
+            }
+          ],
+          "selector": {
+            "app": "web"
+          }
+        }
+      }
+    },
+    "loadgen": {
+      "_comment": "Medidor EXTERNO do G9 (correção 5): imagem própria do loadgen, fixada por digest; source_sha256 = checksum da fonte em loadgen/ ((cd loadgen && sha256sum Dockerfile contract.js contract.json loadgen.js) | sha256sum; correção 8: o contrato de sucesso entra no checksum e na imagem), conferido pelo G7 contra a árvore do commit e pelo G10/loadgen-image.yml contra o rótulo esteira.loadgen.source da imagem. Mudar o loadgen = mudar este bloco (CODEOWNERS). Atualize com: node scripts/loadgen-pin.js --image <ref@sha256>.",
+      "image": "ghcr.io/thallesdaniell/esteira-agentica-loadgen@sha256:c220d914269976554d71029f6caf77e8bedfd2a3e341c898398dd129b32a7318",
+      "source_dir": "loadgen",
+      "source_sha256": "sha256:d15526599cbb37684f8957eb11e6d6916299e42d7ad0a9815f5641e36d12926f",
+      "metrics_port": 9102
+    },
+    "contract": {
+      "_comment": "CONTRATO de sucesso por rota conhecida (correção 8 da Entrega 1, revalidação 7, 9d66b49). Fonte ÚNICA, lida pelo loadgen (classify; vai na imagem do medidor e entra no checksum loadgen.source_sha256), pelo app (conta como erro a resposta que ele mesmo dá fora do contrato), pelos testes do G1 (test/app.test.js valida a resposta real) e pelo G10 (checksum no G10.json; a falta FAULT_BODY=empty precisa abortar). Correção 9 (revalidação 8, 285f4c3: a imagem respondia commit \"unknown\" e passou): em `/` o commit casa ^[0-9a-f]{40}$ (SHA completo do git) e version casa semver, e o schema é FECHADO (exatamente name, version e commit; campo extra, ex.: DB_PASSWORD, é erro). O contrato confere o FORMATO; o VALOR (commit = SHA do release, version = package.json) é a checagem de identidade do G10 e do deploy (scripts/identity.js), com o esperado vindo do CI. Uma resposta de rota conhecida só é sucesso se cumprir TUDO: status exato, content-type (quando declarado) e corpo. Mudar aqui é mudar o sinal de sucesso do G9: igualdade estrita com policy/data/g9.json contract (policy/contract/contract.rego) e regras mínimas que valem mesmo se os dois mudarem juntos; exige revisão do dono (CODEOWNERS).",
+      "version": 1,
+      "routes": {
+        "/": {
+          "status": 200,
+          "content_type": "application/json",
+          "body": {
+            "json": "object",
+            "equals": {
+              "name": "esteira-agentica"
+            },
+            "nonempty_strings": [
+              "commit",
+              "version"
+            ],
+            "patterns": {
+              "commit": "^[0-9a-f]{40}$",
+              "version": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\\+([0-9a-zA-Z-]+(\\.[0-9a-zA-Z-]+)*))?$"
+            },
+            "exact": true
+          }
+        },
+        "/healthz": {
+          "status": 200,
+          "body": {
+            "json": "object",
+            "equals": {
+              "status": "ok"
+            },
+            "nonempty_strings": [],
+            "exact": true
+          }
+        }
+      }
+    }
+  }
+}

@@ -13,6 +13,14 @@ spec:
     repoURL: https://github.com/thallesdaniell/esteira-agentica.git
     targetRevision: env/sandbox
     path: deploy
+    # Renderizador FIXO (correção 4, revalidação 3 do QA: deploy/Kustomization
+    # fez o Argo CD detectar kustomize e aplicar um patch que neutralizou o G9).
+    # directory explícito = tipo Directory: desliga a detecção de kustomize/Helm;
+    # sem recursão; include com EXATAMENTE os 4 manifestos da lista branca
+    # (policy/data/g9.json tree_whitelist.deploy), o pacote que o G7 valida.
+    directory:
+      recurse: false
+      include: '{analysis-template.yaml,loadgen.yaml,rollout.yaml,services.yaml}'
   destination:
     server: https://kubernetes.default.svc
     namespace: sandbox

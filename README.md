@@ -5,12 +5,13 @@ Só gates determinísticos decidem se o deploy sai ou fica bloqueado. A IA entra
 e só nas exceções.
 
 - App: serviço HTTP em Node.js 22 sem framework (`GET /`, `/healthz`, `/metrics`; `FAULT_RATE` injeta 500).
-- CI: GitHub Actions com os gates G1 a G8 ([catálogo completo](docs/gates.md)).
+- CI: GitHub Actions com os gates G1 a G8 e G10 ([catálogo completo](docs/gates.md)).
 - CD: GitOps com Argo CD seguindo o branch de ambiente `env/sandbox` (só commits assinados pelo release),
   canary com Argo Rollouts e análise via Prometheus (G9), tudo num cluster kind.
-- Registro: cada deploy vira um GitHub Deployment (`sandbox`), fonte das métricas [DORA](docs/dora.md).
-- Eventos: gates, deploys, etapas do canary e rollbacks vão para uma base única (Cloudflare D1) com
-  dashboard privado ([docs/events.md](docs/events.md)); o branch `learning-data` está congelado.
+- Registro: cada deploy é um commit assinado em `env/sandbox`, fonte das métricas [DORA](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md) (branch `dora`); o GitHub Deployment é só exibição.
+- Aprendizado: cada gate e cada deploy viram uma linha JSON no branch `learning-data`.
+- Eventos: gates, deploys, etapas do canary e rollbacks vão também para uma base única (Cloudflare D1) com
+  dashboard privado ([docs/events.md](docs/events.md)).
 
 ## Fluxo
 
@@ -30,8 +31,9 @@ flowchart LR
   canary -->|"G9 falhou"| rb["abort + rollback<br/>Deployment failure (restored_at)"]
   g17 & img -.->|algum falhou| stop["sem imagem, sem promoção:<br/>env/sandbox não muda"]
   direto["push direto sem assinatura<br/>(main ou env/sandbox)"] -.->|"ComparisonError GIT/GPG"| argo
-  ok & rb --> dora["dora.yml → docs/dora.md"]
-  prwf & rel & canary -.->|eventos| ld[("base de eventos (D1)<br/>+ dashboard")]
+  ok & rb --> dora["dora.yml → branch dora"]
+  prwf & rel & canary -.-> ld[("branch learning-data")]
+  prwf & rel & canary -.->|eventos| ev[("base de eventos (D1)<br/>+ dashboard")]
 ```
 
 Sem branch protection (repositório privado em conta gratuita, a API devolve 403), o GitHub não impede
@@ -51,8 +53,9 @@ direto no `env/sandbox`. Detalhes, testes e o risco residual em
 | G4 | SAST | Semgrep sem ERROR | PR, release |
 | G5 | dependências | `npm audit --audit-level=high` limpo | PR, release |
 | G6 | segredos | gitleaks sem achados | PR, release |
-| G7 | manifests e política | kubeconform válido + OPA (limits, runAsNonRoot, imagem só do app e por digest) | PR, release |
+| G7 | manifests e política | kubeconform válido + OPA (limits, runAsNonRoot, imagem só do app e por digest; **igualdade estrita (lista branca)**: `deploy/` = `policy/data/g9.json`, exceto image/resources/env sem `FAULT_RATE` alto; `argocd/` = `policy/data/argocd.json` com a chave atual do release; `cluster/` = `policy/data/cluster.json`) | PR, release |
 | G8 | imagem | Trivy sem CRITICAL/HIGH com correção (só depois de G1-G7 verdes) | release |
+| G10 | prova do G9 | em todo release: kind com a configuração candidata, canary com `FAULT_RATE=0.5` aborta e volta (uma vez com 500, outra com 404, correção 7, e outra com 200 de corpo vazio, `FAULT_BODY=empty`, correção 8: sucesso = contrato de `loadgen/contract.json`), canary sadio chega a 100%; antes do kind, a identidade do build: a imagem candidata responde commit = SHA do release, e GIT_SHA de outro build ou `unknown` é barrado (correção 9) (`scripts/g10.sh`, ~14 min) | release, antes do promote |
 | G9 | canary | erro <= 5% e `/healthz` ok em cada passo | deploy (rollback automático) |
 | W1, W2, W3 | SBOM, tamanho > 150 MB, licenças | só avisam | n/a |
 
@@ -68,6 +71,10 @@ npm run gates                 # G1-G7 + W3; evidência em gates-report/
 node scripts/gate.js check    # sai com 1 se algum bloqueante falhou
 docker build -t ghcr.io/thallesdaniell/esteira-agentica:$(git rev-parse HEAD) .   # G8 usa a tag local; o deploy usa o digest
 node scripts/gate.js run G8 W1 W2 --image ghcr.io/thallesdaniell/esteira-agentica:$(git rev-parse HEAD)
+scripts/g10.sh               # G10 local: kind esteira-g10, imagens do app e do loadgen construídas aqui; G10.json em gates-report/
+scripts/qa-variations.sh     # G7 contra as variações de ataque das correções 4 e 5 (todas reprovam, só a canônica passa)
+node scripts/loadgen-pin.js source   # checksum da fonte do loadgen (= policy/data/g9.json loadgen.source_sha256)
+G10_FORCE=1 G10_SKIP_G7=1 G10_EXPECT=fail scripts/g10.sh   # defesa em profundidade: config neutralizada sem G7
 ```
 
 ## Subir o sandbox (kind + Argo CD + Argo Rollouts + Prometheus)
@@ -132,11 +139,17 @@ Apagar o sandbox: `kind delete cluster --name esteira`.
 análise e rollback são o comportamento real do Argo CD e do Argo Rollouts. Para auto-sync de verdade,
 use o cluster persistente acima.
 - **canary**: estável = promoção assinada anterior; alvo = `env/sandbox`; espera 20%, 50% e 100% com análise. É chamado automaticamente pelo release depois do promote.
-- **unsigned**: com o Argo CD em `env/sandbox`, faz push direto de um commit **sem assinatura** (Rollout sem `limits`) no branch e exige que ele não sincronize e que o Argo CD mostre o erro de verificação; depois devolve o branch.
-- **incident**: publica `incident/<run>` = promoção atual + `FAULT_RATE` alto, assinado com uma chave **efêmera** confiável só naquele kind, e espera abort + rollback.
+- **unsigned**: com o Argo CD num branch descartável criado no topo de `env/sandbox`, faz push direto de um commit **sem assinatura** (Rollout sem `limits`) no branch e exige que ele não sincronize e que o Argo CD mostre o erro de verificação; depois apaga o branch.
+- **incident**: publica `incident/<run>-a<tentativa>` = promoção atual + `FAULT_RATE` alto, assinado com uma chave **efêmera** confiável só naquele kind, e espera abort + rollback.
 - **smoke**: sobe e confere Synced + Healthy em `env/sandbox` (push na `main` que mexa na infraestrutura do sandbox). Com `target_ref` sem a assinatura do release (ex.: um SHA da `main`) o Argo CD recusa e o job falha mostrando o erro.
+- **smoke com `expect: refused`** (teste negativo): `target_ref` sem a assinatura do release; o job fica **verde** quando o Argo CD recusa a revisão e nada é aplicado (`refused.json`), e vermelho se ela sincronizar.
 
-Localmente: `SCENARIO=canary ./scripts/e2e.sh` (ou `unsigned`, `incident`, `smoke`).
+Antes de instalar, o `bootstrap.sh` (e portanto o e2e) roda `scripts/check-argocd.sh`: a mesma política do
+G7 sobre `argocd/` (AppProject só com a chave do release, Application em `env/sandbox`); se divergir, aborta
+com a regra que falhou. `incident` usa o grupo de concurrency `env-sandbox`, o mesmo do
+`promote`, e o e2e confere o topo de `env/sandbox` logo antes de esperar a sincronização.
+
+Localmente: `SCENARIO=canary ./scripts/e2e.sh` (ou `unsigned`, `incident`, `smoke`; `SCENARIO=smoke EXPECT=refused TARGET_REF=<sha da main> ./scripts/e2e.sh`). Precisa de `conftest` no PATH.
 
 ## Simular falha de gate
 
@@ -164,32 +177,33 @@ gh workflow run e2e-cluster.yml -f scenario=incident -f fault_rate=0.6
 ```
 
 O canary com 60% de erro reprova na primeira análise (20%). O Argo Rollouts aborta e volta 100% para a
-versão estável, e o GitHub Deployment fica `failure` (`rollback G9 aborted_at=... restored_at=...`).
-Do início do deploy até `restored_at` é o **tempo de restauração (DORA)**; até o próximo deploy com
-sucesso é o **tempo até a correção** (os dois aparecem separados no [DORA](docs/dora.md)).
+versão estável, e o GitHub Deployment (environment `e2e`) fica `failure` (`rollback G9 aborted_at=... restored_at=...`).
+É um teste, sem promoção assinada: **não entra no DORA**. Num release de verdade, do início do deploy até `restored_at` é o **tempo de restauração (DORA)**; até o próximo deploy com
+sucesso é o **tempo até a correção** (os dois aparecem separados no [DORA](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md)).
 Esse deploy é **simulado** (falha injetada de propósito): os eventos dele saem com `simulated: true`
 e ficam fora das métricas DORA reais, que mostram o rollback de teste à parte
 ([docs/events.md](docs/events.md#real-e-simulado)).
 
 ## DORA
 
-[`dora.yml`](.github/workflows/dora.yml) roda todo dia (e sob demanda) `scripts/dora.js`, que lê a
-base de eventos (`GET /api/dora`, [docs/events.md](docs/events.md#dora); sem base configurada ou fora
-do ar, os GitHub Deployments do ambiente `sandbox`) e os runs do Actions e regenera
-[docs/dora.md](docs/dora.md) e [docs/dora.json](docs/dora.json):
+[`dora.yml`](.github/workflows/dora.yml) roda todo dia (e sob demanda) `scripts/dora.js`, que lê as
+promoções assinadas de `env/sandbox`, os passos do job deploy e o artefato do run que cada uma cita ([fonte](docs/gates.md#fonte-do-dora-correções-13-a-15)) e regenera
+[docs/dora.md](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md) e [docs/dora.json](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.json) do branch `dora` (o `dora.yml` publica só lá, nunca na `main`).
+Com `--source events` o mesmo script lê a base de eventos (`GET /api/dora`,
+[docs/events.md](docs/events.md#dora)), só para comparar. Métricas:
 - frequência de deploy: deploys com sucesso ÷ dias **realmente observados** (do primeiro deploy até
   agora, mínimo 1 dia, máximo a janela), por dia e por semana;
 - lead time (primeiro commit do PR até o deploy com sucesso);
-- taxa de falha em mudanças ((failure + rollback) / total);
+- taxa de falha em mudanças: promoções com falha a partir da aplicação da imagem nova, em qualquer tentativa ÷ total (falha antes disso é infra e aparece à parte);
 - **tempo de restauração (DORA)**: início do deploy com falha até o Argo Rollouts concluir o rollback
   para a versão estável (`restored_at`);
 - **tempo até a correção** (mostrado à parte, sem classe): início do deploy com falha até o próximo
   deploy com sucesso.
 
 A classificação (elite/alta/média/baixa) e as faixas usadas estão escritas no próprio
-[docs/dora.md](docs/dora.md#classificação).
+[docs/dora.md](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md#classificação) (branch `dora`).
 
-Para rodar à mão: `GITHUB_REPOSITORY=thallesdaniell/esteira-agentica GH_TOKEN=$(gh auth token) node scripts/dora.js`.
+Para rodar à mão, depois de `git fetch origin`: `GITHUB_REPOSITORY=thallesdaniell/esteira-agentica GH_TOKEN=$(gh auth token) node scripts/dora.js`.
 
 ## Base de eventos e dashboard
 
@@ -329,7 +343,8 @@ emissores com placeholder e com URL preenchida).
 
 6. **Backfill** (uma vez): `git fetch origin learning-data && EVENTS_URL=$(scripts/events-url.sh) EVENTS_TOKEN=<valor do secret> GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=thallesdaniell/esteira-agentica node scripts/backfill-events.js --deployments github`.
 7. **Conferir**: abrir o dashboard e entrar; abrir um PR e ver os gates chegarem.
-8. **Validar as duas fontes do canary** (Argo Rollouts notifications + observador do runner) no kind
+8. **Validar as duas fontes do canary** (Argo Rollouts notifications + observador do runner; hoje só o runner,
+    ver [Duas fontes do canary](docs/events.md#duas-fontes-do-canary)) no kind
     do e2e, com o Worker publicado:
     ```bash
     gh workflow run e2e-cluster.yml --repo thallesdaniell/esteira-agentica -f scenario=canary -f verify_events=true
@@ -398,7 +413,7 @@ recusar, os eventos vão para NDJSON e nada na esteira muda.</sub>
 | PR bloqueado: teste falhando + segredo de exemplo (aberto de propósito) | PR [#3](https://github.com/thallesdaniell/esteira-agentica/pull/3), run [50204057524](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50204057524) |
 | Gate bloqueando o release de verdade (G6) | release [50202536609](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50202536609); ver G6 em [docs/gates.md](docs/gates.md) |
 | Deploy com `FAULT_RATE=0.6` abortado pela análise, com rollback automático e Deployment `failure` | e2e-cluster [50203992290](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50203992290) |
-| Métricas DORA | [docs/dora.md](docs/dora.md) |
+| Métricas DORA | [docs/dora.md no branch `dora`](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md) |
 
 ### Correção da reprovação (teste 5): branch de ambiente assinado
 
@@ -440,17 +455,20 @@ ou em push que mexa na infraestrutura; release ignora mudanças só em docs.
 
 ```
 src/                 app (server, handler, métricas)
+loadgen/             medidor EXTERNO do G9 (imagem própria, fixada por digest no canônico; CODEOWNERS)
 test/                testes (node --test), incluindo os scripts da esteira
 scripts/             gate.js, gates-catalog.js, promote.sh/promote.js, emit-event.js, backfill-events.js,
                      learning-append.js, dora.js, record-deployment.js, rollback-times.js, bootstrap.sh,
                      e2e.sh, install-tools.sh; lógica pura em scripts/lib/
 events/              base de eventos: Worker (ingestão, API, dashboard), schema, migração D1, testes vitest
 deploy/              manifests (Rollout, Services, AnalysisTemplate, loadgen); na main com digest
-                     placeholder, copiados para env/sandbox com o digest real pelo promote
+                     placeholder do app (o loadgen tem o digest dele fixado), copiados para env/sandbox
+                     com o digest real do app pelo promote
 argocd/              Application (segue env/sandbox), AppProject (signatureKeys) e a chave pública do release
-cluster/             values dos charts (Argo CD, Rollouts, Prometheus) e o Argo Rollouts notifications
-policy/              política OPA do G7 + testes
-docs/                gates.md, evidence-schema.md, events.md, learning-data.md (congelado), dora.md
+cluster/             values dos charts (Argo CD, Rollouts, Prometheus)
+policy/              política OPA do G7 + testes (igualdade estrita: deploy/, argocd/, cluster/; presença);
+                     policy/data/ com os documentos canônicos (g9.json gera a tabela do G9 em docs/gates.md)
+docs/                gates.md, evidence-schema.md, events.md, learning-data.md (dora.md e dora.json ficam no branch dora)
 ```
 
 ## Próximas entregas

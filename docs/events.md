@@ -1,9 +1,9 @@
 # Base de eventos (CloudEvents 1.0, `schemaversion` 1)
 
 Uma base só, fora do cluster efêmero, gravada enquanto a esteira roda. Ela alimenta o dashboard
-(deploys, gates, canary, rollbacks e DORA) e é a memória de falhas e incidentes da Entrega 3. Desde
-a Entrega 1.5 o branch `learning-data` está congelado: o histórico dele foi importado pelo backfill
-(ver [learning-data.md](learning-data.md)).
+(deploys, gates, canary, rollbacks e DORA) e é a memória de falhas e incidentes da Entrega 3. O branch
+`learning-data` continua sendo gravado em paralelo (o DORA pelos GitHub Deployments e as marcações do
+QA dependem dele); o histórico anterior à base foi importado pelo backfill (ver [learning-data.md](learning-data.md)).
 
 | Peça | Onde |
 |---|---|
@@ -87,6 +87,16 @@ as duas geram o mesmo id **e o mesmo corpo**:
 A segunda cópia é sempre uma duplicata ignorada; `event_repeats` mostra que ela chegou e por qual
 canal. O `deploy.finished` e as medições são só do runner. Um `409` aqui é bug de um dos emissores e
 aparece no cabeçalho do dashboard, ao lado da hora da atualização ("Atenção: N conflito(s) de id em 30 dias").
+
+**Hoje só o runner está ligado.** Desde a correção 11 (main), o G7 exige `cluster/` só com os arquivos
+de `policy/data/g9.json` (`tree_whitelist`) e igual a `policy/data/cluster.json`. O ConfigMap do
+notifications e o bloco `notifications` de `cluster/values-rollouts.yaml` ficaram fora da integração da
+E1.5 para não mudar a lista branca sem aprovação do dono. O template continua versionado em
+[`events/config/rollouts-notifications.yaml`](../events/config/rollouts-notifications.yaml) (nada o
+aplica) e o Worker continua aceitando `POST /hooks/argo-rollouts`. Para ligar: o dono aprova a entrada
+nova em `policy/data/cluster.json` e em `tree_whitelist`, o arquivo volta para `cluster/` e o
+`scripts/bootstrap.sh` volta a aplicá-lo com o Secret. O `verify_events=true` do `e2e-cluster.yml`
+fica vermelho até lá, porque não chega nada pelo canal `argo-hook`.
 
 ### Real e simulado
 
@@ -408,7 +418,7 @@ reservado basta acrescentar o tipo e o `$defs` dele no schema (sem subir `schema
 | Rota | Auth | |
 |---|---|---|
 | `POST /events` | `Authorization: Bearer $EVENTS_TOKEN` | um evento ou lista (até 500, 1 MB). Validação atômica: um inválido rejeita tudo com `400 {"field": "data.gate", "index": 1, ...}`. `202 {"accepted","written","ignored"}`; `409` com `conflicts` quando um id já existe com outro corpo ([regra](#regra-de-gravação-append-only)) |
-| `POST /hooks/argo-rollouts` | Bearer | corpo do template de [`cluster/rollouts-notifications.yaml`](../cluster/rollouts-notifications.yaml); vira `deploy.canary.step` (step-completed de análise, analysis-run-failed/error) ou `deploy.rollback` (rollout-aborted). Mesmas respostas do `/events` |
+| `POST /hooks/argo-rollouts` | Bearer | corpo do template de [`events/config/rollouts-notifications.yaml`](../events/config/rollouts-notifications.yaml) (hoje não aplicado, ver [Duas fontes do canary](#duas-fontes-do-canary)); vira `deploy.canary.step` (step-completed de análise, analysis-run-failed/error) ou `deploy.rollback` (rollout-aborted). Mesmas respostas do `/events` |
 | `GET /`, `GET /api/dora\|deploys\|deploys/<deployid>\|gates\|ai\|meta?days=7\|30\|90` | sessão (senha) ou Cloudflare Access; a API também aceita o Bearer (dora.js no CI) | dashboard e dados |
 | `GET /api/deploys/<deployid>/deliveries` | idem | canal da 1ª cópia de cada evento e as repetições (`duplicate`/`conflict`, com canal); usado por `scripts/verify-events.js` |
 | `GET /api/gates?days=` | idem | contagens por gate (`gates`), reprovações com motivo (`failures`), antigas sem motivo (`failures_without_reason`) e, aditivos, o último estado de cada gate (`last`, real ou simulado) e o último estado real (`last_real`) ([abaixo](#apigates-último-estado-de-cada-gate)) |

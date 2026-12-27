@@ -2,8 +2,9 @@
 'use strict';
 
 /**
- * Registro de deploys (fonte das métricas DORA): um GitHub Deployment por
- * deploy no ambiente "sandbox".
+ * GitHub Deployment por deploy, SÓ PARA EXIBIÇÃO (correção 14): o DORA lê as promoções
+ * assinadas de env/sandbox (lib/promotions.js), não esta API. DEPLOYMENT_ENVIRONMENT: o
+ * release passa "sandbox"; o e2e-cluster avulso fica no padrão, "e2e".
  *
  *   node scripts/record-deployment.js start --sha <commit> [--image ref] [--deploy-commit sha] [--description txt]
  *       -> imprime o id do deployment (status in_progress)
@@ -13,7 +14,7 @@
 
 const { gh } = require('./github');
 
-const ENVIRONMENT = process.env.DORA_ENVIRONMENT || 'sandbox';
+const ENVIRONMENT = process.env.DEPLOYMENT_ENVIRONMENT || 'e2e';
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);

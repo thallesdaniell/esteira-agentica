@@ -8,6 +8,10 @@
 # importa) e o AppProject "sandbox" (argocd/project.yaml) lista o keyID em
 # signatureKeys. Commit sem essa assinatura não sincroniza.
 #
+# Antes de instalar, scripts/check-argocd.sh roda a política do G7 sobre
+# argocd/ (AppProject com exatamente a chave do release, Application em
+# env/sandbox no project sandbox, repo deste projeto) e aborta se divergir.
+#
 # Variáveis de ambiente:
 #   GITHUB_TOKEN ou GH_TOKEN  token para (a) o Argo CD ler o repo privado e
 #                             (b) o kubelet puxar a imagem privada do GHCR.
@@ -26,11 +30,12 @@
 #   CLUSTER_NAME              nome do cluster kind (padrão: esteira).
 #   REPO_URL                  URL https do repositório GitOps.
 #   SKIP_APP=1                não registra a Application (útil para testes).
-#   EVENTS_URL / EVENTS_TOKEN base de eventos (docs/events.md). Com os dois, instala o
-#                             Argo Rollouts notifications (cluster/rollouts-notifications.yaml)
-#                             e cria o Secret argo-rollouts-notification-secret com o token
-#                             (só dentro do cluster; nunca no repositório). O e2e preenche o
-#                             deployid no "context" do ConfigMap antes do canary.
+#   SKIP_ARGOCD=1             só Argo Rollouts + Prometheus (o G10, scripts/g10.sh, aplica
+#                             deploy/ direto com kubectl: prova o G9, não o GitOps).
+#   SKIP_POLICY_CHECK=1       NÃO roda scripts/check-argocd.sh. Só para o G10 em modo de
+#                             defesa em profundidade (G10_SKIP_G7=1): instalar uma
+#                             configuração que o G7 reprovaria e provar que o G10 também
+#                             reprova. Nunca usado pelo release.
 set -euo pipefail
 
 CLUSTER_NAME="${CLUSTER_NAME:-esteira}"
@@ -122,11 +127,16 @@ resolve_keys() {
 }
 
 install_platform() {
-  log "instalando Argo CD (chave GPG do release: $RELEASE_KEY_ID), Argo Rollouts e Prometheus (em paralelo)"
-  helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
-    --version "$ARGOCD_CHART_VERSION" -n argocd --create-namespace \
-    -f "$ROOT/cluster/values-argocd.yaml" "${GPG_SET[@]}" --wait --timeout 10m &
-  local p1=$!
+  local p1=""
+  if [[ "${SKIP_ARGOCD:-0}" == "1" ]]; then
+    log "SKIP_ARGOCD=1: instalando só Argo Rollouts e Prometheus (em paralelo)"
+  else
+    log "instalando Argo CD (chave GPG do release: $RELEASE_KEY_ID), Argo Rollouts e Prometheus (em paralelo)"
+    helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
+      --version "$ARGOCD_CHART_VERSION" -n argocd --create-namespace \
+      -f "$ROOT/cluster/values-argocd.yaml" "${GPG_SET[@]}" --wait --timeout 10m &
+    p1=$!
+  fi
   helm upgrade --install argo-rollouts argo-rollouts --repo https://argoproj.github.io/argo-helm \
     --version "$ROLLOUTS_CHART_VERSION" -n argo-rollouts --create-namespace \
     -f "$ROOT/cluster/values-rollouts.yaml" --wait --timeout 10m &
@@ -135,7 +145,8 @@ install_platform() {
     --version "$PROMETHEUS_CHART_VERSION" -n monitoring --create-namespace \
     -f "$ROOT/cluster/values-prometheus.yaml" --wait --timeout 10m &
   local p3=$!
-  wait $p1 && wait $p2 && wait $p3
+  if [[ -n "$p1" ]]; then wait "$p1"; fi
+  wait $p2 && wait $p3
 }
 
 configure_secrets() {
@@ -151,6 +162,7 @@ configure_secrets() {
     echo "       (use 'kind load docker-image' para imagens locais)." >&2
   fi
 
+  if [[ "${SKIP_ARGOCD:-0}" == "1" ]]; then return 0; fi
   if [[ -n "$GITOPS_TOKEN" ]]; then
     log "registrando credencial do repositório GitOps no Argo CD"
     kubectl -n argocd create secret generic repo-esteira \
@@ -189,18 +201,6 @@ wait_gpg_keys() {
   echo "AVISO: não confirmei a chave no repo server (seguindo; o Argo CD tenta de novo)" >&2
 }
 
-configure_notifications() {
-  if [[ -z "${EVENTS_URL:-}" || -z "${EVENTS_TOKEN:-}" ]]; then
-    log "sem EVENTS_URL/EVENTS_TOKEN: Argo Rollouts notifications desligado (o e2e ainda emite os eventos)"
-    return 0
-  fi
-  log "Argo Rollouts notifications -> base de eventos (token em Secret do cluster)"
-  kubectl -n argo-rollouts create secret generic argo-rollouts-notification-secret \
-    --from-literal=events-url="${EVENTS_URL%/}" --from-literal=events-token="$EVENTS_TOKEN" \
-    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-  kubectl apply -f "$ROOT/cluster/rollouts-notifications.yaml" >/dev/null
-}
-
 register_app() {
   [[ "${SKIP_APP:-0}" == "1" ]] && return 0
   log "registrando Application web (project=sandbox, targetRevision=$TARGET_REVISION)"
@@ -209,13 +209,19 @@ register_app() {
       "$ROOT/argocd/application.yaml" | kubectl apply -f -
 }
 
+if [[ "${SKIP_POLICY_CHECK:-0}" == "1" ]]; then
+  echo "AVISO: SKIP_POLICY_CHECK=1: argocd/ e cluster/ NÃO foram conferidos com o G7 (modo de defesa em profundidade do G10)" >&2
+else
+  "$ROOT/scripts/check-argocd.sh"
+fi
 ensure_tools
-resolve_keys
+[[ "${SKIP_ARGOCD:-0}" == "1" ]] || resolve_keys
 create_cluster
 install_platform
 configure_secrets
-register_project
-wait_gpg_keys
-configure_notifications
-register_app
+if [[ "${SKIP_ARGOCD:-0}" != "1" ]]; then
+  register_project
+  wait_gpg_keys
+  register_app
+fi
 log "sandbox pronto. Acompanhe com: kubectl -n $APP_NAMESPACE get rollout web -w"

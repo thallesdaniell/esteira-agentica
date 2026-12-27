@@ -1,13 +1,7 @@
+# Values canônicos do Argo Rollouts (fonte: policy/data/cluster.json; conferidos pelo G7 e pelo bootstrap).
 dashboard:
   enabled: false
 controller:
   replicas: 1
   resources:
     requests: { cpu: 50m, memory: 64Mi }
-# Notifications: o ConfigMap é do scripts/bootstrap.sh (cluster/rollouts-notifications.yaml),
-# aplicado só quando EVENTS_URL/EVENTS_TOKEN existem; o Secret com o token também.
-notifications:
-  configmap:
-    create: false
-  secret:
-    create: false

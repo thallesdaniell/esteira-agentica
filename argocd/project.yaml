@@ -23,4 +23,4 @@ spec:
     - group: '*'
       kind: '*'
   signatureKeys:
-    - keyID: 8DEEEB6F97019A48
+    - keyID: 997B73D42BED2261

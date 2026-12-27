@@ -295,25 +295,6 @@ test('emit-event: deploy-started, canary, rollback e deploy-finished (dry-run) p
   assert.equal(all.every((e) => e.deployid === id), true);
 });
 
-test('learning-append.js agora grava na base (delegando ao emit-event)', () => {
-  const la = (...a) => spawnSync(process.execPath, [path.join(root, 'scripts/learning-append.js'), ...a], { encoding: 'utf8', env: { ...process.env, GITHUB_RUN_ID: '9' } });
-  const r = la('deploy', '--status', 'rollback', '--commit', SHA, '--deploy-commit', 'd'.repeat(40), '--value', '0.3', '--restored-at', '2026-12-18T11:00:00Z', '--dry-run');
-  assert.equal(r.status, 0, r.stderr);
-  const evs = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
-  assert.deepEqual(evs.map((e) => e.type), ['deploy.rollback', 'deploy.finished']);
-  assert.equal(evs[1].data.result, 'aborted');
-  assert.equal(evs[1].data.rollback_event_id, evs[0].id);
-  assert.deepEqual([evs[1].data.error_rate, evs[1].data.restored_at], [0.3, '2026-12-18T11:00:00.000Z']);
-  assert.equal(evs[1].deployid, `9-${'d'.repeat(12)}`);
-  for (const e of evs) assert.deepEqual(validate(e), { ok: true });
-  assert.equal(la('deploy', '--status', 'x').status, 2);
-  assert.equal(la('deploy', '--status', 'success').status, 2);
-  assert.equal(la('nada').status, 2);
-  const g = la('gates', '--dir', path.join(root, 'nao-existe'), '--dry-run');
-  assert.equal(g.status, 0);
-  assert.match(g.stdout, /nada a gravar/);
-});
-
 test('contexto do run e utilitários', () => {
   assert.equal(ev.workflowFile('o/r/.github/workflows/pr.yml@refs/pull/1/merge'), 'pr.yml');
   assert.equal(ev.workflowFile(''), null);

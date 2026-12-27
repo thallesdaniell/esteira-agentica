@@ -3,24 +3,38 @@
 # release; o e2e simula o auto-sync (ver scripts/e2e.sh). Para poupar minutos
 # (repo privado, 2.000 min/mês) roda só:
 #  - manualmente (workflow_dispatch): canary, incident (FAULT_RATE alto), smoke
-#    ou unsigned (prova que push direto sem assinatura em env/sandbox não sincroniza);
+#    ou unsigned (prova que push direto sem assinatura no branch que o Argo CD segue não
+#    sincroniza; usa um branch descartável e2e-unsigned/<run>, nunca env/sandbox);
 #  - chamado pelo release.yml depois do promote (o push feito com
 #    GITHUB_TOKEN não dispara outros workflows, por isso a chamada direta);
 #  - em push na main que mude a infraestrutura do sandbox (smoke de env/sandbox).
+#  - manualmente, scenario g10: roda o G10 (scripts/g10.sh) no ref do dispatch,
+#    com a imagem da promoção atual; com g10_skip_g7 a configuração é instalada
+#    SEM passar pelo G7 e g10_expect=fail fica verde quando o G10 reprova
+#    (prova de defesa em profundidade num branch com a configuração neutralizada).
+# Teste negativo: smoke com expect=refused termina VERDE quando o Argo CD recusa
+# o target_ref sem a assinatura do release (um teste que prova o bloqueio não
+# fica vermelho). Antes de instalar, scripts/check-argocd.sh confere argocd/
+# com a política do G7.
 name: e2e-cluster
 
 on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: canary (base -> alvo), incident (FAULT_RATE alto, espera rollback), smoke ou unsigned (commit sem assinatura em env/sandbox)
+        description: canary (base -> alvo), incident (FAULT_RATE alto, espera rollback), smoke, unsigned (commit sem assinatura num branch descartável) ou g10 (prova de comportamento do G9 no ref do dispatch)
         type: choice
-        options: [canary, incident, smoke, unsigned]
+        options: [canary, incident, smoke, unsigned, g10]
         default: canary
       target_ref:
         description: commit/branch alvo (padrão env/sandbox; outro ref sem a assinatura do release é recusado pelo Argo CD)
         type: string
         default: env/sandbox
+      expect:
+        description: success, ou refused (só smoke; verde quando o Argo CD RECUSA o target_ref sem a assinatura do release)
+        type: choice
+        options: [success, refused]
+        default: success
       base_ref:
         description: versão estável (canary); vazio = promoção assinada anterior ao alvo
         type: string
@@ -30,13 +44,22 @@ on:
         type: string
         default: '0.6'
       record:
-        description: registrar GitHub Deployment e base de eventos
+        description: registrar GitHub Deployment (environment e2e, fora do DORA), learning-data e base de eventos
         type: boolean
         default: true
       verify_events:
         description: conferir na base publicada que o canary/rollback chegou pelo runner E pelo Argo Rollouts notifications e que a duplicata foi ignorada (canary/incident; precisa da URL em events/config/events-url.txt e do secret EVENTS_TOKEN)
         type: boolean
         default: false
+      g10_skip_g7:
+        description: g10 - instalar a configuração SEM o G7 (defesa em profundidade)
+        type: boolean
+        default: false
+      g10_expect:
+        description: g10 - pass, ou fail (verde quando o G10 REPROVA a configuração)
+        type: choice
+        options: [pass, fail]
+        default: pass
   workflow_call:
     inputs:
       scenario:
@@ -51,8 +74,18 @@ on:
       record:
         type: boolean
         default: true
+      # correção 14: environment do GitHub Deployment (só exibição). Só o release passa sandbox; o
+      # workflow_dispatch não tem este input, então um run avulso registra em e2e
+      environment:
+        type: string
+        default: e2e
       caller:
         description: workflow que chamou (release); vazio = este workflow grava o próprio pipeline.run.finished
+        type: string
+        default: ''
+      # correção 9: SHA do release (github.sha de quem chamou); o canary precisa
+      # responder esse commit antes do passo de 100% (scripts/identity.js)
+      expected_commit:
         type: string
         default: ''
   push:
@@ -60,25 +93,42 @@ on:
     paths:
       - scripts/bootstrap.sh
       - scripts/e2e.sh
+      - scripts/check-argocd.sh
       - cluster/**
       - argocd/**
       - .github/workflows/e2e-cluster.yml
 
 permissions:
-  contents: write     # branch incident/<run> e teste unsigned em env/sandbox
-  deployments: write  # registro do deploy (DORA)
+  contents: write     # branches incident/<run> e e2e-unsigned/<run> (descartável) e learning-data
+  deployments: write  # GitHub Deployment (só exibição; o DORA lê as promoções assinadas)
   packages: read      # imagePullSecret do GHCR
   actions: read
 
+# Um grupo POR RUN (no workflow_call o run_id é o do release que chamou): runs
+# do e2e não fazem fila entre si. Um grupo único (e2e-cluster) guardava só UM
+# pendente e o GitHub cancela o pendente anterior quando chega outro, então um
+# dispatch manual podia cancelar o canary chamado pelo release. Quem escreve em
+# env/sandbox se coordena pelo grupo env-sandbox do job (abaixo). Ver
+# docs/gates.md, "Concorrência entre o e2e e o promote".
 concurrency:
-  group: e2e-cluster
+  group: e2e-cluster-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
   e2e:
-    name: kind + Argo CD + Rollouts (${{ inputs.scenario || 'smoke' }})
+    name: kind + Argo CD + Rollouts (${{ inputs.scenario || 'smoke' }}${{ inputs.expect == 'refused' && ', expect=refused' || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # incident (parte do topo de env/sandbox) entra no MESMO grupo do job promote do
+    # release.yml, sem cancelar o que já roda: um espera o outro. Os demais cenários
+    # (inclusive o canary chamado pelo release e, desde a correção 12, o unsigned, que
+    # não escreve mais em env/sandbox) usam um grupo próprio do run: nunca ficam pendentes atrás de outro e2e, então
+    # nenhum e2e na fila pode cancelá-los. O lock vale para o job inteiro (o kind
+    # vive no job, não dá para pegar o lock só depois do bootstrap): um promote que
+    # coincida com um incident espera o run todo (~10 min).
+    concurrency:
+      group: ${{ inputs.scenario == 'incident' && 'env-sandbox' || format('e2e-{0}', github.run_id) }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
@@ -88,20 +138,55 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Cache do conftest (política do G7 sobre argocd/)
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/esteira-tools
+          key: e2e-tools-${{ runner.os }}-${{ hashFiles('scripts/install-tools.sh') }}
+      - name: Instalar conftest (scripts/check-argocd.sh)
+        run: scripts/install-tools.sh conftest
       - name: Cache dos charts Helm
         uses: actions/cache@v6
         with:
           path: ~/.cache/helm
           key: helm-${{ hashFiles('scripts/bootstrap.sh') }}
-      - name: E2E
-        id: e2e
+      - name: G10 (scenario g10)
+        if: inputs.scenario == 'g10'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GHCR_USER: ${{ github.actor }}
-          SCENARIO: ${{ inputs.scenario || 'smoke' }}
+          G10_FORCE: '1'
+          G10_IMAGE_FROM: env
+          G10_SKIP_G7: ${{ inputs.g10_skip_g7 && '1' || '0' }}
+          G10_EXPECT: ${{ inputs.g10_expect || 'pass' }}
+        run: scripts/g10.sh
+      # correção 15: o canary roda em dois passos. O DORA lê a conclusion de cada um na API: falha
+      # até aqui é infra; do passo seguinte em diante é falha de mudança. Os nomes dos passos estão
+      # em policy/data/dora-steps.json (test/scripts/dora-steps.test.js confere)
+      - name: Base estável no cluster (antes da imagem nova)
+        if: inputs.scenario == 'canary'
+        env:
+          E2E_PHASE: base
+          GITHUB_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+          SCENARIO: canary
           TARGET_REF: ${{ inputs.target_ref || 'env/sandbox' }}
           BASE_REF: ${{ inputs.base_ref }}
+        run: scripts/e2e.sh
+      - name: E2E (aplica a imagem nova)
+        id: e2e
+        if: inputs.scenario != 'g10'
+        env:
+          E2E_PHASE: ${{ inputs.scenario == 'canary' && 'deploy' || 'all' }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+          SCENARIO: ${{ inputs.scenario || 'smoke' }}
+          EXPECT: ${{ inputs.expect || 'success' }}
+          TARGET_REF: ${{ inputs.target_ref || 'env/sandbox' }}
+          BASE_REF: ${{ inputs.base_ref }}
+          EXPECT_COMMIT: ${{ inputs.expected_commit }}
           FAULT_RATE: ${{ inputs.fault_rate || '0.6' }}
+          DEPLOYMENT_ENVIRONMENT: ${{ inputs.environment || 'e2e' }}
           RECORD: ${{ (inputs.record && contains(fromJSON('["canary","incident"]'), inputs.scenario || 'smoke')) && '1' || '0' }}
           # base de eventos (docs/events.md): e2e + Argo Rollouts notifications (token vira Secret só no kind)
           EVENTS_TOKEN: ${{ secrets.EVENTS_TOKEN }}
@@ -119,7 +204,7 @@ jobs:
         with:
           name: gates-report-deploy
           path: gates-report/
-          retention-days: 30
+          retention-days: 90   # fonte do DORA (janela de 30 dias; correção 13)
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         if: always()

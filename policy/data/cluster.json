@@ -1,0 +1,274 @@
+{
+  "cluster_canonical": {
+    "_comment": "Valores canônicos de cluster/ (values dos charts do sandbox: Prometheus, Argo Rollouts, Argo CD), por igualdade estrita (policy/cluster/cluster.rego, conftest --combine --namespace cluster). Cada arquivo de cluster/ precisa existir aqui e ser igual depois de normalizar o YAML; arquivo a mais ou a menos reprova. Service, porta e scrape do Prometheus e o controller do Argo Rollouts mudam o comportamento do G9. Desde a correção 6 o scrape do Prometheus (scrapeConfigs) também é canônico e tem regras semânticas próprias em policy/cluster/cluster.rego (honor_labels/honor_timestamps false, job loadgen por descoberta, descarte de loadgen_* nos demais jobs). scripts/check-argocd.sh confere antes de instalar (bootstrap.sh, e2e.sh, g10.sh).",
+    "values": {
+      "values-argocd.yaml": {
+        "configs": {
+          "cm": {
+            "timeout.reconciliation": "30s"
+          },
+          "params": {
+            "server.insecure": true
+          }
+        },
+        "controller": {
+          "resources": {
+            "requests": {
+              "cpu": "100m",
+              "memory": "256Mi"
+            }
+          }
+        },
+        "dex": {
+          "enabled": false
+        },
+        "notifications": {
+          "enabled": false
+        },
+        "repoServer": {
+          "resources": {
+            "requests": {
+              "cpu": "50m",
+              "memory": "128Mi"
+            }
+          }
+        },
+        "server": {
+          "resources": {
+            "requests": {
+              "cpu": "50m",
+              "memory": "64Mi"
+            }
+          }
+        }
+      },
+      "values-prometheus.yaml": {
+        "alertmanager": {
+          "enabled": false
+        },
+        "configmapReload": {
+          "prometheus": {
+            "enabled": false
+          }
+        },
+        "kube-state-metrics": {
+          "enabled": false
+        },
+        "prometheus-node-exporter": {
+          "enabled": false
+        },
+        "prometheus-pushgateway": {
+          "enabled": false
+        },
+        "scrapeConfigs": {
+          "kubernetes-api-servers": {
+            "enabled": false
+          },
+          "kubernetes-nodes": {
+            "enabled": false
+          },
+          "kubernetes-nodes-cadvisor": {
+            "enabled": false
+          },
+          "kubernetes-pods": {
+            "enabled": true,
+            "honor_labels": false,
+            "honor_timestamps": false,
+            "metric_relabel_configs": [
+              {
+                "action": "drop",
+                "regex": "loadgen_.*",
+                "source_labels": [
+                  "__name__"
+                ]
+              }
+            ],
+            "relabel_configs": [
+              {
+                "action": "drop",
+                "regex": "sandbox;loadgen",
+                "source_labels": [
+                  "__meta_kubernetes_namespace",
+                  "__meta_kubernetes_pod_label_app"
+                ]
+              },
+              {
+                "action": "keep",
+                "regex": "true",
+                "source_labels": [
+                  "__meta_kubernetes_pod_annotation_prometheus_io_scrape"
+                ]
+              },
+              {
+                "action": "drop",
+                "regex": "Pending|Succeeded|Failed|Completed",
+                "source_labels": [
+                  "__meta_kubernetes_pod_phase"
+                ]
+              },
+              {
+                "regex": "(.+)",
+                "source_labels": [
+                  "__meta_kubernetes_pod_annotation_prometheus_io_path"
+                ],
+                "target_label": "__metrics_path__"
+              },
+              {
+                "regex": "(\\d+);((([0-9]+?)(\\.|$)){4})",
+                "replacement": "$2:$1",
+                "source_labels": [
+                  "__meta_kubernetes_pod_annotation_prometheus_io_port",
+                  "__meta_kubernetes_pod_ip"
+                ],
+                "target_label": "__address__"
+              },
+              {
+                "action": "labelmap",
+                "regex": "__meta_kubernetes_pod_label_(.+)"
+              },
+              {
+                "source_labels": [
+                  "__meta_kubernetes_namespace"
+                ],
+                "target_label": "namespace"
+              },
+              {
+                "source_labels": [
+                  "__meta_kubernetes_pod_name"
+                ],
+                "target_label": "pod"
+              },
+              {
+                "source_labels": [
+                  "__meta_kubernetes_pod_node_name"
+                ],
+                "target_label": "node"
+              }
+            ]
+          },
+          "kubernetes-pods-slow": {
+            "enabled": false
+          },
+          "kubernetes-service-endpoints": {
+            "enabled": false
+          },
+          "kubernetes-service-endpoints-slow": {
+            "enabled": false
+          },
+          "kubernetes-services": {
+            "enabled": false
+          },
+          "loadgen": {
+            "enabled": true,
+            "honor_labels": false,
+            "honor_timestamps": false,
+            "kubernetes_sd_configs": [
+              {
+                "namespaces": {
+                  "names": [
+                    "sandbox"
+                  ]
+                },
+                "role": "pod"
+              }
+            ],
+            "metric_relabel_configs": [
+              {
+                "action": "keep",
+                "regex": "loadgen_(requests|errors)_total",
+                "source_labels": [
+                  "__name__"
+                ]
+              }
+            ],
+            "relabel_configs": [
+              {
+                "action": "keep",
+                "regex": "sandbox;loadgen",
+                "source_labels": [
+                  "__meta_kubernetes_namespace",
+                  "__meta_kubernetes_pod_label_app"
+                ]
+              },
+              {
+                "action": "drop",
+                "regex": "Pending|Succeeded|Failed|Completed",
+                "source_labels": [
+                  "__meta_kubernetes_pod_phase"
+                ]
+              },
+              {
+                "regex": "(.+)",
+                "replacement": "$1:9102",
+                "source_labels": [
+                  "__meta_kubernetes_pod_ip"
+                ],
+                "target_label": "__address__"
+              },
+              {
+                "replacement": "/metrics",
+                "target_label": "__metrics_path__"
+              },
+              {
+                "source_labels": [
+                  "__meta_kubernetes_namespace"
+                ],
+                "target_label": "namespace"
+              },
+              {
+                "source_labels": [
+                  "__meta_kubernetes_pod_name"
+                ],
+                "target_label": "pod"
+              },
+              {
+                "source_labels": [
+                  "__meta_kubernetes_pod_label_app"
+                ],
+                "target_label": "app"
+              }
+            ]
+          },
+          "prometheus": {
+            "enabled": false
+          },
+          "prometheus-pushgateway": {
+            "enabled": false
+          }
+        },
+        "server": {
+          "global": {
+            "evaluation_interval": "5s",
+            "scrape_interval": "5s",
+            "scrape_timeout": "4s"
+          },
+          "persistentVolume": {
+            "enabled": false
+          },
+          "resources": {
+            "requests": {
+              "cpu": "50m",
+              "memory": "128Mi"
+            }
+          },
+          "retention": "1d",
+          "extraFlags": []
+        }
+      },
+      "values-rollouts.yaml": {
+        "controller": {
+          "replicas": 1,
+          "resources": {
+            "requests": {
+              "cpu": "50m",
+              "memory": "64Mi"
+            }
+          }
+        },
+        "dashboard": {
+          "enabled": false
+        }
+      }
+    }
+  }
+}

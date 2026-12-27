@@ -16,7 +16,11 @@ RUN apk upgrade --no-cache \
  && adduser -S -D -H -u 10001 -G app app \
  && apk del --no-cache --force-broken-world busybox busybox-binsh ssl_client alpine-baselayout
 COPY --from=deps /usr/local/bin/node /usr/local/bin/node
-ARG GIT_SHA=unknown
+# correção 10 (revalidação 9, 70c85c6): bloco ENV e ARG na lista branca do G7
+# (policy/dockerfile/dockerfile.rego + policy/data/image.json): NODE_ENV fixo em
+# production; GIT_SHA só do build-arg, sem default (build sem --build-arg GIT_SHA
+# gera imagem que a checagem do release reprova e o app não sobe)
+ARG GIT_SHA
 ENV NODE_ENV=production \
     PORT=8080 \
     GIT_SHA=${GIT_SHA}
@@ -24,6 +28,9 @@ WORKDIR /app
 COPY --from=deps --chown=10001:10001 /app/node_modules ./node_modules
 COPY --chown=10001:10001 package.json ./
 COPY --chown=10001:10001 src ./src
+# correção 8: o contrato de sucesso por rota (mesma fonte do medidor externo);
+# o app conta como erro a resposta que ele mesmo dá fora do contrato
+COPY --chown=10001:10001 loadgen/contract.js loadgen/contract.json ./loadgen/
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/node"]
