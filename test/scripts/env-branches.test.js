@@ -61,7 +61,7 @@ test('só o promote escreve em env/sandbox', () => {
   assert.deepStrictEqual(env.map(({ at }) => at.split(':')[0]), ['scripts/promote.sh']);
 });
 
-test('rulesets: ativos, sem bypass, non_fast_forward + deletion, um por branch', () => {
+test('rulesets: ativos, sem bypass, um por branch; creation em todos menos incident/*', () => {
   const dir = path.join(ROOT, '.github/rulesets');
   const all = fs.readdirSync(dir).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')));
   assert.deepStrictEqual(all.flatMap((r) => r.conditions.ref_name.include).sort(), [
@@ -75,7 +75,10 @@ test('rulesets: ativos, sem bypass, non_fast_forward + deletion, um por branch',
     assert.strictEqual(r.enforcement, 'active');
     assert.deepStrictEqual(r.bypass_actors, []);
     assert.deepStrictEqual(r.conditions.ref_name.exclude, []);
-    assert.deepStrictEqual(r.rules.map((x) => x.type).sort(), ['deletion', 'non_fast_forward']);
+    // sem creation, renomear o branch e recriar o nome na promoção antiga refaz o replay.
+    // incident/* fica de fora: o e2e cria um branch por run e nada lê esses branches
+    const incident = r.conditions.ref_name.include[0] === 'refs/heads/incident/*';
+    assert.deepStrictEqual(r.rules.map((x) => x.type).sort(), [...(incident ? [] : ['creation']), 'deletion', 'non_fast_forward'], r.name);
   }
 });
 
