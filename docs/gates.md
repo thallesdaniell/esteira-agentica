@@ -21,7 +21,8 @@ POST /repos/thallesdaniell/esteira-agentica/rulesets
 Consequência na época: o GitHub não impedia o merge de um PR vermelho nem um push direto na `main` ou em
 qualquer outro branch. Por isso o cluster **não lê a `main`**, e isso continua valendo: o Argo CD só segue
 `env/sandbox`, assinado pelo promote. Hoje a `main` exige PR com `perimeter-guard` e `gates / G1-G7` verdes,
-mas os outros branches (`env/sandbox`, `learning-data`, `dora`, `incident/*`) seguem sem proteção.
+e os outros branches (`env/sandbox`, `learning-data`, `dora`, `incident/*`) têm rulesets só de fast-forward,
+sem PR nem checks (correção 12, ver [Modelo de ameaça dos quatro branches](#modelo-de-ameaça-dos-quatro-branches-correção-12)).
 
 ### Por que mudou (reprovação do teste 5 da Entrega 1)
 
@@ -107,10 +108,12 @@ merge. Quem bloqueia é o release (para publicar) e o Argo CD (para aplicar).
 
 - **Commit sem assinatura em `env/sandbox`** (obrigatório, no e2e): `e2e-cluster` com
   `scenario: unsigned`. Com o Argo CD sincronizado na promoção assinada, o teste faz push direto de um
-  commit sem assinatura no `env/sandbox` (Rollout sem `limits`, o manifest do QA), força o refresh e
+  commit sem assinatura no branch que o Argo CD segue (Rollout sem `limits`, o manifest do QA), força o refresh e
   exige, por 60 s depois de o Argo CD enxergar o commit: o erro de verificação GPG nas condições da
   Application, o último sync aplicado ainda na promoção assinada e os `limits` ainda no Rollout do
-  cluster. Depois devolve o branch ao commit assinado (`--force-with-lease`). Evidência:
+  cluster. Desde a correção 12 esse branch é descartável (`e2e-unsigned/<run>-a<tentativa>`, criado no topo
+  assinado de `env/sandbox` e apagado no fim), porque o ruleset não deixa devolver `env/sandbox` com force push; a
+  regra testada é a mesma, `signatureKeys` vale para o AppProject inteiro. Evidência:
   `unsigned.json` e `unsigned-application-status.yaml` no artifact `gates-report-deploy`.
   Run: [50277969876](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50277969876).
 - **Merge na `main` com manifest reprovado** (o cenário do QA, PR #8): G7 falha no release, o job de
@@ -362,7 +365,7 @@ falhou por timeout: ele resolveu `env/sandbox` em `5c07e30`, o release
 [50337946522](https://github.com/thallesdaniell/esteira-agentica/actions/runs/50337946522) promoveu
 `11855f8` durante o setup do cluster, o Argo CD sincronizou `11855f8` e o teste esperou `5c07e30` por 15
 minutos. Correções:
-- os cenários `unsigned` (push em `env/sandbox`) e `incident` (parte do topo de `env/sandbox`) rodam no
+- o cenário `incident` (parte do topo de `env/sandbox`) e, até a correção 12, o `unsigned` rodam no
   grupo de concurrency `env-sandbox`, o mesmo do job `promote`, com `cancel-in-progress: false`: um espera o
   outro terminar, ninguém cancela o que já roda;
 - antes de esperar a sincronização o e2e busca de novo o topo de `env/sandbox`: se andou e o topo novo tem a
@@ -380,14 +383,15 @@ release, e o deploy ficava sem G9. Por isso:
 - o job `e2e` do canary e do smoke usa `e2e-<run_id>`, também próprio do run: não entra na fila de ninguém,
   então nenhum e2e pendente o cancela;
 - só quem escreve em ou parte de `env/sandbox` compartilha `env-sandbox` (`cancel-in-progress: false`): o job
-  `promote` do release e os cenários `unsigned` e `incident`. Nesse grupo o limite continua valendo: se o
-  `promote` estiver pendente e chegar um terceiro (outro `unsigned`/`incident`), o `promote` pendente é
-  cancelado e o release fica vermelho, sem promover; basta rodar de novo depois. Disparar esses cenários
+  `promote` do release e o cenário `incident` (o `unsigned` saiu na correção 12: não escreve mais em
+  `env/sandbox`). Nesse grupo o limite continua valendo: se o
+  `promote` estiver pendente e chegar um terceiro (outro `incident`), o `promote` pendente é
+  cancelado e o release fica vermelho, sem promover; basta rodar de novo depois. Disparar o `incident`
   um de cada vez evita o caso;
-- **o `unsigned` segura `env-sandbox` pelo job inteiro**, inclusive no bootstrap do kind (~10 min no total):
+- **o `incident` segura `env-sandbox` pelo job inteiro**, inclusive no bootstrap do kind (~10 min no total):
   a concurrency do GitHub é pega antes do job começar e o cluster vive dentro do job, então não dá para pegar o
   lock só depois do bootstrap sem separar o e2e em jobs (o kind não sobrevive entre jobs). Um release que
-  chegue ao `promote` nesse intervalo espera até ~10 min. Aceito: o `unsigned` é um teste manual e raro.
+  chegue ao `promote` nesse intervalo espera até ~10 min. Aceito: o `incident` é um teste manual e raro.
 
 **Release só de push na `main` (intencional).** O `release.yml` não tem `workflow_dispatch`: antes, um
 dispatch a partir de outro branch rodava o release com `github.ref` desse branch e podia promover um SHA que
@@ -509,7 +513,7 @@ Desde 2026-12-27 a **`main`** é protegida (PR obrigatório, `perimeter-guard` e
 atualizados, valendo para admin, sem force push e sem exclusão). Isso fecha os itens abaixo **que passam pela
 `main`**: PR vermelho e push direto na `main` não entram mais. Também fecha o caso de mudar a máquina sem o
 digest gravado pelo dono, porque o `perimeter-guard` reprova e o merge fica bloqueado. Itens que **não** passam
-pela `main` continuam valendo: branches de ambiente sem proteção, secret de repositório legível por workflow
+pela `main` continuam valendo: push fast-forward nos branches de ambiente, secret de repositório legível por workflow
 de qualquer branch e ausência de Environment com revisor. Com o restante desta lista,
 **quem tem escrita no repositório ainda pode**:
 - editar o `release.yml` (ou criar outro workflow) num branch qualquer e ler o secret
@@ -517,14 +521,8 @@ de qualquer branch e ausência de Environment com revisor. Com o restante desta 
   `env/sandbox`. Secrets de repositório ficam disponíveis para qualquer workflow que roda no próprio
   repositório (só PRs de fork ficam sem eles);
 - fazer push direto em `env/sandbox` (sem a chave isso **não** sincroniza, como o teste acima prova);
-- **fazer force-push de `env/sandbox` para uma promoção assinada antiga** (downgrade): o commit antigo tem a
-  assinatura do release, então o Argo CD aceita e sincroniza a versão velha. Promoções assinadas com uma chave
-  **revogada** (antes da rotação de 2026-12-18, inclusive `993de99` e `b8f6275`, com o G9 neutralizado) deixam
-  de ser aceitas depois da rotação; promoções assinadas com a chave atual continuam sujeitas a esse risco. O promote recusa downgrade, mas
-  um push direto não passa pelo promote. Mitigação na empresa: branch protection (ou ruleset) em
-  `env/sandbox` **impedindo force-push** e permitindo push só ao app/bot do release, mais o Environment
-  `sandbox` protegido (item 1 abaixo). **Sem branch protection não há mitigação técnica** nesta conta; o
-  `promotion.json` de cada commit e o histórico do Argo CD mostram o downgrade depois do fato;
+- ~~fazer force-push de `env/sandbox` para uma promoção assinada antiga (downgrade)~~: fechado pelo ruleset da
+  correção 12 (replay achado na revalidação 11). Ver [Modelo de ameaça dos quatro branches](#modelo-de-ameaça-dos-quatro-branches-correção-12);
 - **alterar a política e o arquivo canônico no mesmo PR** (`policy/*.rego` e `policy/data/*.json` junto com
   `deploy/analysis-template.yaml` ou `argocd/`). Desde a correção 11 isso muda a máquina protegida e o G7 reprova
   sem a variável `GATES_LOCK_DIGEST` gravada pelo dono ([Correção 11](#correção-11-a-máquina-dos-gates-é-perímetro));
@@ -554,9 +552,9 @@ de qualquer branch e ausência de Environment com revisor. Com o restante desta 
   ambiente que injetou a falha. Hoje são **7** (`incident/50203992290`, `incident/50268876275`,
   `incident/50281090895`, `incident/50343176526`, `incident/50402975515`, `incident/50450203619`,
   `incident/50452006074`). Nenhum é seguido pelo Argo CD e os assinados com a chave revogada já são recusados,
-  mas um commit de `incident/*` assinado com a chave **atual** é aceito se alguém fizer force-push de
-  `env/sandbox` para ele (mesmo risco do downgrade acima). Sem política de retenção automática; **não foram
-  apagados** (evidência dos incidentes). Na empresa: apagar depois do postmortem ou proteger com ruleset;
+  e os demais são assinados com chave efêmera, que o Argo CD do sandbox não conhece. Sem política de retenção automática; **não foram
+  apagados** (evidência dos incidentes). O ruleset da correção 12 proíbe a exclusão: apagar um deles passa a
+  exigir que o dono desligue o ruleset;
 - **imagens de teste do QA no GHCR**: as tags `38c1e79`, `1163284`, `39a5298` e `0fb2abd` são imagens de commits
   de prova do QA (revalidações 2 e 3). Passaram G1-G8 (o código do app não mudou; o ataque era configuração) e
   continuam no registry; **não foram apagadas**. Só rodam no cluster com um commit assinado pelo release
@@ -581,8 +579,8 @@ Na empresa (GitHub Team/Enterprise), a recomendação é:
 **Por quê (2026-12-18).** Os pushes do QA na revalidação 2 (`39a5298` e `0fb2abd`, G9 neutralizado) passaram
 G1-G8 e foram promovidos e **assinados** pela chave do release: `993de99` e `b8f6275` em `env/sandbox`. Um
 commit assinado não deixa de ser válido quando o branch anda: um force-push de `env/sandbox` para um deles
-seria aceito pelo Argo CD e traria de volta o G9 neutralizado. Sem branch protection não dá para impedir o
-force-push; o que dá para fazer é **deixar de confiar na chave** que assinou esses commits.
+seria aceito pelo Argo CD e traria de volta o G9 neutralizado. Na época, sem branch protection, não dava para impedir o
+force-push (hoje o ruleset da correção 12 impede); o que dava para fazer era **deixar de confiar na chave** que assinou esses commits.
 
 | | Chave | Fingerprint |
 |---|---|---|
@@ -1431,23 +1429,53 @@ Workflows de PR de fork exigem aprovação para **todos** os colaboradores exter
   fechado sem merge e o branch apagado.
 - O PR que trouxe esta seção (só docs, app livre) ficou com os dois checks verdes e `mergeStateStatus` `CLEAN`.
 
-#### Modelo de ameaça dos branches sem proteção
+#### Modelo de ameaça dos quatro branches (correção 12)
 
-Só a `main` é protegida. Os outros branches são escritos por bots com o `GITHUB_TOKEN` (`contents: write` só nos
-jobs que precisam), e quem tem escrita no repositório também pode escrever neles.
+**O problema.** Na revalidação 11 o QA voltou `env/sandbox` da promoção T4 para a T1, antiga, com force push. A T1 tem
+assinatura válida e o Argo CD aplicou: ele confere **quem** assinou, não se a promoção é a mais recente. A checagem
+de downgrade só existe no `promote`, e quem move o branch direto não passa por ela.
 
-| Branch | Quem escreve | Quem lê | O que protege | Fora do escopo da E1 |
+**Rulesets.** Um por branch, com os payloads versionados em [`.github/rulesets/`](../.github/rulesets): `env/sandbox`,
+`learning-data`, `dora` e `incident/*`. Todos com `enforcement: active`, `bypass_actors: []` (vale para admin) e duas
+regras: `non_fast_forward` (sem force push) e `deletion` (sem exclusão).
+Estado: **pendente**. Os rulesets são criados com o ok do dono; os ids e os runs das provas entram aqui.
+
+**A barreira contra replay é o ruleset, e basta uma.** Só com fast-forward, todo topo novo de `env/sandbox` descende do
+topo atual. A promoção T1 é ancestral da T4, então apontar o branch para ela nunca é fast-forward. O que ainda entra é
+um commit novo por cima, e esse o Argo CD só aplica com a assinatura do release. Logo, um topo aplicável é sempre
+mais novo que o anterior. O hash do commit pai faz parte do conteúdo assinado, então a cadeia de commits já é uma
+sequência monotônica assinada.
+
+**Por que não um número de sequência no `promotion.json`.** O Argo CD não lê o `promotion.json`, só confere a assinatura.
+Recusar um número menor pediria um plugin ou um Job `PreSync`, com o último número guardado no cluster. O Job viria do
+próprio commit sincronizado, e as promoções antigas não o têm: o replay de uma delas passaria sem checagem. Seria mais
+código no perímetro para repetir o que o git já garante.
+
+| Branch | Quem escreve | Quem lê | O que protege | O que sobra |
 |---|---|---|---|---|
-| `env/sandbox` | job `promote` do `release.yml` (commit assinado com `RELEASE_GPG_PRIVATE_KEY`); cenário `unsigned` do e2e (push sem assinatura, devolvido em seguida) | Argo CD (`targetRevision: env/sandbox`) | `signatureKeys` do AppProject: o Argo CD só sincroniza commit assinado pela chave do release (`997B73D42BED2261`). Push sem assinatura ou com outra chave não sincroniza (cenário `unsigned`, `ComparisonError ... unsigned`). | **Force-push para uma promoção assinada antiga (downgrade)**: o commit tem assinatura válida e o Argo CD aceita. O promote recusa downgrade, mas um push direto não passa por ele. **Secret legível** por workflow de qualquer branch do próprio repo (sem Environment com revisor). |
-| `learning-data` | `scripts/learning-append.js` (pr.yml, release.yml, e2e-cluster.yml) | só `scripts/dora.js` | nada técnico; nenhum gate lê esse branch | Registro falso ou apagado distorce as métricas DORA, mas não aprova nem promove nada. |
-| `dora` | `dora.yml` (órfão na primeira execução) | pessoas e o dashboard | nada técnico; é saída, regenerada a cada execução a partir dos Deployments e do `learning-data` | Edição manual é sobrescrita na execução seguinte; até lá o relatório pode mentir. |
-| `incident/<run>` | cenário `incident` do e2e (promoção atual + `FAULT_RATE` alto, assinada com chave **efêmera**) | só o cluster kind do próprio run | a chave efêmera só é confiável naquele cluster; o Argo CD do sandbox real não a tem no keyring | Retenção dos branches (item próprio acima). |
+| `env/sandbox` | só o job `promote` do `release.yml` (commit assinado, em cima do topo atual) | Argo CD (`targetRevision: env/sandbox`) | ruleset (sem replay, sem exclusão) + `signatureKeys` do AppProject (só a chave do release, `997B73D42BED2261`) | Quem tem escrita pode empurrar um commit **sem assinatura** por cima: não chega ao cluster, mas o Argo CD fica em `ComparisonError` até a próxima promoção. Cura: um release novo ou o re-run do job `promote` do último. **Secret legível** por workflow de qualquer branch do repo (sem Environment com revisor). |
+| `learning-data` | `scripts/learning-append.js` (`pr.yml`, `release.yml`, `e2e-cluster.yml`) | só `scripts/dora.js`; nenhum gate | ruleset: o histórico não é reescrito nem apagado | Registro falso acrescentado distorce o DORA e fica visível no histórico; não aprova nem promove nada. |
+| `dora` | `dora.yml` | pessoas e o dashboard | ruleset; o conteúdo é regenerado a cada execução | Edição manual vale até a execução seguinte. |
+| `incident/<run>-a<tentativa>` | cenário `incident` do e2e (promoção atual + `FAULT_RATE` alto, chave **efêmera**) | só o kind do próprio run | ruleset (evidência preservada); a chave efêmera só é confiável naquele kind | Os branches se acumulam: apagar exige desligar o ruleset. Qualquer um com escrita pode criar outro. |
 
-Em resumo, para a E1 a garantia é: **nada chega ao cluster sem uma promoção assinada pela chave do release**, e
-o promote só assina o que passou pelos gates. Não está garantido, e fica para depois da E1:
-- proteger `env/sandbox` contra force-push (ruleset que permita push só ao bot do release);
-- Environment com revisor para o secret;
-- integridade de `learning-data` e `dora`.
+**O que mudou no código para tudo ser fast-forward.**
+- `promote`, `learning-append.js` e `dora.yml` já empurravam sem force, sobre o topo remoto, e tentam de novo se
+  perderem a corrida. O branch órfão só nasce se o remoto não existir; se o `fetch` falhar por outro motivo, o push do
+  órfão é recusado e nada é sobrescrito. O `reset --hard` do `learning-append.js` é no worktree local.
+- O e2e `unsigned` era o único force push do repositório (devolvia `env/sandbox` com `--force-with-lease`). Agora usa
+  um branch descartável.
+- O e2e `incident` usava `incident/<run>`, e o re-run do mesmo run já era recusado por não ser fast-forward. Agora o nome
+  leva a tentativa.
+- `promote.sh` procurava a última promoção assinada só nos 50 primeiros commits do primeiro pai. Um merge sem
+  assinatura com a T1 no primeiro pai é fast-forward da T4 e fazia a checagem de downgrade comparar com a T1: o re-run
+  de um release antigo assinava de novo o código velho. Agora percorre todos os ancestrais em ordem topológica.
+- `test/scripts/env-branches.test.js` reprova force push em workflow ou script, outro escritor em `env/sandbox` e
+  payload de ruleset com bypass.
+
+**Fora do que o ruleset cobre.** Quem administra o repositório pode desligar o ruleset (o `GITHUB_TOKEN` dos workflows
+não pode): é o mesmo limite do token do dono descrito na correção 11. Quem administra o cluster pode apontar a
+Application para outra revisão. Ficam para depois da E1: Environment com revisor para o secret, push em `env/sandbox`
+restrito ao bot do release e integridade do conteúdo de `learning-data` e `dora`.
 
 #### Pendência da E1.5: dashboard e `docs/dora.*`
 

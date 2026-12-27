@@ -70,7 +70,7 @@ Gerado por [`scripts/lib/report.js`](../scripts/lib/report.js) (`buildReport`). 
 - `summary.md`: a tabela publicada no job summary e no comentário do PR.
 - `gitleaks-git.json`, `gitleaks-dir.json` (redigidos), `sbom.spdx.json` (W1).
 - No deploy: `analysisruns.json`, `rollout-final.yaml`.
-- No teste `unsigned`: `unsigned.json` (resultado `blocked`/`fail`, commit não assinado, topo assinado,
+- No teste `unsigned`: `unsigned.json` (resultado `blocked`/`fail`, branch descartável, commit não assinado, topo assinado,
   mensagem de erro do Argo CD, `limits` vivos no cluster) e `unsigned-application-status.yaml`.
 - No cenário `incident`: `incident-ephemeral-key.asc` (pública da chave efêmera do teste).
 - No G10 (artifact `gates-report-g10-a<run_attempt>`): `G10.json`, `g10-falha.json`, `g10-falha-4xx.json` (correção 7: a falta
