@@ -1,6 +1,6 @@
 {
   "_comment": "Perímetro da máquina dos gates (correção 11, docs/gates.md). Gerado por: node scripts/gates-lock.js write. O digest precisa ser igual à variável de repositório GATES_LOCK_DIGEST, que é sempre o digest da main, ou, só no PR aprovado, ao digest de GATES_LOCK_APPROVED (<digest>@<número do PR>@<head sha>); só o dono grava as duas, depois de revisar a mudança na máquina. Nenhum bot grava as variáveis.",
-  "digest": "sha256:09d513066ba899946c2bafcc9bb18dbce461ce23887ac6cf15c89a8441ef1d53",
+  "digest": "sha256:54a3dd5832ed8bfe080ba0c314ea7e4f9a40e758c622089f88c84651fc010d85",
   "files": {
     ".dockerignore": "100644 sha256:b20b90a01c0b6e70f2da46fdf30b8e082093882f044709561ec198a04abedfd3",
     ".github/CODEOWNERS": "100644 sha256:5af28761310042af26bca77242985bd63043db9524cca19a0958e41cc09aa8c3",
@@ -177,7 +177,7 @@
     "test/scripts/env-branches.test.js": "100644 sha256:253c16625c09ba5024076fb3ec139f54700dbc4c06fc46a6cf061c48e878208e",
     "test/scripts/events-deploy.test.js": "100644 sha256:0dce2c98a491aa9ea68a20a0ea52420af9d3c2e76e0de9760c36b92a01c8e8f4",
     "test/scripts/events-url.test.js": "100644 sha256:c80bcd6fcb883ab642e023ecd7fe0dc6932efada6148d89907e2bea930fe4e42",
-    "test/scripts/events.test.js": "100644 sha256:fd05816a5aad415cb1dd8479a5d5e80fdeb64846c720dc431f08f5681bf66e8e",
+    "test/scripts/events.test.js": "100644 sha256:660ae9162be6e9f36496045ad67f4858839aa590e125762251b433a08567298f",
     "test/scripts/g10.test.js": "100644 sha256:81d80ca72b50c7b0e784cd2ba4fb0de058dfcd83931207b0b17a674d9f34c63e",
     "test/scripts/g9-canonical.test.js": "100644 sha256:56db5656ad5c1171f2182a45369b7e03ec4ca553dc32e92f371920942c724b6f",
     "test/scripts/gates-lock-approved.test.js": "100644 sha256:ee391068ce42fba7023ffda2f9469a57ee9c5bca2f93a2d7ab72582150474445",
