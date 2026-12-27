@@ -164,8 +164,8 @@ export async function gatesApi(db, days, now = new Date()) {
 
 /**
  * Os 13 gates da esteira (catálogo em docs/gates.md da main): a grade de saúde mostra todos, com ou
- * sem execução. O G10 (prova de comportamento do G9) ainda não emite pipeline.gate.finished: o
- * schema só aceita G1-G9 e W1-W3 e o emissor não lê o relatório dele; aparece com ran: false.
+ * sem execução. O G10 (prova de comportamento do G9) emite pipeline.gate.finished pelo job events
+ * do release (gates-report-g10) desde a extensão aditiva do schema v1; sem execução, ran: false.
  */
 export const KNOWN_GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'W1', 'W2', 'W3'];
 

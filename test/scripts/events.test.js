@@ -328,3 +328,51 @@ test('G9 leva occurred_at (hora em que a AnalysisRun falhou) e EVENTS_SIMULATED=
   assert.equal(validate({ ...e, simulated: 'sim' }).ok, false);
   assert.equal(e.schemaversion, '1');
 });
+
+// ------------------------------------------------ G10 (extensão aditiva do schema v1)
+test('G10: G10.json do release vira pipeline.gate.finished válido; G11 continua fora do schema', async () => {
+  const dir = tmp();
+  const r = report('G10', 'fail', {
+    ctx: { repository: 'dono/esteira', commit: SHA, workflow: 'release', runId: 88, runAttempt: 2, stage: 'release', logUrl: 'https://github.com/dono/esteira/actions/runs/88/job/3' },
+  });
+  r.measured = { value: 0.0021, unit: 'fração', display: 'o loadgen viu 0.21% de erro na fase com falha' };
+  r.errors = ['fase falha: canary chegou a 100% (deveria abortar)'];
+  r.g10 = { fault_rate: 0.5, fault_statuses: [500, 404] };
+  fs.writeFileSync(path.join(dir, 'G10.json'), JSON.stringify(r));
+  fs.writeFileSync(path.join(dir, 'G1.json'), JSON.stringify(report('G1', 'pass')));
+  const reports = ev.readGateReports(dir);
+  assert.deepEqual(reports.map((x) => x.gate), ['G1', 'G10']);
+  const e = await ev.gateEventFromReport(reports[1], { evidenceUrl: 'https://github.com/dono/esteira/actions/runs/88/artifacts/12' });
+  assert.deepEqual(validate(e), { ok: true });
+  assert.deepEqual([e.data.gate, e.data.status, e.data.stage, e.runattempt], ['G10', 'fail', 'release', 2]);
+  assert.equal(e.data.measured, 0.0021);
+  assert.match(e.data.reason, /deveria abortar/);
+  assert.equal(e.data.evidence_url, 'https://github.com/dono/esteira/actions/runs/88/artifacts/12');
+  // id determinístico próprio (não colide com o G1 do mesmo run)
+  assert.notEqual(e.id, (await ev.gateEventFromReport(reports[0])).id);
+  for (const gate of ['G11', 'G0', 'W4']) {
+    const bad = structuredClone(e);
+    bad.data.gate = gate;
+    assert.equal(validate(bad).field, 'data.gate', gate);
+  }
+});
+
+test('G10: backfill importa a linha G10 do learning-data com o mesmo id do emissor', async () => {
+  const bf = require('../../scripts/lib/backfill');
+  const line = { kind: 'gate', gate: 'G10', status: 'pass', stage: 'release', measured_value: 0.55, repository: 'dono/esteira', commit: SHA, run_id: 51970071377, run_attempt: 1, workflow: 'release', date: '2026-12-26T10:00:00Z' };
+  const [fromBackfill] = await bf.gateEventsFromLearning([line, { ...line, gate: 'G11' }]);
+  assert.equal(fromBackfill.data.gate, 'G10');
+  assert.deepEqual(validate(fromBackfill), { ok: true });
+  const live = await ev.gateEventFromReport({ gate: 'G10', status: 'pass', stage: 'release', measured: { value: 0.55 }, context: { repository: line.repository, commit: SHA, run_id: line.run_id, run_attempt: 1, workflow: 'release.yml' }, finished_at: line.date });
+  assert.equal(fromBackfill.id, live.id);
+});
+
+test('G10: o job events do release baixa o artifact do G10 da tentativa usada e o emite', () => {
+  const wf = fs.readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8');
+  const events = wf.slice(wf.indexOf('\n  events:\n'));
+  assert.match(events, /needs: \[gates, image, g10, promote, e2e\]/);
+  assert.match(events, /name: \$\{\{ needs\.g10\.outputs\.report_artifact \}\}\n\s+path: reports\/g10/);
+  assert.match(events, /node scripts\/emit-event\.js gates --dir reports\/g10 \\\n\s+--source-commit "\$GITHUB_SHA" --deploy-commit "\$\{DEPLOY_COMMIT:-\}" --evidence-url "\$\{EVIDENCE_G10:-\}"/);
+  assert.match(events, /EVIDENCE_G10: \$\{\{ needs\.g10\.outputs\.evidence_url \}\}/);
+  assert.match(wf, /evidence_url: \$\{\{ steps\.evidence\.outputs\.artifact-url \}\}[^]*name=gates-report-g10-a/);
+});

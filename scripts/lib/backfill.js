@@ -59,7 +59,7 @@ async function gateEventsFromLearning(lines, { thresholds = {}, simulatedRuns = 
   const sim = { simulatedRuns: asSet(simulatedRuns), simulatedCommits: asSet(simulatedCommits) };
   const out = [];
   for (const l of lines) {
-    if (l.kind !== 'gate' || !/^(G[1-9]|W[1-3])$/.test(l.gate || '')) continue;
+    if (l.kind !== 'gate' || !/^(G[1-9]|G10|W[1-3])$/.test(l.gate || '')) continue;
     const subject = l.source_commit || l.commit;
     if (!SHA_RE.test(subject || '') || !l.run_id) continue;
     const toolError = l.status === 'error';

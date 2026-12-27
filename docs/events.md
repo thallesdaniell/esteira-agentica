@@ -34,8 +34,18 @@ CloudEvents 1.0, formato JSON (structured mode). Campos fora desta lista são re
 | `pr` | quando há PR | número do PR |
 | `simulated` | não (extensão) | `true` quando a falha foi **injetada de propósito**: cenário `incident` do e2e, deploy a partir de `incident/<run>` ou `FAULT_RATE` > 0 no commit de ambiente. Ausente = real (os emissores nunca gravam `false`). Ver [Real e simulado](#real-e-simulado) |
 | `env` | sim | `"sandbox"` |
-| `schemaversion` | sim | `"1"` (mudança incompatível sobe para `"2"`; campos novos opcionais não sobem: `simulated` e `data.occurred_at` entraram sem subir) |
+| `schemaversion` | sim | `"1"` (mudança incompatível sobe para `"2"`; campos novos opcionais e valores novos aceitos não sobem: `simulated`, `data.occurred_at` e o gate `G10` entraram sem subir, ver [histórico do schema](#histórico-do-schema-v1)) |
 | `data` | sim | objeto do tipo (abaixo) |
+
+### Histórico do schema v1
+
+Mudanças aditivas: um evento válido antes continua válido, e quem lê ignora o que não conhece.
+
+| Data | Mudança | Onde |
+|---|---|---|
+| 2026-12-18 | extensão `simulated` (falha injetada de propósito) | envelope |
+| 2026-12-18 | `data.occurred_at` (hora do fato, ordena a linha do tempo) | `pipeline.gate.finished` |
+| 2026-12-26 | `data.gate` aceita `G10` (prova de comportamento do G9, `gates-report-g10`) | `pipeline.gate.finished` |
 
 ### Ids determinísticos
 
@@ -138,7 +148,7 @@ Um por gate por run (PR, release, imagem e o G9 do deploy). Origem: `gates-repor
 
 | Campo | Obrig. | Descrição |
 |---|---|---|
-| `gate` | sim | `G1`…`G9`, `W1`…`W3` |
+| `gate` | sim | `G1`…`G10`, `W1`…`W3` (`G10` desde 2026-12-26, aditivo) |
 | `status` | sim | `pass`, `fail`, `warn`, `skip` (status `error` do relatório, ferramenta quebrada, vira `fail` com `tool_error: true`) |
 | `reason` | sim | o porquê, legível: `measured.display` + até 3 achados (`errors`) |
 | `measured` | sim | `measured.value` (número ou `null`) |
@@ -485,16 +495,15 @@ derivado do último `pipeline.gate.finished` de cada gate na janela `?days=`, pe
   teve eventos simulados na janela, vem com `ran: false`. Quando o último evento já é real, os dois
   itens são iguais.
 
-O G10 (prova de comportamento do G9, que roda no release da `main`) entra na lista mas ainda vem
-sempre com `ran: false`: esta branch é anterior ao G10, o schema só aceita `G1`-`G9` e `W1`-`W3`
-(`data.gate`), o emissor do release (`scripts/emit-event.js gates`) só lê `gates-report-release` e
-`gates-report-image` (o G10 grava `gates-report-g10`) e o learning-data não tem linhas dele. Para ele
-aparecer com estado, falta, depois de juntar com a `main`: aceitar `G10` no schema e no backfill e
-emitir também o relatório `gates-report-g10`.
+O G10 (prova de comportamento do G9, que roda em todo release da `main`) chega pelo job `events` do
+`release.yml`, que baixa o artifact da tentativa usada (`needs.g10.outputs.report_artifact`,
+`gates-report-g10-a<tentativa>`) e grava o `G10.json` como `pipeline.gate.finished` com `stage`
+`release` e o `evidence_url` do artifact. O backfill também importa as linhas `G10` do learning-data.
+Sem execução na janela, vem com `ran: false`.
 
 | Campo | Valor |
 |---|---|
-| `gate` | `G1`…`G9`, `W1`…`W3` |
+| `gate` | `G1`…`G10`, `W1`…`W3` |
 | `ran` | `false` quando o gate não rodou na janela; aí os outros campos são `null` (`has_reason` e `simulated` ficam `false`) |
 | `status` | `pass`, `fail`, `warn` ou `skip` do último evento |
 | `at` / `time` | hora do fato / hora do evento gravado (ISO 8601) |
