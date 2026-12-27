@@ -235,6 +235,12 @@ jobs:
         env:
           GATES_LOCK_DIGEST: ${{ vars.GATES_LOCK_DIGEST }}
         run: node scripts/gates-lock.js check --commit "$GITHUB_SHA"
+      - name: Deriva dos rulesets (a barreira contra replay em env/sandbox continua ativa)
+        # correção 12: ativos no GitHub = .github/rulesets/ = fixação; liga e desliga em
+        # policy/data/rulesets.json (drift_check)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/rulesets-check.js check
       - name: Conferir e promover (copia deploy/ do SHA aprovado, fixa o digest, assina)
         id: promote
         env:

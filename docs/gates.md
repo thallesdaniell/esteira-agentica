@@ -71,6 +71,7 @@ flowchart LR
      `<n>` = `run_attempt` da tentativa que produziu o resultado usado; o promote lê o nome de
      `needs.<job>.outputs.report_artifact`, nunca um nome fixo) são
      **desse SHA e deste run** e todos passaram (desde a correção 5 o `G10` não pode vir `skip`) ([`scripts/lib/promote.js`](../scripts/lib/promote.js), `verifyGateReports`);
+   - os rulesets ativos são os versionados (`scripts/rulesets-check.js`, correção 12; desligada até os rulesets existirem);
    - o SHA não é mais antigo que o código já promovido (re-run de um release velho não faz downgrade;
      para voltar versão, revert na `main`);
    - a chave do secret é a mesma da chave pública versionada.
@@ -1446,6 +1447,23 @@ um commit novo por cima, e esse o Argo CD só aplica com a assinatura do release
 mais novo que o anterior. O hash do commit pai faz parte do conteúdo assinado, então a cadeia de commits já é uma
 sequência monotônica assinada.
 
+**O ruleset não some em silêncio: checagem de deriva no release.** A barreira mora na configuração do GitHub, fora do
+diff e do `gates.lock`. Por isso o job `promote` roda [`scripts/rulesets-check.js`](../scripts/rulesets-check.js)
+**antes** do `promote.sh`: lê os rulesets ativos pela API e compara com `.github/rulesets/`. Ruleset ausente ou
+repetido, `enforcement` diferente de `active`, bypass, alvo (`ref_name`) ou regras diferentes reprovam, e nada é
+promovido. Erro da API também reprova.
+- **Bypass.** A API só devolve `bypass_actors` a quem administra o repositório, e o `GITHUB_TOKEN` do release não
+  administra: para ele o campo vem **ausente**, o que não prova que esteja vazio. Por isso o dono fixa o `id` e o
+  `updated_at` de cada ruleset em [`policy/data/rulesets.json`](../policy/data/rulesets.json) com
+  `node scripts/rulesets-check.js pin`, que só grava com um token que vê `bypass_actors` vazio. Uma edição posterior
+  muda o `updated_at` e reprova até o dono conferir e fixar de novo, inclusive um ruleset desligado e religado. A
+  prova de que uma edição só de bypass muda o `updated_at` fica para quando os rulesets existirem.
+- **Liga e desliga.** `drift_check` em `policy/data/rulesets.json`: `off` agora, porque os rulesets ainda não existem; o
+  release passa com um aviso. Um segundo PR, logo depois de criá-los, grava as fixações e muda para `on`. O arquivo está
+  no perímetro, então desligar exige o digest do dono. Valor ausente ou inválido reprova.
+- **Limite.** A checagem roda só no release. Entre dois releases um ruleset desligado não gera alerta; o release
+  seguinte acusa.
+
 **Por que não um número de sequência no `promotion.json`.** O Argo CD não lê o `promotion.json`, só confere a assinatura.
 Recusar um número menor pediria um plugin ou um Job `PreSync`, com o último número guardado no cluster. O Job viria do
 próprio commit sincronizado, e as promoções antigas não o têm: o replay de uma delas passaria sem checagem. Seria mais
@@ -1470,7 +1488,7 @@ código no perímetro para repetir o que o git já garante.
   assinatura com a T1 no primeiro pai é fast-forward da T4 e fazia a checagem de downgrade comparar com a T1: o re-run
   de um release antigo assinava de novo o código velho. Agora percorre todos os ancestrais em ordem topológica.
 - `test/scripts/env-branches.test.js` reprova force push em workflow ou script, outro escritor em `env/sandbox` e
-  payload de ruleset com bypass.
+  payload de ruleset com bypass; `test/scripts/rulesets.test.js` cobre a checagem de deriva.
 
 **Fora do que o ruleset cobre.** Quem administra o repositório pode desligar o ruleset (o `GITHUB_TOKEN` dos workflows
 não pode): é o mesmo limite do token do dono descrito na correção 11. Quem administra o cluster pode apontar a

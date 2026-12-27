@@ -1,0 +1,6 @@
+{
+  "rulesets": {
+    "drift_check": "off",
+    "pins": {}
+  }
+}
