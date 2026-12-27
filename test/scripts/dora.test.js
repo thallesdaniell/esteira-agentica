@@ -247,3 +247,15 @@ test('correção 15: relatório explica cada falha, cada promoção, a infra à 
   assert.match(md, /## Deployments em failure fora da conta/);
   assert.match(md, /\| 9 \| sandbox \| `aaaaaaa` \| 3 \| .*chave revogada \|/);
 });
+
+test('dora.js: EVENTS_URL/EVENTS_TOKEN no ambiente não trocam a fonte; a base de eventos só com --source events', () => {
+  const { spawnSync } = require('node:child_process');
+  const script = require.resolve('../../scripts/dora.js');
+  const run = (args, env) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+  const padrao = run([], { EVENTS_URL: 'https://eventos.invalid', EVENTS_TOKEN: 'x' });
+  assert.equal(padrao.status, 1);
+  assert.match(padrao.stderr, /GITHUB_REPOSITORY ausente/); // foi para as promoções assinadas, não para a base
+  const semVars = run(['--source', 'events'], {});
+  assert.equal(semVars.status, 1);
+  assert.match(semVars.stderr, /--source events precisa de EVENTS_URL e EVENTS_TOKEN/);
+});

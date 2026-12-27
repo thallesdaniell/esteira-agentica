@@ -2,8 +2,8 @@
 
 Uma base só, fora do cluster efêmero, gravada enquanto a esteira roda. Ela alimenta o dashboard
 (deploys, gates, canary, rollbacks e DORA) e é a memória de falhas e incidentes da Entrega 3. O branch
-`learning-data` continua sendo gravado em paralelo (o DORA pelos GitHub Deployments e as marcações do
-QA dependem dele); o histórico anterior à base foi importado pelo backfill (ver [learning-data.md](learning-data.md)).
+`learning-data` continua sendo gravado em paralelo (o DORA publicado o confere, como cache, contra o
+artefato de cada run); o histórico anterior à base foi importado pelo backfill (ver [learning-data.md](learning-data.md)).
 
 | Peça | Onde |
 |---|---|
@@ -14,7 +14,7 @@ QA dependem dele); o histórico anterior à base foi importado pelo backfill (ve
 | Emissor usado nos workflows (retry, NDJSON, reenvio) | [`scripts/emit-event.js`](../scripts/emit-event.js), [`scripts/lib/events.js`](../scripts/lib/events.js) |
 | URL da base (versionada, não é segredo; placeholder → workflows pulam o envio com aviso) | [`events/config/events-url.txt`](../events/config/events-url.txt), lida por [`scripts/events-url.sh`](../scripts/events-url.sh) |
 | Backfill (learning-data + GitHub Deployments) | [`scripts/backfill-events.js`](../scripts/backfill-events.js) |
-| DORA calculado dos eventos | [`events/src/lib/dora.js`](../events/src/lib/dora.js) (`GET /api/dora`, lido por `scripts/dora.js`) |
+| DORA calculado dos eventos | [`events/src/lib/dora.js`](../events/src/lib/dora.js) (`GET /api/dora`, lido por `scripts/dora.js --source events`) |
 
 ## Envelope
 
@@ -540,9 +540,11 @@ primeiro deploy até agora, mín. 1, máx. a janela); lead time = mediana de `le
 falha = (`failure` + `aborted`) ÷ total; restauração = início do deploy com falha até `restored_at`.
 `test/scripts/backfill.test.js` confere que o cálculo pelos eventos dá o mesmo resultado que o
 cálculo antigo pelos GitHub Deployments. `docs/dora.md` continua gerado pelo `dora.yml` e publicado só
-no branch `dora`. O `scripts/dora.js` lê `/api/dora` quando `EVENTS_URL`/`EVENTS_TOKEN` existem e cai
-para os GitHub Deployments (com o learning-data obrigatório) se a base não responder. O `dora.yml` da
-`main` não passa essas variáveis, então hoje publica pela fonte GitHub Deployments.
+no branch `dora`. A fonte do DORA publicado é a da [correção 13](gates.md#fonte-do-dora-correção-13): GitHub
+Deployments, artefato do run e `policy/data/dora-simulated.json`. O `scripts/dora.js` só lê `/api/dora` com
+`--source events`, para comparar: a base recebeu o histórico do learning-data pelo backfill, sem a conferência
+com o artefato, então não é o padrão nem substitui a fonte em caso de erro. Os números do dashboard podem
+diferir dos do `docs/dora.md` nos deploys de teste do QA, que o backfill não marca como simulados.
 
 ## Portabilidade
 

@@ -1,8 +1,8 @@
 # Dados de aprendizado (branch `learning-data`)
 
 > Desde a Entrega 1.5 os mesmos fatos vão também para a base de eventos ([events.md](events.md)),
-> que alimenta o dashboard. O `learning-data` continua sendo gravado em paralelo: o DORA da fonte
-> GitHub Deployments (`applyLearning`) e as marcações `simulated` do QA dependem dele.
+> que alimenta o dashboard. O `learning-data` continua sendo gravado em paralelo, como
+> [cache conferido pelo DORA](#fonte-do-dora-este-branch-é-cache).
 
 Cada resultado de gate e cada desfecho de deploy vira **uma linha JSON**, append-only, no branch
 órfão `learning-data`. Não há IA nesta entrega. Os dados se acumulam para as Entregas 2 e 3
