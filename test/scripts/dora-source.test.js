@@ -5,6 +5,7 @@
 // gates-report-deploy, conferido pelo digest; cache diferente da fonte derruba o DORA.
 // Correção 14 (revalidação 13): o deploy é a promoção assinada de env/sandbox e o artefato é o
 // do run do release que ela cita. Run avulso do e2e-cluster não conta.
+// Correção 15 (revalidação 14): o desfecho também vem dos passos do job deploy, em toda tentativa.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -38,11 +39,13 @@ const g9 = (status, value, ctx = {}) => ({ gate: 'G9', status, measured: { value
 const dj = (status, value, extra = {}) => ({ kind: 'deploy', deployment_id: 1, run_id: 7, run_attempt: 1, deploy_commit: C, source_commit: S, status, measured_value: value, started_at: T1, date: T2, aborted_at: null, restored_at: null, ...extra });
 const run = (extra = {}) => ({ id: 7, path: '.github/workflows/release.yml', event: 'push', head_branch: 'main', head_sha: S, head_repository: { full_name: REPO }, status: 'completed', conclusion: 'success', updated_at: '2026-12-26T10:06:00Z', ...extra });
 
+const attemptOf = (kind, n = 1, step = 'E2E (aplica a imagem nova)') => ({ kind, run_attempt: n, job_id: 100 + n, step, reason: `motivo ${kind}`, started_at: T0, finished_at: T1 });
+
 /** lê a promoção com um artefato por item de `files`; `over` troca partes */
 function read(files, over = {}) {
   const bufs = files.map(zip);
   const artifacts = bufs.map((b, i) => ({ id: i, digest: sha(b), expired: false, ...over.artifact }));
-  return src.readSource(over.promotion || promotion(), { repo: REPO, run: 'run' in over ? over.run : run(), artifacts, download: async (a) => over.bytes || bufs[a.id], windowDays: 30, now: NOW });
+  return src.readSource(over.promotion || promotion(), { repo: REPO, run: 'run' in over ? over.run : run(), artifacts, jobs: over.jobs || [attemptOf('success')], strays: over.strays, download: async (a) => over.bytes || bufs[a.id], windowDays: 30, now: NOW });
 }
 
 test('readSource: desfecho, medição e horários vêm do deploy.json do run citado', async () => {
@@ -92,13 +95,85 @@ test('readSource: sem artefato só passa o primeiro deploy (previous_deploy_comm
 });
 
 test('readSource: run em andamento ou vermelho antes de medir não tem desfecho, e diz por quê', async () => {
-  const a = await read([], { run: run({ status: 'in_progress', conclusion: null }) });
+  const a = await read([], { run: run({ status: 'in_progress', conclusion: null }), jobs: [attemptOf('running')] });
   assert.deepEqual([a.status, a.reason], [null, 'run em andamento']);
-  const b = await read([{ 'x.json': {} }], { run: run({ conclusion: 'failure' }) });
+  const b = await read([], { run: run({ conclusion: 'failure' }), jobs: [] });
   assert.equal(b.status, null);
-  assert.match(b.reason, /terminou em failure sem medir/);
+  assert.match(b.reason, /terminou em failure sem rodar o job deploy/);
   // com medição, o desfecho vale mesmo com o run aberto (um re-run não esconde o rollback)
   assert.equal((await read([{ 'deploy.json': dj('rollback', 0.5) }], { run: run({ status: 'in_progress', conclusion: null }) })).status, 'rollback');
+});
+
+test('correção 15: job deploy que falhou depois de aplicar a imagem é falha, mesmo sem artefato e com re-run verde', async () => {
+  const red = { run: run({ conclusion: 'failure' }) };
+  const d = await read([], { ...red, jobs: [attemptOf('change')] });
+  assert.deepEqual([d.status, d.finished_at, d.failures.map((f) => [f.source, f.run_id, f.run_attempt, f.step])], ['failure', T1, [['passo', 7, 1, 'E2E (aplica a imagem nova)']]]);
+  // a tentativa 2 mediu e passou; a 1 falhou depois do apply e não publicou artefato
+  const again = await read([{ 'deploy.json': dj('success', 0, { run_attempt: 2 }) }], { jobs: [attemptOf('change'), attemptOf('success', 2)] });
+  assert.deepEqual([again.status, again.failures.length, again.finished_at], ['failure', 1, T1]);
+  // o canary passou e um passo seguinte falhou
+  assert.equal((await read([{ 'deploy.json': dj('success', 0) }], { ...red, jobs: [attemptOf('change')] })).status, 'failure');
+});
+
+test('correção 15: rollback no artefato é falha com o passo e a tentativa; os horários do rollback ficam', async () => {
+  const d = await read([{ 'deploy.json': dj('rollback', 0.5, { aborted_at: T1, restored_at: T2 }) }], { run: run({ conclusion: 'failure' }), jobs: [attemptOf('change')] });
+  assert.deepEqual([d.status, d.restored_at], ['rollback', T2]);
+  assert.deepEqual(d.failures.map((f) => f.source), ['artefato', 'passo']);
+});
+
+test('correção 15: infra antes de aplicar a imagem não é falha de mudança e fica à parte', async () => {
+  const infra = attemptOf('infra', 1, 'Base');
+  const d = await read([{ 'deploy.json': dj('success', 0, { run_attempt: 2 }) }], { jobs: [infra, attemptOf('success', 2)] });
+  assert.deepEqual([d.status, d.failures, d.infra.map((x) => [x.run_id, x.run_attempt, x.step])], ['success', [], [[7, 1, 'Base']]]);
+  // só infra: a imagem nunca chegou ao cluster, então não há deploy para contar
+  const never = await read([], { run: run({ conclusion: 'failure' }), jobs: [infra] });
+  assert.deepEqual([never.status, never.infra.length], [null, 1]);
+  assert.match(never.reason, /imagem nova não chegou ao cluster/);
+  // um rollback medido na mesma tentativa desmente a infra
+  await assert.rejects(read([{ 'deploy.json': dj('rollback', 0.5) }], { run: run({ conclusion: 'failure' }), jobs: [infra] }), /tentativa 1 .*infra.* e o artefato registra o deploy/);
+});
+
+test('correção 15: run verde sem tentativa verde do job deploy na API é recusado', async () => {
+  await assert.rejects(read([{ 'deploy.json': dj('success', 0) }], { jobs: [] }), /sem job deploy/);
+});
+
+test('correção 15: rollback de um run avulso só conta se o deploy_commit for a própria promoção', async () => {
+  const files = [{ 'deploy.json': dj('success', 0) }];
+  const stray = { run_id: 99, run_attempt: 1, deploy_commit: C, source_commit: S, status: 'rollback', started_at: T1, finished_at: T2, aborted_at: T1, restored_at: T2 };
+  const d = await read(files, { strays: [stray] });
+  assert.deepEqual([d.status, d.restored_at, d.failures.map((f) => [f.source, f.run_id])], ['rollback', T2, [['incident', 99]]]);
+  // o incident do e2e cria um commit filho, com o mesmo source_commit: não é a promoção
+  assert.equal((await read(files, { strays: [{ ...stray, deploy_commit: 'e'.repeat(40) }] })).status, 'success');
+  assert.equal((await read(files, { strays: [{ ...stray, status: 'success' }] })).status, 'success');
+});
+
+test('correção 15: readStray só lê run do e2e-cluster da main, com o digest conferido', async () => {
+  const buf = zip({ 'deploy.json': dj('rollback', 0.5, { run_id: 99 }) });
+  const e2e = (extra = {}) => run({ id: 99, path: '.github/workflows/e2e-cluster.yml', event: 'workflow_dispatch', ...extra });
+  const go = (r, a = {}) => src.readStray(r, { repo: REPO, artifacts: [{ id: 1, digest: sha(buf), expired: false, ...a }], download: async () => buf });
+  assert.deepEqual((await go(e2e())).map((x) => [x.run_id, x.deploy_commit, x.status]), [[99, C, 'rollback']]);
+  assert.deepEqual(await go(e2e({ head_branch: 'feat/x' })), []);
+  assert.deepEqual(await go(run({ id: 99 })), []);
+  assert.deepEqual(await go(e2e(), { expired: true }), []);
+  await assert.rejects(go(e2e(), { digest: 'sha256:0' }), /run 99.*digest/);
+  await assert.rejects(go(e2e({ id: 98 })), /diz que é do run 99/);
+});
+
+test('correção 15: deployments em failure fora da conta aparecem com o motivo', () => {
+  const P = 'd'.repeat(40);
+  const dep = (id, deploy_commit, extra = {}) => ({ id, environment: 'sandbox', sha: S, created_at: T1, run_id: 50, workflow: 'e2e-cluster.yml', deploy_commit, ...extra });
+  const args = {
+    promotions: [{ commit: C, run_id: 7, status: 'rollback' }, { commit: P, run_id: 8, status: 'success' }],
+    ignored: [{ commit: 'f'.repeat(40), reason: 'assinada pela chave revogada K' }],
+    marks: new Map([[4, { note: 'qa-attack' }]]),
+  };
+  const out = src.uncounted([dep(1, C, { run_id: 7 }), dep(2, 'f'.repeat(40)), dep(3, 'e'.repeat(40)), dep(4, 'f'.repeat(40)), dep(5, null), dep(6, P)], args);
+  assert.deepEqual(out.map((x) => x.id), [2, 3, 4, 5, 6]);
+  assert.match(out[0].reason, /promoção f{12} assinada pela chave revogada K/);
+  assert.match(out[1].reason, /e{12} não é promoção de env\/sandbox; run do e2e-cluster\.yml/);
+  assert.match(out[2].reason, /revogada K; teste marcado qa-attack/);
+  assert.match(out[3].reason, /sem deploy_commit/);
+  assert.match(out[4].reason, /promoção assinada d{12}, que conta como success/);
 });
 
 test('readSource: artefato expirado reprova dentro da janela e fica não conferido fora dela', async () => {
@@ -141,6 +216,8 @@ test('compareLearning: linha de e2e avulso não é comparada nem conta; deploy n
   assert.deepEqual(src.compareLearning(deploys, [...good, rec(8874863702, 'incident', 52057416352, 'rollback', 0.5567)], NONE), []);
   assert.deepEqual(src.compareLearning([deploy('p1', 7, 'success', null, { verified: false, attempts: [] })], [rec(1, 'p1', 7, 'success', 0.2)], NONE), []);
   assert.deepEqual(src.compareLearning([{ commit: 'p1', run_id: 7, status: null, attempts: [] }], [], NONE), []);
+  // correção 15: falha vista só no passo do job não tem linha para comparar
+  assert.deepEqual(src.compareLearning([{ commit: 'p1', run_id: 7, status: 'failure', attempts: [], verified: true }], [], NONE), []);
 });
 
 // o ataque da revalidação 12: um fast-forward que muda `simulated` levava o DORA de 55 para 67 deploys

@@ -40,6 +40,12 @@
 # se um promote andou o branch durante o setup (run 50337947540 esperou 15 min
 # por 5c07e30 enquanto o Argo CD já estava em 11855f8), segue o topo novo se
 # for assinado pelo release ou falha na hora com a causa.
+# E2E_PHASE (correção 15): o workflow roda o canary em dois passos, para a API do Actions dizer se
+#   a falha veio antes ou depois de a imagem nova chegar ao cluster (policy/data/dora-steps.json):
+#   base    cluster, Argo CD e a versão estável (BASE) Healthy; sem BASE (primeiro deploy), só o
+#           cluster, sem a Application. Guarda alvo e base em $E2E_STATE.
+#   deploy  continua do $E2E_STATE no mesmo cluster: troca o targetRevision para o alvo.
+#   all     (padrão) tudo num passo só.
 # Variáveis: SCENARIO, EXPECT (success|refused; refused só com smoke), TARGET_REF,
 #   BASE_REF, EXPECT_COMMIT (SHA do release; canary), FAULT_RATE (0.6), RECORD=1 (GitHub
 #   Deployment + learning-data), ENV_BRANCH (env/sandbox), GITHUB_TOKEN (ver bootstrap.sh),
@@ -54,6 +60,8 @@ BASE_REF="${BASE_REF:-}"
 FAULT_RATE="${FAULT_RATE:-0.6}"
 EXPECT_COMMIT="${EXPECT_COMMIT:-}"
 RECORD="${RECORD:-0}"
+E2E_PHASE="${E2E_PHASE:-all}"
+E2E_STATE="${E2E_STATE:-${RUNNER_TEMP:-/tmp}/e2e-base.env}"
 NS=sandbox
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPORT_DIR="$ROOT/gates-report"
@@ -64,6 +72,12 @@ cd "$ROOT"
 case "$EXPECT_INPUT" in success|refused) ;; *) echo "EXPECT inválido: $EXPECT_INPUT (success|refused)" >&2; exit 2 ;; esac
 if [[ "$EXPECT_INPUT" == refused && "$SCENARIO" != smoke ]]; then
   echo "EXPECT=refused só vale para SCENARIO=smoke (unsigned já é um teste de recusa)" >&2; exit 2
+fi
+case "$E2E_PHASE" in all|base|deploy) ;; *) echo "E2E_PHASE inválida: $E2E_PHASE (all|base|deploy)" >&2; exit 2 ;; esac
+if [[ "$E2E_PHASE" != all && "$SCENARIO" != canary ]]; then echo "E2E_PHASE=$E2E_PHASE só vale para SCENARIO=canary" >&2; exit 2; fi
+if [[ "$E2E_PHASE" == deploy ]]; then
+  # o alvo e a base são os que a fase base resolveu, mesmo que env/sandbox tenha andado
+  read -r TARGET_REF BASE_REF < "$E2E_STATE" || { echo "sem $E2E_STATE: rode antes E2E_PHASE=base" >&2; exit 2; }
 fi
 # argocd/ conferido com a política do G7 antes de qualquer push ou instalação
 "$ROOT/scripts/check-argocd.sh"
@@ -186,7 +200,16 @@ if [[ -n "$BASE" ]]; then FIRST_REVISION="$BASE"
 elif [[ -n "$UNSIGNED_BRANCH" ]]; then FIRST_REVISION="$UNSIGNED_BRANCH"
 elif [[ "$TARGET_REF" == "$ENV_BRANCH" ]]; then FIRST_REVISION="$ENV_BRANCH"
 else FIRST_REVISION="$TARGET"; fi
-TARGET_REVISION="$FIRST_REVISION" "$ROOT/scripts/bootstrap.sh"
+if [[ "$E2E_PHASE" == base ]]; then
+  printf '%s %s\n' "$TARGET" "$BASE" > "$E2E_STATE"
+  if [[ -z "$BASE" ]]; then
+    SKIP_APP=1 "$ROOT/scripts/bootstrap.sh"
+    log "fase base: cluster pronto; sem versão estável anterior, a Application entra na fase deploy"
+    exit 0
+  fi
+fi
+# na fase deploy com BASE o cluster e a versão estável já estão de pé
+if [[ "$E2E_PHASE" != deploy || -z "$BASE" ]]; then TARGET_REVISION="$FIRST_REVISION" "$ROOT/scripts/bootstrap.sh"; fi
 
 app() { kubectl -n argocd get application web -o json 2>/dev/null || echo '{}'; }
 app_field() { app | node -e '
@@ -288,7 +311,9 @@ if [[ "$FIRST_REVISION" == "$ENV_BRANCH" ]]; then
   fi
 fi
 
-if ! wait_synced_healthy "$( [[ -n "$BASE" ]] && echo "$BASE" || echo "$TARGET")" 900; then
+if [[ "$E2E_PHASE" == deploy && -n "$BASE" ]]; then
+  log "fase deploy: ${BASE:0:12} já ficou Healthy na fase base"
+elif ! wait_synced_healthy "$( [[ -n "$BASE" ]] && echo "$BASE" || echo "$TARGET")" 900; then
   dump
   SIGERR="$(app_field errors)"
   if [[ -n "$SIGERR" ]]; then
@@ -298,6 +323,10 @@ if ! wait_synced_healthy "$( [[ -n "$BASE" ]] && echo "$BASE" || echo "$TARGET")
   exit 1
 fi
 log "versão servida: $(app_version)"
+if [[ "$E2E_PHASE" == base ]]; then
+  log "fase base: ${BASE:0:12} Healthy; a imagem nova ainda não foi aplicada"
+  exit 0
+fi
 
 # ---------------------------------------------------------------- unsigned
 if [[ "$SCENARIO" == "unsigned" ]]; then

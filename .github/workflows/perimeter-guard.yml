@@ -6,11 +6,13 @@
 # a árvore do PR só como DADOS (git ls-tree / git cat-file em scripts/lib/perimeter.js):
 #   - nenhum checkout executável do head: o working tree é o da main;
 #   - nenhum npm ci, nenhum script, nenhuma ação ou arquivo do PR é executado;
-#   - sem secrets; GITHUB_TOKEN só com contents: read (o fetch de refs/pull/<n>/head);
+#   - sem secrets; GITHUB_TOKEN só de leitura: contents (fetch de refs/pull/<n>/head e
+#     comparação com a main) e pull-requests (estado e head atuais do PR);
 #   - nenhum valor do evento é interpolado em run: (só via env, e o SHA é validado).
 # Exige: árvore protegida do head = gates.lock do head = vars.GATES_LOCK_DIGEST (a main)
-# ou, correção 14, vars.GATES_LOCK_APPROVED = <digest>@<número DESTE PR>: a aprovação de um PR
-# não vale em outro. Só o dono grava as duas.
+# ou, correção 15, vars.GATES_LOCK_APPROVED = <digest>@<número DESTE PR>@<head sha>, com o PR
+# aberto, o head atual igual a esse sha e nenhum commit da main faltando nele (API): a aprovação
+# não vale em outro PR, depois de push ou rebase, nem num PR antigo reaberto. Só o dono grava as duas.
 #
 # Check obrigatório ("perimeter-guard") da branch protection da main (desde 2026-12-27):
 # PR obrigatório, strict, enforce_admins, sem bypass. Repo público: o GitHub bloqueia
@@ -25,6 +27,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: perimeter-guard-${{ github.event.pull_request.number }}
@@ -57,4 +60,5 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GATES_LOCK_DIGEST: ${{ vars.GATES_LOCK_DIGEST }}
           GATES_LOCK_APPROVED: ${{ vars.GATES_LOCK_APPROVED }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/gates-lock.js check --commit "$HEAD_SHA" --pr "$PR_NUMBER"

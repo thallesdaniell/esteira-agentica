@@ -150,9 +150,23 @@ jobs:
           G10_SKIP_G7: ${{ inputs.g10_skip_g7 && '1' || '0' }}
           G10_EXPECT: ${{ inputs.g10_expect || 'pass' }}
         run: scripts/g10.sh
-      - name: E2E
+      # correção 15: o canary roda em dois passos. O DORA lê a conclusion de cada um na API: falha
+      # até aqui é infra; do passo seguinte em diante é falha de mudança. Os nomes dos passos estão
+      # em policy/data/dora-steps.json (test/scripts/dora-steps.test.js confere)
+      - name: Base estável no cluster (antes da imagem nova)
+        if: inputs.scenario == 'canary'
+        env:
+          E2E_PHASE: base
+          GITHUB_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+          SCENARIO: canary
+          TARGET_REF: ${{ inputs.target_ref || 'env/sandbox' }}
+          BASE_REF: ${{ inputs.base_ref }}
+        run: scripts/e2e.sh
+      - name: E2E (aplica a imagem nova)
         if: inputs.scenario != 'g10'
         env:
+          E2E_PHASE: ${{ inputs.scenario == 'canary' && 'deploy' || 'all' }}
           GITHUB_TOKEN: ${{ github.token }}
           GHCR_USER: ${{ github.actor }}
           SCENARIO: ${{ inputs.scenario || 'smoke' }}

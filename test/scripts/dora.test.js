@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { outcome, median, classify, computeDora, renderDoraMarkdown, summarizeRuns } = require('../../scripts/lib/dora');
+const { outcome, classification, infraFailures, median, classify, computeDora, renderDoraMarkdown, summarizeRuns } = require('../../scripts/lib/dora');
 
 const now = new Date('2026-12-31T00:00:00Z');
 const dep = (id, sha, started, status, finished, extra = {}) => ({ commit: `p${id}`, source_commit: sha, run_id: id, status, started_at: started, finished_at: finished, ...extra });
@@ -172,4 +172,30 @@ test('markdown diz a fonte e o que ficou fora da conta', () => {
   assert.match(md, /promoções assinadas pela chave do release/);
   assert.match(md, /1 \(sem assinatura\), 2 \(assinada pela chave revogada K\)/);
   assert.match(md, /`abcdef0` \(run 6: run em andamento\)/);
+});
+
+test('correção 15: relatório explica cada falha, cada promoção, a infra à parte e os deployments fora da conta', () => {
+  const C1 = '1'.repeat(40);
+  const C2 = '2'.repeat(40);
+  const mk = (commit, extra) => ({ commit, source_commit: 'a'.repeat(40), run_id: 7, started_at: '2026-12-13T09:55:00Z', finished_at: '2026-12-13T10:00:00Z', failures: [], infra: [], ...extra });
+  const infra = { run_id: 8, run_attempt: 1, job_id: 5, step: 'Base', reason: 'argocd-redis | não subiu', finished_at: '2026-12-13T10:00:00Z' };
+  const list = [
+    mk(C1, { status: 'failure', failures: [{ source: 'passo', run_id: 7, run_attempt: 1, step: 'E2E', reason: 'passo em failure' }] }),
+    mk(C2, { run_id: 8, status: 'success', infra: [infra], job_attempts: 2 }),
+  ];
+  const d = computeDora({ deploys: list, now });
+  assert.equal(d.metrics.change_failure_rate.percent, 50);
+  assert.deepEqual(d.events.map((e) => e.failures.length).sort(), [0, 1]);
+  d.classification = classification(list);
+  d.infra_failures = infraFailures(list, { now, windowDays: 30 });
+  assert.deepEqual([d.infra_failures.count, d.infra_failures.items[0].promotion], [1, C2]);
+  assert.equal(infraFailures(list, { now: new Date('2027-03-01T00:00:00Z'), windowDays: 30 }).count, 0);
+  d.uncounted_failures = [{ id: 9, environment: 'sandbox', sha: 'a'.repeat(40), run_id: 3, created_at: '2026-12-13T10:00:00Z', reason: 'chave revogada' }];
+  const md = renderDoraMarkdown(d);
+  assert.match(md, /\| `1111111` \| 7 \| falha de mudança \| .*tentativa 1, passo `E2E`: passo em failure/);
+  assert.match(md, /\| `2222222` \| 8 \| sucesso \| /);
+  assert.match(md, /## Falhas de pipeline por infra \(fora da taxa de falha\)/);
+  assert.match(md, /\| 8 \| 1 \| `2222222` \| `Base` \| argocd-redis \\\| não subiu \|/);
+  assert.match(md, /## Deployments em failure fora da conta/);
+  assert.match(md, /\| 9 \| sandbox \| `aaaaaaa` \| 3 \| .*chave revogada \|/);
 });

@@ -21,10 +21,10 @@ test('perimeter-guard: só pull_request_target na main', () => {
   for (const ev of ['pull_request:', 'push:', 'workflow_dispatch', 'workflow_run', 'issue_comment']) assert.ok(!body.includes(ev), ev);
 });
 
-test('perimeter-guard: permissions mínimas (só contents: read) e nenhum secret', () => {
+test('perimeter-guard: permissions mínimas (só leitura: contents e pull-requests) e nenhum secret', () => {
   const perm = body.match(/^permissions:\n((?: {2}.+\n)+)/m);
   assert.ok(perm, 'bloco permissions no topo');
-  assert.deepEqual(perm[1].trim().split('\n').map((s) => s.trim()), ['contents: read']);
+  assert.deepEqual(perm[1].trim().split('\n').map((s) => s.trim()), ['contents: read', 'pull-requests: read']);
   assert.ok(!/^ +permissions:/m.test(body), 'sem permissions por job');
   assert.ok(!/secrets\./.test(body), 'sem secrets');
   assert.ok(!/secrets:\s*inherit/.test(body));

@@ -11,8 +11,9 @@
  *        [--learning-file data/deploys.jsonl | --learning-ref origin/learning-data] [--no-learning]
  *
  * Um deploy = um commit de env/sandbox assinado pela chave atual do release
- * (lib/promotions.js, correção 14); desfecho, medição e horários vêm do artefato do run que
- * ele cita (lib/dora-source.js). A API de Deployments não é lida. Os deploys de teste vêm de
+ * (lib/promotions.js, correção 14); desfecho, medição e horários vêm dos passos do job deploy e
+ * do artefato do run que ele cita (lib/dora-source.js e lib/dora-steps.js, correção 15). A API de
+ * Deployments só alimenta a lista dos failure fora da conta, com o motivo. Os deploys de teste vêm de
  * policy/data/dora-simulated.json. O learning-data é cache e é obrigatório (falha fechada): se
  * divergir da fonte, o DORA falha dizendo a entrada. --no-learning só para diagnóstico.
  */
@@ -21,9 +22,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { gh, ghBuffer, paginate } = require('./github');
 const { spawnSync } = require('node:child_process');
-const { computeDora, renderDoraMarkdown, summarizeRuns, applySimulated } = require('./lib/dora');
+const { computeDora, renderDoraMarkdown, summarizeRuns, applySimulated, classification, infraFailures } = require('./lib/dora');
 const { parseJsonl } = require('./lib/learning');
-const { ARTIFACT, MARKS_FILE, parseMarks, readSource, compareLearning, applyLimit } = require('./lib/dora-source');
+const { ARTIFACT, MARKS_FILE, E2E_WORKFLOW, parseMarks, readSource, readStray, compareLearning, applyLimit, uncounted } = require('./lib/dora-source');
+const { STEPS_FILE, parseSteps, classifyJobs } = require('./lib/dora-steps');
 const { readPromotions } = require('./lib/promotions');
 
 function arg(name, fallback) {
@@ -64,19 +66,15 @@ async function firstCommitOfPr(repo, sha, cache) {
   return result;
 }
 
-/** Desfecho de cada promoção assinada, na mesma ordem (lib/dora-source.js readSource). */
-async function loadDeploys(repo, promotions, runs, windowDays) {
-  const runById = new Map(runs.map((r) => [r.id, r]));
-  const deploys = new Array(promotions.length);
+/** fn(item) para cada item, 8 por vez, na mesma ordem; junta os erros e lança todos. */
+async function each(items, fn) {
+  const out = new Array(items.length);
   const errors = [];
-  const todo = [...promotions.entries()];
+  const todo = [...items.entries()];
   const worker = async () => {
     for (let next = todo.shift(); next; next = todo.shift()) {
-      const [i, p] = next;
       try {
-        const run = runById.get(p.run_id) || (await gh('GET', `/repos/${repo}/actions/runs/${p.run_id}`, null, { allow404: true }));
-        const artifacts = run ? await paginate(`/repos/${repo}/actions/runs/${p.run_id}/artifacts?name=${ARTIFACT}`, 'artifacts') : [];
-        deploys[i] = await readSource(p, { repo, run, artifacts, download: (a) => ghBuffer(`/repos/${repo}/actions/artifacts/${a.id}/zip`), windowDays });
+        out[next[0]] = await fn(next[1]);
       } catch (err) {
         errors.push(err.message);
       }
@@ -84,7 +82,58 @@ async function loadDeploys(repo, promotions, runs, windowDays) {
   };
   await Promise.all(Array.from({ length: 8 }, worker));
   if (errors.length) throw new Error(`fonte do DORA ilegível:\n  - ${errors.sort().join('\n  - ')}`);
-  return deploys;
+  return out;
+}
+
+/** Desfecho de cada promoção assinada, na mesma ordem (lib/dora-source.js readSource). */
+async function loadDeploys(repo, promotions, runs, windowDays) {
+  const rules = parseSteps(fs.readFileSync(path.join(__dirname, '..', STEPS_FILE), 'utf8'));
+  const runById = new Map(runs.map((r) => [r.id, r]));
+  const artifactsOf = (id) => paginate(`/repos/${repo}/actions/runs/${id}/artifacts?name=${ARTIFACT}`, 'artifacts');
+  const download = (a) => ghBuffer(`/repos/${repo}/actions/artifacts/${a.id}/zip`);
+  // e2e avulso só pode ter medido uma promoção que já existia
+  const first = Math.min(...promotions.map((p) => Date.parse(p.committed_at)));
+  const e2e = runs.filter((r) => r.path === E2E_WORKFLOW && Date.parse(r.updated_at) >= first);
+  const strays = (await each(e2e, async (run) => readStray(run, { repo, artifacts: await artifactsOf(run.id), download }))).flat();
+  return each(promotions, async (p) => {
+    const run = runById.get(p.run_id) || (await gh('GET', `/repos/${repo}/actions/runs/${p.run_id}`, null, { allow404: true }));
+    const artifacts = run ? await artifactsOf(p.run_id) : [];
+    const jobs = run ? classifyJobs(await paginate(`/repos/${repo}/actions/runs/${p.run_id}/jobs?filter=all`, 'jobs'), rules) : [];
+    return readSource(p, { repo, run, artifacts, jobs, strays, download, windowDays });
+  });
+}
+
+const DEPLOYMENTS = `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
+  deployments(first: 100, after: $after, orderBy: { field: CREATED_AT, direction: DESC }) {
+    pageInfo { hasNextPage endCursor } nodes { databaseId environment commitOid createdAt payload latestStatus { state } } } } }`;
+
+/** GitHub Deployments em failure criados na janela (só para a lista do que ficou fora da conta). */
+async function failedDeployments(repo, since, runs) {
+  const workflowOf = new Map(runs.map((r) => [r.id, path.basename(r.path)]));
+  const [owner, name] = repo.split('/');
+  const out = [];
+  for (let after = null; ; ) {
+    const r = await gh('POST', '/graphql', { query: DEPLOYMENTS, variables: { owner, name, after } });
+    if (r.errors) throw new Error(`GraphQL deployments: ${r.errors.map((e) => e.message).join('; ')}`);
+    const { nodes, pageInfo } = r.data.repository.deployments;
+    for (const d of nodes) {
+      if (Date.parse(d.createdAt) < since || !d.latestStatus || !['FAILURE', 'ERROR'].includes(d.latestStatus.state)) continue;
+      let p = d.payload;
+      for (let i = 0; i < 2 && typeof p === 'string'; i++) {
+        try {
+          p = JSON.parse(p);
+        } catch {
+          p = null;
+        }
+      }
+      // qualquer workflow com deployments: write escreve o payload: só entra o que tem formato de id
+      const sha = /^[0-9a-f]{40}$/.exec((p && p.deploy_commit) || '');
+      const run = /\/actions\/runs\/([0-9]+)$/.exec((p && p.run_url) || '');
+      out.push({ id: d.databaseId, environment: d.environment, sha: d.commitOid, created_at: d.createdAt, run_id: run ? Number(run[1]) : null, workflow: run ? workflowOf.get(Number(run[1])) || null : null, deploy_commit: sha ? sha[0] : null });
+    }
+    if (!pageInfo.hasNextPage || !nodes.length || Date.parse(nodes.at(-1).createdAt) < since) return out;
+    after = pageInfo.endCursor;
+  }
 }
 
 async function main() {
@@ -114,7 +163,8 @@ async function main() {
     const diff = compareLearning(deploys, learning, marks);
     if (diff.length) throw new Error(`learning-data diverge da fonte (artefato do run e ${MARKS_FILE}):\n  - ${diff.join('\n  - ')}`);
   }
-  const applied = applySimulated(applyLimit(deploys, { maxErrorRate }), marks);
+  const judged = applyLimit(deploys, { maxErrorRate });
+  const applied = applySimulated(judged, marks);
   const noOutcome = deploys.filter((d) => !d.status).map(({ commit, run_id, reason }) => ({ commit, run_id, reason }));
   for (const x of applied.excluded) console.log(`fora do DORA: promoção ${x.id.slice(0, 12)} (${x.sha.slice(0, 7)}): ${x.reason}`);
   for (const x of [...ignored, ...noOutcome]) console.log(`fora do DORA: commit ${x.commit.slice(0, 12)} de env/sandbox: ${x.reason}`);
@@ -122,6 +172,9 @@ async function main() {
   dora.excluded = applied.excluded;
   dora.learning = learning ? { records: learning.length } : null;
   dora.source = { branch: 'env/sandbox', artifact: ARTIFACT, promotions: promotions.length, verified: deploys.filter((d) => d.verified).length, unverified: deploys.filter((d) => d.verified === false).length, ignored, no_outcome: noOutcome };
+  dora.classification = classification(applied.deploys);
+  dora.infra_failures = infraFailures(applied.deploys, { windowDays });
+  dora.uncounted_failures = uncounted(await failedDeployments(repo, Date.now() - windowDays * 86400000, runs), { promotions: deploys, ignored, marks });
   dora.pipeline = summarizeRuns(runs, { windowDays });
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'dora.json'), JSON.stringify(dora, null, 2) + '\n');

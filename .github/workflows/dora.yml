@@ -22,6 +22,7 @@ jobs:
     permissions:
       contents: write      # push só no branch dora
       actions: read
+      deployments: read    # só a lista dos failure fora da conta (correção 15)
       pull-requests: read
     env:
       DORA_BRANCH: dora
@@ -36,8 +37,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          # fonte (correção 14): promoções assinadas de env/sandbox + artefato gates-report-deploy do run que
-          # cada uma cita; a API de Deployments não é lida. O learning-data é cache conferido contra ela
+          # fonte (correções 14 e 15): promoções assinadas de env/sandbox + passos do job deploy e artefato
+          # gates-report-deploy do run que cada uma cita; a API de Deployments é só exibição. O learning-data é cache conferido contra ela
           git fetch --quiet origin +refs/heads/env/sandbox:refs/remotes/origin/env/sandbox +refs/heads/learning-data:refs/remotes/origin/learning-data
           node scripts/dora.js --window 30 --out "$RUNNER_TEMP/dora" --env-ref origin/env/sandbox --learning-ref origin/learning-data
           cat "$RUNNER_TEMP/dora/dora.md" >> "$GITHUB_STEP_SUMMARY"

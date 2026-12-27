@@ -181,12 +181,12 @@ sucesso é o **tempo até a correção** (os dois aparecem separados no [DORA](h
 ## DORA
 
 [`dora.yml`](.github/workflows/dora.yml) roda todo dia (e sob demanda) `scripts/dora.js`, que lê as
-promoções assinadas de `env/sandbox` e o artefato do run que cada uma cita ([fonte](docs/gates.md#fonte-do-dora-correções-13-e-14)) e regenera
+promoções assinadas de `env/sandbox`, os passos do job deploy e o artefato do run que cada uma cita ([fonte](docs/gates.md#fonte-do-dora-correções-13-a-15)) e regenera
 [docs/dora.md](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md) e [docs/dora.json](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.json) do branch `dora` (o `dora.yml` publica só lá, nunca na `main`):
 - frequência de deploy: deploys com sucesso ÷ dias **realmente observados** (do primeiro deploy até
   agora, mínimo 1 dia, máximo a janela), por dia e por semana;
 - lead time (primeiro commit do PR até o deploy com sucesso);
-- taxa de falha em mudanças ((failure + rollback) / total);
+- taxa de falha em mudanças: promoções com falha a partir da aplicação da imagem nova, em qualquer tentativa ÷ total (falha antes disso é infra e aparece à parte);
 - **tempo de restauração (DORA)**: início do deploy com falha até o Argo Rollouts concluir o rollback
   para a versão estável (`restored_at`);
 - **tempo até a correção** (mostrado à parte, sem classe): início do deploy com falha até o próximo
