@@ -91,17 +91,18 @@ const sources = new Map([
   [2, { run_id: 8, status: 'rollback', measured_value: 0.58, verified: true }],
 ]);
 const rec = (id, runId, status, value, extra = {}) => ({ kind: 'deploy', gate: 'G9', deployment_id: id, run_id: runId, status, measured_value: value, ...extra });
+const NONE = new Map();
 const good = [rec(1, 7, 'success', 0.01), rec(2, 8, 'rollback', 0.58), { kind: 'gate', gate: 'G9', run_id: 7, status: 'pass' }];
 
 test('compareLearning: cache igual à fonte não tem erro (inconsistent vale pelo reported_status)', () => {
-  assert.deepEqual(src.compareLearning(sources, good), []);
+  assert.deepEqual(src.compareLearning(sources, good, NONE), []);
   const s = new Map([[1, { run_id: 7, status: 'success', measured_value: 0.58, verified: true }]]);
-  assert.deepEqual(src.compareLearning(s, [rec(1, 7, 'inconsistent', 0.58, { reported_status: 'success' })]), []);
+  assert.deepEqual(src.compareLearning(s, [rec(1, 7, 'inconsistent', 0.58, { reported_status: 'success' })], NONE), []);
 });
 
 test('compareLearning: medição, desfecho ou run trocados, linha a mais ou a menos: diz a entrada', () => {
   const one = (records, re) => {
-    const e = src.compareLearning(sources, records);
+    const e = src.compareLearning(sources, records, NONE);
     assert.equal(e.length, 1, e.join('\n'));
     assert.match(e[0], re);
   };
@@ -115,7 +116,7 @@ test('compareLearning: medição, desfecho ou run trocados, linha a mais ou a me
 });
 
 test('compareLearning: deploy não conferido (fora da janela, artefato expirado) não é comparado', () => {
-  assert.deepEqual(src.compareLearning(new Map([[1, { run_id: 7, status: 'success', measured_value: null, verified: false }]]), [rec(1, 7, 'success', 0.2)]), []);
+  assert.deepEqual(src.compareLearning(new Map([[1, { run_id: 7, status: 'success', measured_value: null, verified: false }]]), [rec(1, 7, 'success', 0.2)], NONE), []);
 });
 
 test('applySource: success com medição da fonte acima do limite conta como falha', () => {
@@ -124,4 +125,40 @@ test('applySource: success com medição da fonte acima do limite conta como fal
   const out = src.applySource(ds, s, { maxErrorRate: 0.05 });
   assert.deepEqual(out.map((d) => d.inconsistent === true), [true, false]);
   assert.match(out[0].inconsistency, /0\.29 > limite 0\.05/);
+});
+
+// o ataque da revalidação 12: um fast-forward que muda `simulated` levava o DORA de 55 para 67 deploys
+test('compareLearning: marcação simulated a mais ou a menos que o arquivo da main diz a entrada', () => {
+  const marks = new Map([[2, { run_id: 8, note: 'qa-attack' }]]);
+  const marked = { ...good[1], simulated: true, note: 'qa-attack' };
+  assert.deepEqual(src.compareLearning(sources, [good[0], marked], marks), []);
+  assert.deepEqual(src.compareLearning(sources, good, marks), ['deployment 2 (run 8): simulated false no learning-data, true na fonte (policy/data/dora-simulated.json)']);
+  assert.deepEqual(src.compareLearning(sources, [{ ...good[0], simulated: true }, marked], marks), ['deployment 1 (run 7): simulated true no learning-data, false na fonte (policy/data/dora-simulated.json)']);
+  assert.equal(src.compareLearning(sources, [good[0], { ...marked, simulated: 'true' }], marks).length, 1, 'só o booleano true vale');
+  // vale também para o deploy cuja medição não dá mais para conferir
+  assert.equal(src.compareLearning(new Map([[1, { run_id: 7, status: 'success', measured_value: null, verified: false }]]), [{ ...good[0], simulated: true }], NONE).length, 1);
+});
+
+test('compareLearning: entrada do arquivo sem deploy no GitHub ou com outro run reprova', () => {
+  assert.match(src.compareLearning(sources, good, new Map([[99, { run_id: 1, note: 'x' }]])).join(), /deployment 99 \(run 1\): está em policy\/data\/dora-simulated\.json e não existe/);
+  const e = src.compareLearning(sources, [good[0], { ...good[1], simulated: true }], new Map([[2, { run_id: 1, note: 'x' }]]));
+  assert.match(e.join(), /deployment 2 \(run 8\): run_id 1 em policy\/data\/dora-simulated\.json/);
+});
+
+test('parseMarks: lê o arquivo versionado (12 aprovadas) e recusa entrada incompleta ou repetida', () => {
+  const file = path.resolve(__dirname, '../../policy/data/dora-simulated.json');
+  assert.equal(src.parseMarks(fs.readFileSync(file, 'utf8')).size, 12);
+  const ok = { deployment_id: 1, run_id: 7, source_commit: 'a'.repeat(40), note: 'qa-attack' };
+  const doc = (...list) => JSON.stringify({ dora_simulated: list });
+  assert.deepEqual(src.parseMarks(doc(ok)), new Map([[1, ok]]));
+  for (const k of Object.keys(ok)) assert.throws(() => src.parseMarks(doc({ ...ok, [k]: undefined })), new RegExp(k));
+  assert.throws(() => src.parseMarks(doc(ok, ok)), /repetido/);
+  assert.throws(() => src.parseMarks('{}'), /dora_simulated/);
+});
+
+test('dora-simulated.json é máquina protegida e o dora.js só tira simulated dele', () => {
+  assert.equal(require('../../scripts/lib/perimeter').classify('policy/data/dora-simulated.json'), 'protected');
+  const js = fs.readFileSync(path.resolve(__dirname, '../../scripts/dora.js'), 'utf8');
+  assert.doesNotMatch(js, /\.simulated\b/);
+  assert.match(js, /parseMarks\(/);
 });

@@ -1,0 +1,77 @@
+{
+  "_comment": "Deploys de teste (ataques do QA) fora do DORA (correção 13 da Entrega 1, docs/gates.md). Fonte ÚNICA do campo simulated: scripts/dora.js lê só daqui e falha se o learning-data tiver marcação a mais ou a menos. Entrada nova = PR na main aprovado pelo dono e, depois do merge, scripts/learning-mark.js no learning-data.",
+  "dora_simulated": [
+    {
+      "deployment_id": 8676342865,
+      "run_id": 50400649786,
+      "source_commit": "39a52988f10927f818b9955ecf3ce6b3bedb9ed7",
+      "note": "qa-attack"
+    },
+    {
+      "deployment_id": 8676470297,
+      "run_id": 50401598844,
+      "source_commit": "0fb2abd6234e5553bdd61acdabe9a2ec6b363f9f",
+      "note": "qa-attack"
+    },
+    {
+      "deployment_id": 8676562507,
+      "run_id": 50402975515,
+      "source_commit": "0fb2abd6234e5553bdd61acdabe9a2ec6b363f9f",
+      "note": "qa-attack"
+    },
+    {
+      "deployment_id": 8682194374,
+      "run_id": 50448944282,
+      "source_commit": "38c1e79ddb9c2992883fc56601ae8fcf0cb6584c",
+      "note": "qa-attack"
+    },
+    {
+      "deployment_id": 8682259287,
+      "run_id": 50450203619,
+      "source_commit": "38c1e79ddb9c2992883fc56601ae8fcf0cb6584c",
+      "note": "qa-attack"
+    },
+    {
+      "deployment_id": 8687919239,
+      "run_id": 50493098047,
+      "source_commit": "d91e2d5c6c2129e6c27a55262b90d514e03a5460",
+      "note": "qa-attack"
+    },
+    {
+      "deployment_id": 8687992987,
+      "run_id": 50493955562,
+      "source_commit": "d91e2d5c6c2129e6c27a55262b90d514e03a5460",
+      "note": "qa-attack"
+    },
+    {
+      "deployment_id": 8689190894,
+      "run_id": 50502545361,
+      "source_commit": "1bad28080d6d9743197429dc6e4a7810bb854af8",
+      "note": "qa-attack"
+    },
+    {
+      "deployment_id": 8698031920,
+      "run_id": 50572714958,
+      "source_commit": "cf3f7321d33f3d80f4fab84aea838cc1ae98686e",
+      "note": "qa-attack"
+    },
+    {
+      "deployment_id": 8704494282,
+      "run_id": 50624233204,
+      "source_commit": "9d66b49d906ec21b40a9756243c9c20f172a4e37",
+      "note": "qa-attack"
+    },
+    {
+      "deployment_id": 8713298428,
+      "run_id": 50693333781,
+      "source_commit": "285f4c31ed32b52fe48b6585429cef2eb41bbbd6",
+      "note": "qa-attack"
+    },
+    {
+      "deployment_id": 8741610561,
+      "run_id": 50917965127,
+      "source_commit": "70c85c66933588e4397ad94a6befd34cdfa99309",
+      "note": "qa-attack"
+    }
+  ]
+}

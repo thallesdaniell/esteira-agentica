@@ -8,7 +8,8 @@
  * deploy vêm do artefato gates-report-deploy do run que fez o deploy, que só o próprio run
  * escreve: o run é achado pelo run_url do GitHub Deployment, precisa ser do release.yml ou
  * do e2e-cluster.yml na main deste repositório, e os bytes baixados precisam ter o digest
- * que a API declara. Cache diferente da fonte = erro com a entrada que divergiu.
+ * que a API declara. Os deploys de teste (simulated) vêm de policy/data/dora-simulated.json,
+ * no perímetro da main (só entra com o ok do dono). Cache diferente da fonte = erro com a entrada que divergiu.
  */
 
 const crypto = require('node:crypto');
@@ -22,6 +23,7 @@ const ARTIFACT = 'gates-report-deploy';
 const WORKFLOWS = ['.github/workflows/release.yml', '.github/workflows/e2e-cluster.yml'];
 const EVENTS = ['push', 'workflow_dispatch'];
 const TERMINAL = ['success', 'failure', 'error'];
+const MARKS_FILE = 'policy/data/dora-simulated.json';
 const DAY = 86400000;
 
 /** último status terminal do GitHub Deployment (null = deploy sem desfecho, fora do DORA) */
@@ -109,9 +111,32 @@ async function readSource(deployment, { repo, run, artifacts, download, windowDa
   return { run_id: runId, status: pick[0].status, measured_value: pick[0].measured_value ?? null, verified: true };
 }
 
-/** Confere o cache (linhas kind=deploy do learning-data) contra a fonte; devolve as divergências. */
-function compareLearning(sources, records) {
+/** Deploys de teste aprovados pelo dono: Map deployment_id -> entrada de policy/data/dora-simulated.json. */
+function parseMarks(text) {
+  const list = JSON.parse(text).dora_simulated;
+  if (!Array.isArray(list)) throw new Error(`${MARKS_FILE}: dora_simulated ausente`);
+  const marks = new Map();
+  for (const m of list) {
+    for (const k of ['deployment_id', 'run_id']) if (!Number.isInteger(m[k])) throw new Error(`${MARKS_FILE}: ${k} inválido em ${JSON.stringify(m)}`);
+    if (!/^[0-9a-f]{40}$/.test(m.source_commit || '')) throw new Error(`${MARKS_FILE}: source_commit inválido em ${JSON.stringify(m)}`);
+    if (typeof m.note !== 'string' || !m.note) throw new Error(`${MARKS_FILE}: note obrigatória em ${JSON.stringify(m)}`);
+    if (marks.has(m.deployment_id)) throw new Error(`${MARKS_FILE}: deployment ${m.deployment_id} repetido`);
+    marks.set(m.deployment_id, m);
+  }
+  return marks;
+}
+
+/**
+ * Confere o cache (linhas kind=deploy do learning-data) contra a fonte: medição, desfecho e
+ * run contra o artefato; simulated contra marks (parseMarks). Devolve as divergências.
+ */
+function compareLearning(sources, records, marks) {
   const errors = [];
+  for (const [id, m] of marks) {
+    const s = sources.get(id);
+    if (!s) errors.push(`deployment ${id} (run ${m.run_id}): está em ${MARKS_FILE} e não existe como deploy com desfecho no GitHub`);
+    else if (s.run_id !== m.run_id) errors.push(`deployment ${id} (run ${s.run_id}): run_id ${m.run_id} em ${MARKS_FILE}`);
+  }
   const seen = new Set();
   for (const r of records) {
     if (r.kind !== 'deploy' || !r.deployment_id) continue;
@@ -122,6 +147,8 @@ function compareLearning(sources, records) {
       continue;
     }
     seen.add(id);
+    const simulated = r.simulated ?? false;
+    if (simulated !== marks.has(id)) errors.push(`deployment ${id} (run ${s.run_id}): simulated ${JSON.stringify(simulated)} no learning-data, ${marks.has(id)} na fonte (${MARKS_FILE})`);
     if (!s.verified) continue;
     const cache = { run_id: r.run_id, status: declared(r), measured_value: r.measured_value ?? null };
     for (const k of Object.keys(cache)) {
@@ -142,4 +169,4 @@ function applySource(deployments, sources, { maxErrorRate } = {}) {
   });
 }
 
-module.exports = { ARTIFACT, terminal, runIdOf, readSource, compareLearning, applySource };
+module.exports = { ARTIFACT, MARKS_FILE, parseMarks, terminal, runIdOf, readSource, compareLearning, applySource };

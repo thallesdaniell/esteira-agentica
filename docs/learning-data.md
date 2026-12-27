@@ -26,7 +26,7 @@ Escrito por [`scripts/learning-append.js`](../scripts/learning-append.js); a ló
 | `blocking` | se o gate bloqueia |
 | `status` | gate: `pass`/`fail`/`warn`/`error`; deploy: `success`/`failure`/`rollback`; G9 (gate ou deploy): `inconsistent` quando o status declarado diverge da medição (ver abaixo) |
 | `reported_status`, `inconsistency` | só em `inconsistent`: o status que o job declarou e o motivo (`measured_value 0.5833 > limite 0.05 ...`) |
-| `simulated`, `note` | `true` + motivo (ex.: `"qa-attack"`) em registros de teste que não são deploys reais; o DORA os tira do cálculo |
+| `simulated`, `note` | `true` + motivo (ex.: `"qa-attack"`) em registros de teste que não são deploys reais; cópia de `policy/data/dora-simulated.json`, que é a fonte do DORA |
 | `measured_value` | o `measured.value` do gate (deploy: taxa de erro máxima no canary) |
 | `error_signature` | hash da mensagem normalizada (ver abaixo); `null` quando passou |
 | `log_url` | link do log do job |
@@ -56,22 +56,27 @@ O incidente [50450203619](https://github.com/thallesdaniell/esteira-agentica/act
 [`scripts/lib/learning.js`](../scripts/lib/learning.js)) recalcula, **antes de gravar**, o status de toda linha do
 G9 a partir de `measured_value` e do limite (`max_error_rate` de `policy/data/g9.json`, hoje 0.05): se a linha diz
 que passou (`success`, `pass` ou `warn`) e a medição passou do limite, grava `status: "inconsistent"`, com o status
-declarado em `reported_status`. O DORA ([`scripts/lib/dora.js`](../scripts/lib/dora.js), `applyLearning`) conta
-`inconsistent` como **falha**, e recalcula também as linhas antigas (ex.: o deploy `0fb2abd`, run 50402975515,
-`success` com 29% de erro, passa a contar como falha). A direção contrária (falha com medição abaixo do limite)
+declarado em `reported_status`. O DORA conta como **falha** todo deploy assim, a partir da medição do artefato do run,
+não desta linha (ver [Fonte do DORA](#fonte-do-dora-este-branch-é-cache)). A direção contrária (falha com medição abaixo do limite)
 não é inconsistente: o G9 também reprova por `/healthz` e por medição com erro.
+
+## Fonte do DORA: este branch é cache
+
+Qualquer um com escrita pode acrescentar um commit aqui, então o DORA não calcula nada a partir deste branch
+(correção 13). A medição e o desfecho de cada deploy vêm do artefato `gates-report-deploy` do run que o fez, e os
+deploys de teste, de `policy/data/dora-simulated.json` na `main`. O DORA compara as linhas `deploy` com essas fontes e
+**falha** se diferirem, dizendo a entrada. Detalhes em [gates.md](gates.md#fonte-do-dora-correção-13).
 
 ## Registros de teste (`simulated`)
 
-Registros de ataques do QA e de simulações não são deploys reais. [`scripts/learning-mark.js`](../scripts/learning-mark.js)
-marca-os com `simulated: true` e `note` (por prefixo de commit ou por `run_id`; idempotente) num checkout do branch,
-sem commit nem push (quem roda confere o diff e publica). O DORA tira do cálculo todo deployment com um registro
-`deploy` simulado (`excluded` em `docs/dora.json`, linha "Fora do cálculo" em `docs/dora.md`, ambos no branch `dora`) e **falha fechado**
-se não conseguir ler o `learning-data` (o `dora.yml` faz `git fetch` do branch antes).
+Ataques do QA e simulações não são deploys reais. Para tirar um do DORA: PR na `main` com a entrada em
+`policy/data/dora-simulated.json`, aprovado pelo dono, e depois do merge a mesma marca aqui, com
+[`scripts/learning-mark.js`](../scripts/learning-mark.js) (idempotente; sem commit nem push: quem roda confere o diff e
+publica). Entre o merge e a sincronização o DORA fica vermelho. Marcar só aqui também o deixa vermelho.
 
 ```bash
 git worktree add /tmp/ld origin/learning-data
-node scripts/learning-mark.js --dir /tmp/ld --note qa-attack --commit 38c1e79 --run-id 50450203619
+node scripts/learning-mark.js --dir /tmp/ld --note qa-attack --deployment-id 8682194374
 git -C /tmp/ld diff --stat   # conferir; publicar só com o ok do dono
 ```
 
