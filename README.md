@@ -136,14 +136,14 @@ Apagar o sandbox: `kind delete cluster --name esteira`.
 análise e rollback são o comportamento real do Argo CD e do Argo Rollouts. Para auto-sync de verdade,
 use o cluster persistente acima.
 - **canary**: estável = promoção assinada anterior; alvo = `env/sandbox`; espera 20%, 50% e 100% com análise. É chamado automaticamente pelo release depois do promote.
-- **unsigned**: com o Argo CD em `env/sandbox`, faz push direto de um commit **sem assinatura** (Rollout sem `limits`) no branch e exige que ele não sincronize e que o Argo CD mostre o erro de verificação; depois devolve o branch.
-- **incident**: publica `incident/<run>` = promoção atual + `FAULT_RATE` alto, assinado com uma chave **efêmera** confiável só naquele kind, e espera abort + rollback.
+- **unsigned**: com o Argo CD num branch descartável criado no topo de `env/sandbox`, faz push direto de um commit **sem assinatura** (Rollout sem `limits`) no branch e exige que ele não sincronize e que o Argo CD mostre o erro de verificação; depois apaga o branch.
+- **incident**: publica `incident/<run>-a<tentativa>` = promoção atual + `FAULT_RATE` alto, assinado com uma chave **efêmera** confiável só naquele kind, e espera abort + rollback.
 - **smoke**: sobe e confere Synced + Healthy em `env/sandbox` (push na `main` que mexa na infraestrutura do sandbox). Com `target_ref` sem a assinatura do release (ex.: um SHA da `main`) o Argo CD recusa e o job falha mostrando o erro.
 - **smoke com `expect: refused`** (teste negativo): `target_ref` sem a assinatura do release; o job fica **verde** quando o Argo CD recusa a revisão e nada é aplicado (`refused.json`), e vermelho se ela sincronizar.
 
 Antes de instalar, o `bootstrap.sh` (e portanto o e2e) roda `scripts/check-argocd.sh`: a mesma política do
 G7 sobre `argocd/` (AppProject só com a chave do release, Application em `env/sandbox`); se divergir, aborta
-com a regra que falhou. `unsigned` e `incident` usam o grupo de concurrency `env-sandbox`, o mesmo do
+com a regra que falhou. `incident` usa o grupo de concurrency `env-sandbox`, o mesmo do
 `promote`, e o e2e confere o topo de `env/sandbox` logo antes de esperar a sincronização.
 
 Localmente: `SCENARIO=canary ./scripts/e2e.sh` (ou `unsigned`, `incident`, `smoke`; `SCENARIO=smoke EXPECT=refused TARGET_REF=<sha da main> ./scripts/e2e.sh`). Precisa de `conftest` no PATH.
