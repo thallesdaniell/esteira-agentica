@@ -1,37 +1,49 @@
 {
-  "generated_at": "2026-12-27T16:18:22.324Z",
+  "generated_at": "2026-12-27T21:04:20.802Z",
   "window_days": 30,
+  "sample": {
+    "real_deploys": 10,
+    "observed_days": 1,
+    "small": true,
+    "label": "amostra pequena (10 deploys em 1 dia)",
+    "min_days": 14,
+    "min_real_deploys": 10
+  },
   "totals": {
-    "deployments": 9,
-    "success": 9,
+    "deployments": 10,
+    "success": 10,
     "failure": 0,
     "rollback": 0,
-    "inconsistent": 0,
-    "open_incident": null
+    "open_incident": null,
+    "inconsistent": 0
   },
   "metrics": {
     "deployment_frequency": {
-      "per_day": 9,
-      "per_week": 63,
+      "per_day": 10,
+      "per_week": 70,
       "observed_days": 1,
-      "class": "elite"
+      "class": "amostra pequena (10 deploys em 1 dia)",
+      "band": "elite"
     },
     "lead_time_for_changes": {
-      "median_hours": 0.48,
-      "samples": 9,
-      "class": "elite"
+      "median_hours": 0.46,
+      "samples": 10,
+      "class": "amostra pequena (10 deploys em 1 dia)",
+      "band": "elite"
     },
     "change_failure_rate": {
       "ratio": 0,
       "percent": 0,
-      "class": "elite"
+      "class": "amostra pequena (10 deploys em 1 dia)",
+      "band": "elite"
     },
     "time_to_restore": {
       "median_hours": null,
       "median_minutes": null,
       "samples": 0,
       "failures_without_restored_at": 0,
-      "class": "sem dados"
+      "class": "sem dados",
+      "band": "sem dados"
     },
     "time_to_fix": {
       "median_hours": null,
@@ -52,7 +64,8 @@
       "at": "2026-12-26T23:53:35Z",
       "started_at": "2026-12-26T23:51:07.000Z",
       "aborted_at": null,
-      "restored_at": null
+      "restored_at": null,
+      "simulated": false
     },
     {
       "id": "8240c7537d139360ba18ef2769852c2d3fe74ff5",
@@ -66,7 +79,8 @@
       "at": "2026-12-27T00:33:12.092Z",
       "started_at": "2026-12-27T00:30:41Z",
       "aborted_at": null,
-      "restored_at": null
+      "restored_at": null,
+      "simulated": false
     },
     {
       "id": "004a6a94274c11144a20584baa5ef27f42e9bfe4",
@@ -80,7 +94,8 @@
       "at": "2026-12-27T00:54:32.091Z",
       "started_at": "2026-12-27T00:52:01Z",
       "aborted_at": null,
-      "restored_at": null
+      "restored_at": null,
+      "simulated": false
     },
     {
       "id": "1d09945d35a0a6b0096c7f0fed39a1187cbf5144",
@@ -94,7 +109,8 @@
       "at": "2026-12-27T02:30:57.837Z",
       "started_at": "2026-12-27T02:28:26Z",
       "aborted_at": null,
-      "restored_at": null
+      "restored_at": null,
+      "simulated": false
     },
     {
       "id": "a0aa40e5e80ed2a6ffef78e5facc2858415d5b6a",
@@ -108,7 +124,8 @@
       "at": "2026-12-27T03:06:23.579Z",
       "started_at": "2026-12-27T03:03:53Z",
       "aborted_at": null,
-      "restored_at": null
+      "restored_at": null,
+      "simulated": false
     },
     {
       "id": "77a6927c6715da71c184066b38d27b308cc6ae7d",
@@ -122,7 +139,8 @@
       "at": "2026-12-27T03:39:15.301Z",
       "started_at": "2026-12-27T03:36:45Z",
       "aborted_at": null,
-      "restored_at": null
+      "restored_at": null,
+      "simulated": false
     },
     {
       "id": "71d5164c7c68f6513427cbedbcd3e3af29b6bb0b",
@@ -136,7 +154,8 @@
       "at": "2026-12-27T04:24:15.246Z",
       "started_at": "2026-12-27T04:21:41.000Z",
       "aborted_at": null,
-      "restored_at": null
+      "restored_at": null,
+      "simulated": false
     },
     {
       "id": "7082d399a922a70497fc605138fba90ae403a500",
@@ -150,7 +169,8 @@
       "at": "2026-12-27T05:19:35.507Z",
       "started_at": "2026-12-27T05:17:03.000Z",
       "aborted_at": null,
-      "restored_at": null
+      "restored_at": null,
+      "simulated": false
     },
     {
       "id": "c14fa2af62d9c4712256d72bfd2ba151120b4516",
@@ -164,7 +184,23 @@
       "at": "2026-12-27T05:58:32.127Z",
       "started_at": "2026-12-27T05:55:58.000Z",
       "aborted_at": null,
-      "restored_at": null
+      "restored_at": null,
+      "simulated": false
+    },
+    {
+      "id": "2e66e89b6fd9802e184e278050d2b98ed5899c8d",
+      "sha": "4e35520b74e1701e777827984a08892e017fb25b",
+      "run_id": 52169391020,
+      "deployment_id": 8888339151,
+      "state": "success",
+      "inconsistent": false,
+      "rollback": false,
+      "failures": [],
+      "at": "2026-12-27T21:03:01.561Z",
+      "started_at": "2026-12-27T21:00:18.000Z",
+      "aborted_at": null,
+      "restored_at": null,
+      "simulated": false
     }
   ],
   "lead_times": [
@@ -203,19 +239,34 @@
     {
       "sha": "202ccdd0764dfec5baa40585619e1ba7eea9d70f",
       "hours": 0.37
+    },
+    {
+      "sha": "4e35520b74e1701e777827984a08892e017fb25b",
+      "hours": 0.28
     }
   ],
   "restores": [],
   "fixes": [],
+  "simulated": {
+    "deployments": 0,
+    "success": 0,
+    "failure": 0,
+    "rollback": 0,
+    "time_to_restore": {
+      "median_hours": null,
+      "median_minutes": null,
+      "samples": 0
+    }
+  },
   "excluded": [],
   "learning": {
-    "records": 73
+    "records": 74
   },
   "source": {
     "branch": "env/sandbox",
     "artifact": "gates-report-deploy",
-    "promotions": 9,
-    "verified": 9,
+    "promotions": 10,
+    "verified": 10,
     "unverified": 0,
     "ignored": [
       {
@@ -370,6 +421,21 @@
     "no_outcome": []
   },
   "classification": [
+    {
+      "promotion": "2e66e89b6fd9802e184e278050d2b98ed5899c8d",
+      "source_commit": "4e35520b74e1701e777827984a08892e017fb25b",
+      "run_id": 52169391020,
+      "result": "success",
+      "why": [
+        {
+          "run_id": 52169391020,
+          "run_attempt": 1,
+          "step": "E2E (aplica a imagem nova)",
+          "reason": "verde"
+        }
+      ],
+      "infra_attempts": []
+    },
     {
       "promotion": "c14fa2af62d9c4712256d72bfd2ba151120b4516",
       "source_commit": "202ccdd0764dfec5baa40585619e1ba7eea9d70f",
@@ -760,15 +826,21 @@
   "pipeline": [
     {
       "workflow": "dora",
-      "total": 37,
-      "success": 37,
+      "total": 38,
+      "success": 38,
       "median_minutes": 0.7
     },
     {
       "workflow": "e2e-cluster",
-      "total": 63,
-      "success": 54,
+      "total": 64,
+      "success": 55,
       "median_minutes": 3.1
+    },
+    {
+      "workflow": "events-deploy",
+      "total": 2,
+      "success": 2,
+      "median_minutes": 0.6
     },
     {
       "workflow": "loadgen-image",
@@ -778,20 +850,20 @@
     },
     {
       "workflow": "perimeter-guard",
-      "total": 28,
-      "success": 19,
+      "total": 33,
+      "success": 23,
       "median_minutes": 0.2
     },
     {
       "workflow": "pr",
-      "total": 65,
-      "success": 45,
+      "total": 69,
+      "success": 47,
       "median_minutes": 0.9
     },
     {
       "workflow": "release",
-      "total": 62,
-      "success": 48,
+      "total": 64,
+      "success": 49,
       "median_minutes": 13.2
     }
   ]

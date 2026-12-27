@@ -1,18 +1,21 @@
 # Métricas DORA (sandbox)
 
-> Gerado automaticamente por `scripts/dora.js` em 2026-12-27T16:18:22.324Z. Janela: últimos 30 dias.
+> Gerado automaticamente por `scripts/dora.js` em 2026-12-27T21:04:20.802Z. Janela: últimos 30 dias.
 > Fonte: promoções assinadas pela chave do release em `env/sandbox` (uma por deploy), os passos do job deploy e o
 > artefato do run que cada uma cita. A API de Deployments não entra na conta: só exibição. Não edite à mão.
 
-| Métrica | Valor | Classe | Como é calculada |
-|---|---|---|---|
-| Frequência de deploy | 9/dia · 63/semana | elite | deploys com sucesso ÷ dias observados (1 dia(s): do primeiro deploy até agora, mín. 1, máx. 30) |
-| Lead time para mudanças | 0.48 h (mediana de 9) | elite | primeiro commit do PR → deploy success |
-| Taxa de falha em mudanças | 0% | elite | promoções com falha a partir da aplicação da imagem nova (passo do job deploy, canary abortado ou rollback), em qualquer tentativa ÷ total de promoções com desfecho |
-| Tempo de restauração (DORA) | sem dados (mediana de 0) | sem dados | início do deploy com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
-| Tempo até a correção | sem dados (mediana de 0) | não classificado | início do deploy com falha → próximo deploy success |
+**Amostra pequena (10 deploys em 1 dia)**: com menos de 14 dias observados ou menos de 10 deploys reais a classificação não é mostrada ([regra](#amostra-pequena)).
 
-Deploys na janela: 9 (success 9, failure 0, dos quais rollback 0 e inconsistentes 0).
+| Métrica | Valor (real) | Classe | Como é calculada |
+|---|---|---|---|
+| Frequência de deploy | 10/dia · 70/semana | amostra pequena (10 deploys em 1 dia) | deploys reais com sucesso ÷ dias observados (1 dia(s): do primeiro deploy real até agora, mín. 1, máx. 30) |
+| Lead time para mudanças | 0.46 h (mediana de 10) | amostra pequena (10 deploys em 1 dia) | primeiro commit do PR → deploy success |
+| Taxa de falha em mudanças | 0% | amostra pequena (10 deploys em 1 dia) | promoções com falha a partir da aplicação da imagem nova (passo do job deploy, canary abortado ou rollback), em qualquer tentativa ÷ total de promoções com desfecho |
+| Tempo de restauração (DORA) | sem dados (mediana de 0) | sem dados | início do deploy real com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
+| Tempo até a correção | sem dados (mediana de 0) | não classificado | início do deploy real com falha → próximo deploy success |
+
+Deploys reais na janela: 10 (success 10, failure 0, dos quais rollback 0 e inconsistentes 0).
+
 
 
 Commits de `env/sandbox` fora do cálculo, sem assinatura da chave atual do release: 29 (assinada pela chave revogada 5FD637A1ABDCB542), 8 (assinada pela chave revogada 8DEEEB6F97019A48).
@@ -34,10 +37,24 @@ Faixas usadas (State of DevOps / DORA). A classe de cada métrica acima sai dest
 O tempo até a correção é mostrado à parte e não entra na classificação: inclui o tempo de
 escrever, revisar e promover a correção, não só o de devolver o serviço à versão estável.
 
+### Amostra pequena
+
+Com menos de **14 dias observados** OU menos de **10 deploys reais** na janela, a classe
+não é mostrada: no lugar dela vai "amostra pequena (N deploys em D dias)" (aqui, no dashboard e em
+`/api/dora`). Os dois limites ficam numa constante só, `SMALL_SAMPLE` em
+[`events/src/lib/dora.js`](../events/src/lib/dora.js), usada pelo Worker e por este gerador.
+
+### Real e simulado
+
+O `incident` do e2e (falha injetada, `FAULT_RATE`) não é promoção assinada e não entra na conta; os testes
+do QA saem por `policy/data/dora-simulated.json`. Na base de eventos (docs/events.md) os dois são gravados com
+`simulated: true` e ficam fora das quatro métricas. Provam que o rollback funciona; não são falha de mudança.
+
 ## Deploys
 
 | Início | Fim | Promoção | Commit | Desfecho | Restaurado em |
 |---|---|---|---|---|---|
+| 2026-12-27T21:00:18.000Z | 2026-12-27T21:03:01.561Z | `2e66e89` | `4e35520` | success |  |
 | 2026-12-27T05:55:58.000Z | 2026-12-27T05:58:32.127Z | `c14fa2a` | `202ccdd` | success |  |
 | 2026-12-27T05:17:03.000Z | 2026-12-27T05:19:35.507Z | `7082d39` | `dbaa748` | success |  |
 | 2026-12-27T04:21:41.000Z | 2026-12-27T04:24:15.246Z | `71d5164` | `fff761c` | success |  |
@@ -52,6 +69,7 @@ escrever, revisar e promover a correção, não só o de devolver o serviço à 
 
 | Promoção | Run | Resultado | Por quê |
 |---|---|---|---|
+| `2e66e89` | 52169391020 | sucesso | tentativa 1, passo `E2E (aplica a imagem nova)`: verde |
 | `c14fa2a` | 52064504881 | sucesso | tentativa 1, passo `E2E (aplica a imagem nova)`: verde |
 | `7082d39` | 52059092701 | sucesso | tentativa 3, passo `E2E`: verde; tentativa(s) 2: infra, ver abaixo |
 | `71d5164` | 52055046399 | sucesso | tentativa 1, passo `E2E`: verde |
@@ -104,9 +122,10 @@ GitHub Deployments em failure na janela sem falha correspondente numa promoção
 
 | Workflow | Runs na janela | Sucesso | Mediana de duração |
 |---|---|---|---|
-| dora | 37 | 37 | 0.7 min |
-| e2e-cluster | 63 | 54 | 3.1 min |
+| dora | 38 | 38 | 0.7 min |
+| e2e-cluster | 64 | 55 | 3.1 min |
+| events-deploy | 2 | 2 | 0.6 min |
 | loadgen-image | 15 | 10 | 0.5 min |
-| perimeter-guard | 28 | 19 | 0.2 min |
-| pr | 65 | 45 | 0.9 min |
-| release | 62 | 48 | 13.2 min |
+| perimeter-guard | 33 | 23 | 0.2 min |
+| pr | 69 | 47 | 0.9 min |
+| release | 64 | 49 | 13.2 min |
