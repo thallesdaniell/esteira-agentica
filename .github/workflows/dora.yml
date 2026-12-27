@@ -18,7 +18,7 @@ concurrency:
 jobs:
   dora:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: write      # push só no branch dora
       deployments: read
@@ -37,7 +37,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          # learning-data: registros simulated (testes do QA) saem; G9 inconsistente conta como falha
+          # fonte: artefato gates-report-deploy de cada run; o learning-data é cache conferido contra ela
           git fetch --quiet origin +refs/heads/learning-data:refs/remotes/origin/learning-data
           node scripts/dora.js --window 30 --out "$RUNNER_TEMP/dora" --learning-ref origin/learning-data
           cat "$RUNNER_TEMP/dora/dora.md" >> "$GITHUB_STEP_SUMMARY"

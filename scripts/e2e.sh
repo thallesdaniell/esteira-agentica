@@ -355,7 +355,7 @@ if [[ -z "$BASE" ]]; then
     DEP_ID="$(node scripts/record-deployment.js start --sha "$SOURCE_SHA" --image "$TARGET_IMAGE" --deploy-commit "$TARGET" --description "primeiro deploy ${SOURCE_SHA:0:7}")"
     node scripts/record-deployment.js finish --id "$DEP_ID" --state success --description "primeiro deploy: Healthy (sem canary)"
     node scripts/learning-append.js deploy --status success --commit "$SOURCE_SHA" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" \
-      --deployment-id "$DEP_ID" --image "$TARGET_IMAGE" || echo "aviso: learning-data indisponível"
+      --deployment-id "$DEP_ID" --image "$TARGET_IMAGE" --out "$REPORT_DIR/deploy.json" || echo "aviso: learning-data indisponível"
   fi
   summary "### E2E ($SCENARIO): \`$TARGET\` Synced + Healthy" "" "- código: \`${SOURCE_SHA:-?}\`, imagem \`${TARGET_IMAGE:-?}\`"
   log "smoke OK"
@@ -494,6 +494,7 @@ if [[ "$RECORD" == "1" ]]; then
   node scripts/learning-append.js deploy --status "$LEARN" --commit "$SOURCE_SHA" --source-commit "$SOURCE_SHA" --deploy-commit "$TARGET" --value "${G9_VALUE}" \
     --message "$([[ $LEARN == success ]] || { [[ $IDENTITY == fail ]] && echo "rollback $G9_ERRORS" || echo "rollback G9: $G9_ERRORS"; })" --deployment-id "$DEP_ID" --image "$TARGET_IMAGE" \
     --started-at "$STARTED_AT" --aborted-at "$ABORTED_AT" --restored-at "$RESTORED_AT" \
+    --out "$REPORT_DIR/deploy.json" \
     || echo "aviso: learning-data indisponível"
 fi
 

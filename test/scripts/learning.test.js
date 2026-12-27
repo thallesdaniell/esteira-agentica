@@ -152,3 +152,27 @@ test('markSimulated por deployment_id marca só o deploy, não os gates do mesmo
   assert.equal(records[1], gate);
   assert.equal(records[2], otherDeploy);
 });
+
+// correção 13: a fonte do DORA é o artefato do run; o registro do deploy vai para ele também
+test('learning-append deploy --out grava em deploy.json o mesmo registro que vai para o learning-data', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { execFileSync } = require('node:child_process');
+  const root = path.resolve(__dirname, '../..');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lout-'));
+  try {
+    const out = path.join(dir, 'gates-report', 'deploy.json');
+    const stdout = execFileSync('node', ['scripts/learning-append.js', 'deploy', '--status', 'success', '--commit', 'c', '--value', '0.58', '--deployment-id', '9', '--dry-run', '--out', out], { cwd: root, encoding: 'utf8' });
+    const rec = JSON.parse(fs.readFileSync(out, 'utf8'));
+    assert.deepEqual(rec, JSON.parse(stdout.split('\n').find((l) => l.startsWith('{'))));
+    assert.deepEqual([rec.deployment_id, rec.measured_value, rec.status, rec.reported_status], [9, 0.58, 'inconsistent', 'success']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  // os dois registros do e2e (primeiro deploy e canary) gravam o arquivo no artefato do run
+  const e2e = fs.readFileSync(path.join(root, 'scripts/e2e.sh'), 'utf8').replace(/\\\n\s*/g, ' ');
+  const calls = e2e.split('\n').filter((l) => /learning-append\.js deploy/.test(l));
+  assert.equal(calls.length, 2);
+  for (const l of calls) assert.match(l, /--out "\$REPORT_DIR\/deploy\.json"/);
+});
