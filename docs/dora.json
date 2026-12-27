@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-27T05:20:29.627Z",
+  "generated_at": "2026-12-27T05:59:19.859Z",
   "window_days": 30,
   "totals": {
-    "deployments": 8,
-    "success": 8,
+    "deployments": 9,
+    "success": 9,
     "failure": 0,
     "rollback": 0,
     "inconsistent": 0,
@@ -11,14 +11,14 @@
   },
   "metrics": {
     "deployment_frequency": {
-      "per_day": 8,
-      "per_week": 56,
+      "per_day": 9,
+      "per_week": 63,
       "observed_days": 1,
       "class": "elite"
     },
     "lead_time_for_changes": {
-      "median_hours": 0.5,
-      "samples": 8,
+      "median_hours": 0.48,
+      "samples": 9,
       "class": "elite"
     },
     "change_failure_rate": {
@@ -48,6 +48,7 @@
       "state": "success",
       "inconsistent": false,
       "rollback": false,
+      "failures": [],
       "at": "2026-12-26T23:53:35Z",
       "started_at": "2026-12-26T23:51:07.000Z",
       "aborted_at": null,
@@ -61,6 +62,7 @@
       "state": "success",
       "inconsistent": false,
       "rollback": false,
+      "failures": [],
       "at": "2026-12-27T00:33:12.092Z",
       "started_at": "2026-12-27T00:30:41Z",
       "aborted_at": null,
@@ -74,6 +76,7 @@
       "state": "success",
       "inconsistent": false,
       "rollback": false,
+      "failures": [],
       "at": "2026-12-27T00:54:32.091Z",
       "started_at": "2026-12-27T00:52:01Z",
       "aborted_at": null,
@@ -87,6 +90,7 @@
       "state": "success",
       "inconsistent": false,
       "rollback": false,
+      "failures": [],
       "at": "2026-12-27T02:30:57.837Z",
       "started_at": "2026-12-27T02:28:26Z",
       "aborted_at": null,
@@ -100,6 +104,7 @@
       "state": "success",
       "inconsistent": false,
       "rollback": false,
+      "failures": [],
       "at": "2026-12-27T03:06:23.579Z",
       "started_at": "2026-12-27T03:03:53Z",
       "aborted_at": null,
@@ -113,6 +118,7 @@
       "state": "success",
       "inconsistent": false,
       "rollback": false,
+      "failures": [],
       "at": "2026-12-27T03:39:15.301Z",
       "started_at": "2026-12-27T03:36:45Z",
       "aborted_at": null,
@@ -126,6 +132,7 @@
       "state": "success",
       "inconsistent": false,
       "rollback": false,
+      "failures": [],
       "at": "2026-12-27T04:24:15.246Z",
       "started_at": "2026-12-27T04:21:41.000Z",
       "aborted_at": null,
@@ -139,8 +146,23 @@
       "state": "success",
       "inconsistent": false,
       "rollback": false,
+      "failures": [],
       "at": "2026-12-27T05:19:35.507Z",
       "started_at": "2026-12-27T05:17:03.000Z",
+      "aborted_at": null,
+      "restored_at": null
+    },
+    {
+      "id": "c14fa2af62d9c4712256d72bfd2ba151120b4516",
+      "sha": "202ccdd0764dfec5baa40585619e1ba7eea9d70f",
+      "run_id": 52064504881,
+      "deployment_id": 8875802928,
+      "state": "success",
+      "inconsistent": false,
+      "rollback": false,
+      "failures": [],
+      "at": "2026-12-27T05:58:32.127Z",
+      "started_at": "2026-12-27T05:55:58.000Z",
       "aborted_at": null,
       "restored_at": null
     }
@@ -177,19 +199,23 @@
     {
       "sha": "dbaa748d0d9d05b0f4a4ccf7fc0ee2e8996154e9",
       "hours": 0.54
+    },
+    {
+      "sha": "202ccdd0764dfec5baa40585619e1ba7eea9d70f",
+      "hours": 0.37
     }
   ],
   "restores": [],
   "fixes": [],
   "excluded": [],
   "learning": {
-    "records": 72
+    "records": 73
   },
   "source": {
     "branch": "env/sandbox",
     "artifact": "gates-report-deploy",
-    "promotions": 8,
-    "verified": 8,
+    "promotions": 9,
+    "verified": 9,
     "unverified": 0,
     "ignored": [
       {
@@ -343,18 +369,406 @@
     ],
     "no_outcome": []
   },
+  "classification": [
+    {
+      "promotion": "c14fa2af62d9c4712256d72bfd2ba151120b4516",
+      "source_commit": "202ccdd0764dfec5baa40585619e1ba7eea9d70f",
+      "run_id": 52064504881,
+      "result": "success",
+      "why": [
+        {
+          "run_id": 52064504881,
+          "run_attempt": 1,
+          "step": "E2E (aplica a imagem nova)",
+          "reason": "verde"
+        }
+      ],
+      "infra_attempts": []
+    },
+    {
+      "promotion": "7082d399a922a70497fc605138fba90ae403a500",
+      "source_commit": "dbaa748d0d9d05b0f4a4ccf7fc0ee2e8996154e9",
+      "run_id": 52059092701,
+      "result": "success",
+      "why": [
+        {
+          "run_id": 52059092701,
+          "run_attempt": 3,
+          "step": "E2E",
+          "reason": "verde"
+        }
+      ],
+      "infra_attempts": [
+        2
+      ]
+    },
+    {
+      "promotion": "71d5164c7c68f6513427cbedbcd3e3af29b6bb0b",
+      "source_commit": "fff761ca23be8fa6deaa748985f80e5c2f3355fe",
+      "run_id": 52055046399,
+      "result": "success",
+      "why": [
+        {
+          "run_id": 52055046399,
+          "run_attempt": 1,
+          "step": "E2E",
+          "reason": "verde"
+        }
+      ],
+      "infra_attempts": []
+    },
+    {
+      "promotion": "77a6927c6715da71c184066b38d27b308cc6ae7d",
+      "source_commit": "0369d3f5abb7bd1802ad6668c7dcf269a588e194",
+      "run_id": 52048981579,
+      "result": "success",
+      "why": [
+        {
+          "run_id": 52048981579,
+          "run_attempt": 2,
+          "step": "E2E",
+          "reason": "verde"
+        }
+      ],
+      "infra_attempts": [
+        1
+      ]
+    },
+    {
+      "promotion": "a0aa40e5e80ed2a6ffef78e5facc2858415d5b6a",
+      "source_commit": "95a5571bb798d3ba20f972148db94e2af51ffc04",
+      "run_id": 52046966249,
+      "result": "success",
+      "why": [
+        {
+          "run_id": 52046966249,
+          "run_attempt": 1,
+          "step": "E2E",
+          "reason": "verde"
+        }
+      ],
+      "infra_attempts": []
+    },
+    {
+      "promotion": "1d09945d35a0a6b0096c7f0fed39a1187cbf5144",
+      "source_commit": "2b72b74bb31ec07460e0b8caaf8cfbfdf8ebfd7a",
+      "run_id": 52043307213,
+      "result": "success",
+      "why": [
+        {
+          "run_id": 52043307213,
+          "run_attempt": 1,
+          "step": "E2E",
+          "reason": "verde"
+        }
+      ],
+      "infra_attempts": []
+    },
+    {
+      "promotion": "004a6a94274c11144a20584baa5ef27f42e9bfe4",
+      "source_commit": "289ef6f650ada94fcb85876f7695b0fe99640227",
+      "run_id": 52032977412,
+      "result": "success",
+      "why": [
+        {
+          "run_id": 52032977412,
+          "run_attempt": 1,
+          "step": "E2E",
+          "reason": "verde"
+        }
+      ],
+      "infra_attempts": []
+    },
+    {
+      "promotion": "8240c7537d139360ba18ef2769852c2d3fe74ff5",
+      "source_commit": "e48c8341607ed6fa071ffe7ed084ac3e8fd677cc",
+      "run_id": 52030613894,
+      "result": "success",
+      "why": [
+        {
+          "run_id": 52030613894,
+          "run_attempt": 1,
+          "step": "E2E",
+          "reason": "verde"
+        }
+      ],
+      "infra_attempts": []
+    },
+    {
+      "promotion": "f43e870ba20e79e91fcd6e22a0f139826979e11b",
+      "source_commit": "77a445dad31b7db714b0235eac54a5e94c1fac00",
+      "run_id": 52026464874,
+      "result": "success",
+      "why": [
+        {
+          "run_id": 52026464874,
+          "run_attempt": 1,
+          "step": "E2E",
+          "reason": "verde"
+        }
+      ],
+      "infra_attempts": []
+    }
+  ],
+  "infra_failures": {
+    "count": 2,
+    "items": [
+      {
+        "promotion": "7082d399a922a70497fc605138fba90ae403a500",
+        "run_id": 52059092701,
+        "run_attempt": 2,
+        "job_id": 160970974193,
+        "step": "E2E",
+        "reason": "argocd-redis não ficou pronto em 10 min, no helm install do Argo CD (bootstrap.sh, antes de registrar a Application)",
+        "started_at": "2026-12-27T05:01:45Z",
+        "finished_at": "2026-12-27T05:13:06Z"
+      },
+      {
+        "promotion": "77a6927c6715da71c184066b38d27b308cc6ae7d",
+        "run_id": 52048981579,
+        "run_attempt": 1,
+        "job_id": 160938272872,
+        "step": "E2E",
+        "reason": "argocd-redis não ficou pronto em 10 min, no helm install do Argo CD (bootstrap.sh, antes de registrar a Application)",
+        "started_at": "2026-12-27T03:21:01Z",
+        "finished_at": "2026-12-27T03:32:34Z"
+      }
+    ]
+  },
+  "uncounted_failures": [
+    {
+      "id": 8875051754,
+      "environment": "e2e",
+      "sha": "fff761ca23be8fa6deaa748985f80e5c2f3355fe",
+      "created_at": "2026-12-27T04:53:41Z",
+      "run_id": 52059134368,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "b03c9d760bfc6bb27cfac47d8483f6c3a613c274",
+      "reason": "b03c9d760bfc não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8874863702,
+      "environment": "sandbox",
+      "sha": "fff761ca23be8fa6deaa748985f80e5c2f3355fe",
+      "created_at": "2026-12-27T04:36:22Z",
+      "run_id": 52057416352,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "16f8617794308e652e7141edd1df952901115e15",
+      "reason": "16f861779430 não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8874265036,
+      "environment": "sandbox",
+      "sha": "0369d3f5abb7bd1802ad6668c7dcf269a588e194",
+      "created_at": "2026-12-27T03:45:33Z",
+      "run_id": 52052238847,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "0fc76b95300aaf5bd3ec34a9d32e7cd1644cd37a",
+      "reason": "0fc76b95300a não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8761564003,
+      "environment": "sandbox",
+      "sha": "cc001189c475e2e626313966cf8c61a934ce3464",
+      "created_at": "2026-12-22T14:44:47Z",
+      "run_id": 51085437697,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "6bb59033b44d50648ff61943531e105cebcec67c",
+      "reason": "6bb59033b44d não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8742059215,
+      "environment": "sandbox",
+      "sha": "e8c79bd20e601f258ae55538b069fd6c9200078c",
+      "created_at": "2026-12-21T23:21:18Z",
+      "run_id": 50923644153,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "2a31de1098768188bd4e4071bbb7255f40cd4993",
+      "reason": "2a31de109876 não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8716344572,
+      "environment": "sandbox",
+      "sha": "14f2b9a66b4193f23831db0f3e3144fe2389aed6",
+      "created_at": "2026-12-21T03:10:03Z",
+      "run_id": 50718939615,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "4c0dd73aac75f7ed341348ea69008c1fce4f8f7a",
+      "reason": "4c0dd73aac75 não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8714653247,
+      "environment": "sandbox",
+      "sha": "8a4d22c3daa618924b91fb4a4a61cfef5ab0ed2a",
+      "created_at": "2026-12-21T01:09:31Z",
+      "run_id": 50704221804,
+      "workflow": "release.yml",
+      "deploy_commit": "6f586cb866ca8cc9f7a3cca971b47bf316db2735",
+      "reason": "promoção 6f586cb866ca assinada pela chave revogada 5FD637A1ABDCB542"
+    },
+    {
+      "id": 8713550292,
+      "environment": "sandbox",
+      "sha": "edb0a6b4c29602e08fe233c5ab6e6ee72c241da1",
+      "created_at": "2026-12-20T23:46:20Z",
+      "run_id": 50696392242,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "783a5d33181b74dbd39eeb6dc92b126eecc3947e",
+      "reason": "783a5d33181b não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8713004020,
+      "environment": "sandbox",
+      "sha": "95093bed8ec39a0675535cd536ff42542d69fae3",
+      "created_at": "2026-12-20T23:04:51Z",
+      "run_id": 50692133791,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "f4afa779a7bf30e1d710571eb0f32177f808dc55",
+      "reason": "f4afa779a7bf não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8711795103,
+      "environment": "sandbox",
+      "sha": "94c3e2567283e95b31ca50172ef097c16e7bf3bf",
+      "created_at": "2026-12-20T21:33:23Z",
+      "run_id": 50682602375,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "29eac533e792021c02fa9dc8b8be1b6355961a94",
+      "reason": "29eac533e792 não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8702250629,
+      "environment": "sandbox",
+      "sha": "f673db51ca9b6e7bf61540d81565855301af37e5",
+      "created_at": "2026-12-20T09:28:42Z",
+      "run_id": 50607439709,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "02bd493842ceef366ef2f957ff7ed144c0987499",
+      "reason": "02bd493842ce não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8698259447,
+      "environment": "sandbox",
+      "sha": "f0f0db2568ce3a12530ad7d4991dcd38fbe78170",
+      "created_at": "2026-12-20T03:24:29Z",
+      "run_id": 50575196157,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "aeb3a397209a77ee4b1aab218b9005a688dbd520",
+      "reason": "aeb3a397209a não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8697554838,
+      "environment": "sandbox",
+      "sha": "208f4123284b8f90644896e19b107706643ae7cb",
+      "created_at": "2026-12-20T02:19:05Z",
+      "run_id": 50569441601,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "f206b48bae02b21e0967b8b3c482206afb0b449b",
+      "reason": "f206b48bae02 não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8689468943,
+      "environment": "sandbox",
+      "sha": "8664fda63794e615a82c056922d826d75ef95f53",
+      "created_at": "2026-12-19T15:33:17Z",
+      "run_id": 50505233477,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "995897366fce60bb6aa5dc72fa255cd2a6483680",
+      "reason": "995897366fce não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8688925369,
+      "environment": "sandbox",
+      "sha": "dddb1d6d861add6accb38857267c70ebb4b4fccc",
+      "created_at": "2026-12-19T14:54:15Z",
+      "run_id": 50501294064,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "131607026ac2296e5e4cb11687796c78bf79305a",
+      "reason": "131607026ac2 não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8688169159,
+      "environment": "sandbox",
+      "sha": "32251276ecca44091a0abec04c144b03c1e9d9d0",
+      "created_at": "2026-12-19T13:54:35Z",
+      "run_id": 50495358467,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "b66cbdebceef81134f257d244b39203dfd4536cf",
+      "reason": "b66cbdebceef não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8682476777,
+      "environment": "sandbox",
+      "sha": "1163284ceeba7cd68bb35233ccc14af81dc871a8",
+      "created_at": "2026-12-19T06:04:19Z",
+      "run_id": 50452006074,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "5e72565c22df7d7185c8476354e1548fb774f385",
+      "reason": "5e72565c22df não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8676342865,
+      "environment": "sandbox",
+      "sha": "39a52988f10927f818b9955ecf3ce6b3bedb9ed7",
+      "created_at": "2026-12-18T22:26:06Z",
+      "run_id": 50400649786,
+      "workflow": "release.yml",
+      "deploy_commit": "993de995248a67cb02d791f91c568f1b97fbf29a",
+      "reason": "promoção 993de995248a assinada pela chave revogada 8DEEEB6F97019A48; teste marcado qa-attack"
+    },
+    {
+      "id": 8669237446,
+      "environment": "sandbox",
+      "sha": "8f2d7ed4eedd1758b191673237d0c6f1e31198ea",
+      "created_at": "2026-12-18T16:56:29Z",
+      "run_id": 50343176526,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "88b858c1c3eede53a11c109ba8f6067de8383fc5",
+      "reason": "88b858c1c3ee não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8660984322,
+      "environment": "sandbox",
+      "sha": "5afd4fad6a1fdc43fde72e9e0af4bf2a9b59d7de",
+      "created_at": "2026-12-18T11:01:23Z",
+      "run_id": 50281090895,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "59fbc4f6093547d922828a2d421acc13ef030d32",
+      "reason": "59fbc4f60935 não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8659358494,
+      "environment": "sandbox",
+      "sha": "7da0beb7133db01f4e1e69db0e6c023e9d80e749",
+      "created_at": "2026-12-18T09:45:42Z",
+      "run_id": 50268876275,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "c742a2ee40a2db8ea804cf4646dffb4dee92c0a5",
+      "reason": "c742a2ee40a2 não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    },
+    {
+      "id": 8651228361,
+      "environment": "sandbox",
+      "sha": "167fcb9672e222bcf043bb20379fecf7bf067f66",
+      "created_at": "2026-12-18T01:49:20Z",
+      "run_id": 50203992290,
+      "workflow": "e2e-cluster.yml",
+      "deploy_commit": "a90b601f8f2b31488bfb52f7a051c7edcc783752",
+      "reason": "a90b601f8f2b não é promoção de env/sandbox; run do e2e-cluster.yml, sem promoção assinada"
+    }
+  ],
   "pipeline": [
     {
       "workflow": "dora",
-      "total": 35,
-      "success": 35,
+      "total": 36,
+      "success": 36,
       "median_minutes": 0.7
     },
     {
       "workflow": "e2e-cluster",
-      "total": 60,
-      "success": 52,
-      "median_minutes": 3.2
+      "total": 63,
+      "success": 54,
+      "median_minutes": 3.1
     },
     {
       "workflow": "loadgen-image",
@@ -364,21 +778,21 @@
     },
     {
       "workflow": "perimeter-guard",
-      "total": 27,
-      "success": 18,
+      "total": 28,
+      "success": 19,
       "median_minutes": 0.2
     },
     {
       "workflow": "pr",
-      "total": 64,
-      "success": 44,
+      "total": 65,
+      "success": 45,
       "median_minutes": 0.9
     },
     {
       "workflow": "release",
-      "total": 61,
-      "success": 47,
-      "median_minutes": 13.1
+      "total": 62,
+      "success": 48,
+      "median_minutes": 13.2
     }
   ]
 }
