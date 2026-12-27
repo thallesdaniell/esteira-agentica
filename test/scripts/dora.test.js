@@ -5,12 +5,7 @@ const assert = require('node:assert/strict');
 const { outcome, median, classify, computeDora, renderDoraMarkdown, summarizeRuns } = require('../../scripts/lib/dora');
 
 const now = new Date('2026-12-31T00:00:00Z');
-const dep = (id, sha, created, states) => ({
-  id,
-  sha,
-  created_at: created,
-  statuses: states.map(([state, at, description]) => ({ state, created_at: at, description })),
-});
+const dep = (id, sha, started, status, finished, extra = {}) => ({ commit: `p${id}`, source_commit: sha, run_id: id, status, started_at: started, finished_at: finished, ...extra });
 
 // Linha do tempo fixa:
 // d1 success 10/12 10:10   (PR aberto 10/12 08:00 -> lead 2h10)
@@ -18,32 +13,32 @@ const dep = (id, sha, created, states) => ({
 // d3 failure 13/12 10:00 rollback (deploy começou 09:55; Argo Rollouts restaurou 09:58)
 // d4 failure 13/12 10:30   (mesmo incidente, sem restored_at)
 // d5 success 13/12 11:00   (correção: 65 min desde o início do primeiro deploy com falha)
-// d6 in_progress sem desfecho (ignorado)
+// d6 sem desfecho medido (ignorado)
 // d0 success fora da janela de 30 dias
-const deployments = [
-  dep(1, 'a1', '2026-12-10T10:00:00Z', [['in_progress', '2026-12-10T10:00:00Z'], ['success', '2026-12-10T10:10:00Z']]),
-  dep(2, 'b2', '2026-12-12T11:50:00Z', [['success', '2026-12-12T12:00:00Z']]),
-  dep(3, 'c3', '2026-12-13T09:55:00Z', [['in_progress', '2026-12-13T09:55:00Z'], ['failure', '2026-12-13T10:00:00Z', 'rollback G9 (erro máx. 0.5) aborted_at=2026-12-13T09:57:00Z restored_at=2026-12-13T09:58:00Z']]),
-  dep(4, 'c3', '2026-12-13T10:25:00Z', [['error', '2026-12-13T10:30:00Z', 'timeout']]),
-  dep(5, 'e5', '2026-12-13T10:55:00Z', [['success', '2026-12-13T11:00:00Z']]),
-  dep(6, 'f6', '2026-12-14T10:00:00Z', [['in_progress', '2026-12-14T10:00:00Z']]),
-  dep(0, 'z0', '2026-10-01T10:00:00Z', [['success', '2026-10-01T10:00:00Z']]),
+const deploys = [
+  dep(1, 'a1', '2026-12-10T10:00:00Z', 'success', '2026-12-10T10:10:00Z'),
+  dep(2, 'b2', '2026-12-12T11:50:00Z', 'success', '2026-12-12T12:00:00Z'),
+  dep(3, 'c3', '2026-12-13T09:55:00Z', 'rollback', '2026-12-13T10:00:00Z', { aborted_at: '2026-12-13T09:57:00.000Z', restored_at: '2026-12-13T09:58:00.000Z' }),
+  dep(4, 'c3', '2026-12-13T10:25:00Z', 'failure', '2026-12-13T10:30:00Z'),
+  dep(5, 'e5', '2026-12-13T10:55:00Z', 'success', '2026-12-13T11:00:00Z'),
+  dep(6, 'f6', '2026-12-14T10:00:00Z', null, null),
+  dep(0, 'z0', '2026-10-01T10:00:00Z', 'success', '2026-10-01T10:00:00Z'),
 ];
 const firstCommitBySha = { a1: '2026-12-10T08:00:00Z', b2: '2026-12-11T12:00:00Z', z0: '2026-09-30T10:00:00Z' };
 
-test('outcome usa o último status terminal e detecta rollback', () => {
-  assert.equal(outcome(deployments[0]).state, 'success');
+test('outcome: success, rollback e failure; sem desfecho = null', () => {
+  assert.equal(outcome(deploys[0]).state, 'success');
   assert.deepEqual(
-    (({ state, rollback }) => ({ state, rollback }))(outcome(deployments[2])),
+    (({ state, rollback }) => ({ state, rollback }))(outcome(deploys[2])),
     { state: 'failure', rollback: true },
   );
-  assert.equal(outcome(deployments[3]).state, 'failure');
-  assert.equal(outcome(deployments[3]).rollback, false);
-  assert.equal(outcome(deployments[5]), null);
+  assert.equal(outcome(deploys[3]).state, 'failure');
+  assert.equal(outcome(deploys[3]).rollback, false);
+  assert.equal(outcome(deploys[5]), null);
 });
 
 test('as quatro métricas com dados fixos', () => {
-  const d = computeDora({ deployments, firstCommitBySha, now, windowDays: 30 });
+  const d = computeDora({ deploys, firstCommitBySha, now, windowDays: 30 });
   assert.deepEqual(d.totals, { deployments: 5, success: 3, failure: 2, rollback: 1, inconsistent: 0, open_incident: null });
   // frequência: 3 sucessos em 30 dias
   assert.equal(d.metrics.deployment_frequency.per_day, 0.1);
@@ -60,7 +55,7 @@ test('as quatro métricas com dados fixos', () => {
   assert.equal(d.metrics.time_to_restore.median_minutes, 3);
   assert.equal(d.metrics.time_to_restore.failures_without_restored_at, 1);
   assert.equal(d.metrics.time_to_restore.class, 'elite');
-  assert.deepEqual(d.restores[0], { failure_id: 3, started_at: '2026-12-13T09:55:00Z', restored_at: '2026-12-13T09:58:00.000Z', hours: 0.05 });
+  assert.deepEqual(d.restores[0], { failure_id: 'p3', started_at: '2026-12-13T09:55:00Z', restored_at: '2026-12-13T09:58:00.000Z', hours: 0.05 });
   // correção: 09:55 -> próximo success 11:00 = 65 min, um incidente só (d3 + d4)
   assert.equal(d.metrics.time_to_fix.samples, 1);
   assert.equal(d.metrics.time_to_fix.median_minutes, 65);
@@ -68,34 +63,33 @@ test('as quatro métricas com dados fixos', () => {
 
 test('frequência divide pelos dias realmente observados (mínimo 1 dia)', () => {
   // só d1 e d2 (sucessos) e "agora" 2 dias depois do primeiro deploy
-  const two = computeDora({ deployments: deployments.slice(0, 2), now: new Date('2026-12-12T10:00:00Z'), windowDays: 30 });
+  const two = computeDora({ deploys: deploys.slice(0, 2), now: new Date('2026-12-12T10:00:00Z'), windowDays: 30 });
   assert.equal(two.metrics.deployment_frequency.observed_days, 2);
   assert.equal(two.metrics.deployment_frequency.per_day, 1);
   assert.equal(two.metrics.deployment_frequency.per_week, 7);
   assert.equal(two.metrics.deployment_frequency.class, 'elite');
   // 1 hora depois do primeiro deploy: mínimo de 1 dia
-  const one = computeDora({ deployments: deployments.slice(0, 1), now: new Date('2026-12-10T11:00:00Z') });
+  const one = computeDora({ deploys: deploys.slice(0, 1), now: new Date('2026-12-10T11:00:00Z') });
   assert.equal(one.metrics.deployment_frequency.observed_days, 1);
   assert.equal(one.metrics.deployment_frequency.per_day, 1);
 });
 
-test('outcome lê aborted_at/restored_at do status final e ignora valores inválidos', () => {
-  const o = outcome(deployments[2]);
-  assert.equal(o.aborted_at, '2026-12-13T09:57:00.000Z');
-  assert.equal(o.restored_at, '2026-12-13T09:58:00.000Z');
-  assert.equal(outcome(dep(9, 'x', '2026-12-13T09:55:00Z', [['failure', '2026-12-13T10:00:00Z', 'rollback restored_at=?']])).restored_at, null);
+test('outcome leva aborted_at/restored_at do deploy, ou null', () => {
+  const o = outcome(deploys[2]);
+  assert.deepEqual([o.aborted_at, o.restored_at], ['2026-12-13T09:57:00.000Z', '2026-12-13T09:58:00.000Z']);
+  assert.equal(outcome(deploys[3]).restored_at, null);
 });
 
 test('incidente ainda aberto aparece no resumo', () => {
-  const d = computeDora({ deployments: deployments.slice(0, 3), firstCommitBySha, now });
-  assert.equal(d.totals.open_incident.deployment_id, 3);
+  const d = computeDora({ deploys: deploys.slice(0, 3), firstCommitBySha, now });
+  assert.equal(d.totals.open_incident.promotion, 'p3');
   assert.equal(d.metrics.time_to_fix.median_hours, null);
   assert.equal(d.metrics.time_to_restore.samples, 1);
   assert.match(renderDoraMarkdown(d), /Incidente aberto/);
 });
 
 test('sem deploys todas as métricas ficam sem dados', () => {
-  const d = computeDora({ deployments: [], now });
+  const d = computeDora({ deploys: [], now });
   assert.equal(d.metrics.change_failure_rate.ratio, null);
   assert.equal(d.metrics.deployment_frequency.class, 'sem dados');
   assert.equal(d.metrics.deployment_frequency.per_day, null);
@@ -133,7 +127,7 @@ test('summarizeRuns e markdown com pipeline', () => {
   ];
   const s = summarizeRuns(runs, { now });
   assert.deepEqual(s, [{ workflow: 'release', total: 2, success: 1, median_minutes: 7 }]);
-  const md = renderDoraMarkdown(computeDora({ deployments, firstCommitBySha, now }), { runs: s });
+  const md = renderDoraMarkdown(computeDora({ deploys, firstCommitBySha, now }), { runs: s });
   assert.match(md, /\| release \| 2 \| 1 \| 7 min \|/);
   assert.match(md, /\(rollback\)/);
   assert.match(md, /Tempo de restauração \(DORA\) \| 3 min/);
@@ -144,33 +138,38 @@ test('summarizeRuns e markdown com pipeline', () => {
 
 // ------------------------------------------------------------ correção 4: simulados e inconsistentes no DORA
 const { applySimulated } = require('../../scripts/lib/dora');
-const { applySource } = require('../../scripts/lib/dora-source');
+const { applyLimit } = require('../../scripts/lib/dora-source');
 
-test('applySimulated e applySource: simulated sai do cálculo; G9 inconsistente conta como falha', () => {
-  const qaRelease = dep(10, '38c1e79', '2026-12-19T05:38:08Z', [['success', '2026-12-19T05:40:00Z']]);
-  const qaIncident = dep(11, '38c1e79', '2026-12-19T05:44:12Z', [['success', '2026-12-19T05:46:40Z']]);
-  const realBad = dep(12, 'r12', '2026-12-19T07:00:00Z', [['success', '2026-12-19T07:05:00Z']]);
-  const marks = new Map([[10, { note: 'qa-attack' }], [11, { note: 'qa-attack' }]]);
-  const sources = new Map([
-    [10, { status: 'success', measured_value: 0 }],
-    [11, { status: 'success', measured_value: 0.5833 }],
-    [12, { status: 'success', measured_value: 0.29 }],
-  ]);
-  const all = [...deployments, qaRelease, qaIncident, realBad];
-  const { deployments: kept, excluded } = applySimulated(applySource(all, sources, { maxErrorRate: 0.05 }), marks);
-  assert.deepEqual(excluded.map((x) => [x.id, x.reason]), [[10, 'simulated (qa-attack)'], [11, 'simulated (qa-attack)']]);
-  assert.equal(kept.length, all.length - 2);
-  const d = computeDora({ deployments: kept, firstCommitBySha, now: new Date('2026-12-31T00:00:00Z') });
-  const e12 = d.events.find((e) => e.id === 12);
+test('applySimulated e applyLimit: simulated sai do cálculo; G9 inconsistente conta como falha', () => {
+  const qa = dep(10, '38c1e79', '2026-12-19T05:38:08Z', 'success', '2026-12-19T05:40:00Z', { measured_value: 0 });
+  const sameCode = dep(11, '38c1e79', '2026-12-19T05:44:12Z', 'success', '2026-12-19T05:46:40Z', { measured_value: 0 });
+  const realBad = dep(12, 'r12', '2026-12-19T07:00:00Z', 'success', '2026-12-19T07:05:00Z', { measured_value: 0.29 });
+  const all = [...deploys, qa, sameCode, realBad];
+  // a marca casa por run e código: a de um incident (run que promoção nenhuma cita) não tira nada
+  const marks = new Map([[900, { run_id: 10, source_commit: '38c1e79', note: 'qa-attack' }], [901, { run_id: 999, source_commit: '38c1e79', note: 'qa-attack' }]]);
+  const { deploys: kept, excluded } = applySimulated(applyLimit(all, { maxErrorRate: 0.05 }), marks);
+  assert.deepEqual(excluded, [{ id: 'p10', sha: '38c1e79', reason: 'simulated (qa-attack)' }]);
+  assert.equal(kept.length, all.length - 1);
+  const d = computeDora({ deploys: kept, firstCommitBySha, now });
+  const e12 = d.events.find((e) => e.id === 'p12');
   assert.deepEqual([e12.state, e12.inconsistent], ['failure', true]);
   assert.equal(d.totals.inconsistent, 1);
   assert.equal(d.totals.failure, 3);
   d.excluded = excluded;
   const md = renderDoraMarkdown(d);
   assert.match(md, /inconsistentes 1/);
-  assert.match(md, /Fora do cálculo .*10 \(`38c1e79`, simulated \(qa-attack\)\)/);
+  assert.match(md, /Fora do cálculo .*`p10` \(`38c1e79`, simulated \(qa-attack\)\)/);
   assert.match(md, /failure \(inconsistente\)/);
-  // sem as marcações e a medição, os dois deploys do QA contariam como sucesso
-  const raw = computeDora({ deployments: all, firstCommitBySha, now: new Date('2026-12-31T00:00:00Z') });
-  assert.equal(raw.totals.success - d.totals.success, 3);
+});
+
+test('markdown diz a fonte e o que ficou fora da conta', () => {
+  const d = computeDora({ deploys, now });
+  d.source = {
+    ignored: [{ commit: 'x', reason: 'sem assinatura' }, { commit: 'y', reason: 'assinada pela chave revogada K' }, { commit: 'z', reason: 'assinada pela chave revogada K' }],
+    no_outcome: [{ commit: 'abcdef0123', run_id: 6, reason: 'run em andamento' }],
+  };
+  const md = renderDoraMarkdown(d);
+  assert.match(md, /promoções assinadas pela chave do release/);
+  assert.match(md, /1 \(sem assinatura\), 2 \(assinada pela chave revogada K\)/);
+  assert.match(md, /`abcdef0` \(run 6: run em andamento\)/);
 });

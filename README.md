@@ -8,7 +8,7 @@ e só nas exceções.
 - CI: GitHub Actions com os gates G1 a G8 e G10 ([catálogo completo](docs/gates.md)).
 - CD: GitOps com Argo CD seguindo o branch de ambiente `env/sandbox` (só commits assinados pelo release),
   canary com Argo Rollouts e análise via Prometheus (G9), tudo num cluster kind.
-- Registro: cada deploy vira um GitHub Deployment (`sandbox`), fonte das métricas [DORA](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md) (branch `dora`).
+- Registro: cada deploy é um commit assinado em `env/sandbox`, fonte das métricas [DORA](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md) (branch `dora`); o GitHub Deployment é só exibição.
 - Aprendizado: cada gate e cada deploy viram uma linha JSON no branch `learning-data`.
 
 ## Fluxo
@@ -174,14 +174,14 @@ gh workflow run e2e-cluster.yml -f scenario=incident -f fault_rate=0.6
 ```
 
 O canary com 60% de erro reprova na primeira análise (20%). O Argo Rollouts aborta e volta 100% para a
-versão estável, e o GitHub Deployment fica `failure` (`rollback G9 aborted_at=... restored_at=...`).
-Do início do deploy até `restored_at` é o **tempo de restauração (DORA)**; até o próximo deploy com
+versão estável, e o GitHub Deployment (environment `e2e`) fica `failure` (`rollback G9 aborted_at=... restored_at=...`).
+É um teste, sem promoção assinada: **não entra no DORA**. Num release de verdade, do início do deploy até `restored_at` é o **tempo de restauração (DORA)**; até o próximo deploy com
 sucesso é o **tempo até a correção** (os dois aparecem separados no [DORA](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md)).
 
 ## DORA
 
-[`dora.yml`](.github/workflows/dora.yml) roda todo dia (e sob demanda) `scripts/dora.js`, que lê os
-GitHub Deployments do ambiente `sandbox` e os runs do Actions e regenera
+[`dora.yml`](.github/workflows/dora.yml) roda todo dia (e sob demanda) `scripts/dora.js`, que lê as
+promoções assinadas de `env/sandbox` e o artefato do run que cada uma cita ([fonte](docs/gates.md#fonte-do-dora-correções-13-e-14)) e regenera
 [docs/dora.md](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md) e [docs/dora.json](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.json) do branch `dora` (o `dora.yml` publica só lá, nunca na `main`):
 - frequência de deploy: deploys com sucesso ÷ dias **realmente observados** (do primeiro deploy até
   agora, mínimo 1 dia, máximo a janela), por dia e por semana;
@@ -195,7 +195,7 @@ GitHub Deployments do ambiente `sandbox` e os runs do Actions e regenera
 A classificação (elite/alta/média/baixa) e as faixas usadas estão escritas no próprio
 [docs/dora.md](https://github.com/thallesdaniell/esteira-agentica/blob/dora/docs/dora.md#classificação) (branch `dora`).
 
-Para rodar à mão: `GITHUB_REPOSITORY=thallesdaniell/esteira-agentica GH_TOKEN=$(gh auth token) node scripts/dora.js`.
+Para rodar à mão, depois de `git fetch origin`: `GITHUB_REPOSITORY=thallesdaniell/esteira-agentica GH_TOKEN=$(gh auth token) node scripts/dora.js`.
 
 ## Evidência desta entrega
 

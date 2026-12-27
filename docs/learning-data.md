@@ -63,9 +63,10 @@ não é inconsistente: o G9 também reprova por `/healthz` e por medição com e
 ## Fonte do DORA: este branch é cache
 
 Qualquer um com escrita pode acrescentar um commit aqui, então o DORA não calcula nada a partir deste branch
-(correção 13). A medição e o desfecho de cada deploy vêm do artefato `gates-report-deploy` do run que o fez, e os
-deploys de teste, de `policy/data/dora-simulated.json` na `main`. O DORA compara as linhas `deploy` com essas fontes e
-**falha** se diferirem, dizendo a entrada. Detalhes em [gates.md](gates.md#fonte-do-dora-correção-13).
+(correções 13 e 14). Os deploys são as promoções assinadas de `env/sandbox`; a medição, o desfecho e os horários vêm do
+artefato `gates-report-deploy` do run que cada uma cita, e os deploys de teste, de `policy/data/dora-simulated.json` na
+`main`. O DORA compara as linhas `deploy` desses runs, e o `simulated` de todas, com essas fontes e **falha** se
+diferirem, dizendo a entrada. As linhas de um `e2e-cluster` avulso (ex.: `incident`) ficam aqui como aprendizado e não contam. Detalhes em [gates.md](gates.md#fonte-do-dora-correções-13-e-14).
 
 ## Registros de teste (`simulated`)
 

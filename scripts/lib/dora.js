@@ -4,55 +4,47 @@
  * Cálculo das quatro métricas DORA a partir de dados já coletados
  * (puro: sem rede, testado com dados fixos em test/scripts/dora.test.js).
  *
- * deployments: [{ id, sha, created_at, statuses: [{ state, created_at, description }] }]
- * firstCommitBySha: { [sha]: ISO date do primeiro commit do PR que gerou o deploy }
+ * deploys: um por promoção assinada (lib/dora-source.js readSource):
+ *   [{ commit, source_commit, run_id, status: success|rollback|failure|null, started_at,
+ *      finished_at, aborted_at, restored_at, inconsistent? }]
+ * firstCommitBySha: { [source_commit]: ISO date do primeiro commit do PR que gerou o deploy }
  *
- * O e2e registra no status final de um rollback "aborted_at=<ISO> restored_at=<ISO>":
- * os horários do Argo Rollouts (abort da análise e fim do rollback, ver
- * scripts/lib/rollback.js). restored_at alimenta o tempo de restauração (DORA).
+ * aborted_at/restored_at são os horários do Argo Rollouts (abort da análise e fim do
+ * rollback, ver scripts/lib/rollback.js). restored_at alimenta o tempo de restauração (DORA).
  */
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 
-function stamp(description, key) {
-  const m = new RegExp(`${key}=(\\S+)`).exec(description || '');
-  return m && Number.isFinite(Date.parse(m[1])) ? new Date(Date.parse(m[1])).toISOString() : null;
-}
-
-/** Desfecho final de um deploy: último status terminal (success/failure/error). */
-function outcome(deployment) {
-  const terminal = (deployment.statuses || [])
-    .filter((s) => ['success', 'failure', 'error'].includes(s.state))
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-  if (terminal.length === 0) return null;
-  const last = terminal[terminal.length - 1];
-  const rollback = /rollback/i.test(last.description || '');
+/** Desfecho de um deploy para o cálculo; null = sem desfecho medido (fora da conta). */
+function outcome(deploy) {
+  if (!deploy.status) return null;
   // inconsistente (medição da fonte, lib/dora-source.js: G9 "passou" com a medição acima do limite): conta como falha
-  const inconsistent = deployment.inconsistent === true;
+  const inconsistent = deploy.inconsistent === true;
   return {
-    id: deployment.id,
-    sha: deployment.sha,
-    state: last.state === 'success' && !inconsistent ? 'success' : 'failure',
+    id: deploy.commit,
+    sha: deploy.source_commit,
+    run_id: deploy.run_id,
+    deployment_id: deploy.deployment_id ?? null,
+    state: deploy.status === 'success' && !inconsistent ? 'success' : 'failure',
     inconsistent,
-    rollback: last.state !== 'success' && rollback,
-    at: last.created_at,
-    started_at: deployment.created_at,
-    aborted_at: stamp(last.description, 'aborted_at'),
-    restored_at: stamp(last.description, 'restored_at'),
+    rollback: deploy.status === 'rollback',
+    at: deploy.finished_at,
+    started_at: deploy.started_at,
+    aborted_at: deploy.aborted_at || null,
+    restored_at: deploy.restored_at || null,
   };
 }
 
 /**
- * Tira do cálculo os deployments marcados como teste (ex.: ataque do QA) e os devolve em
- * `excluded`. marks: Map deployment_id -> { note }
- * (lib/dora-source.js parseMarks).
+ * Tira do cálculo as promoções marcadas como teste (ex.: ataque do QA) e as devolve em
+ * `excluded`. marks: Map deployment_id -> { run_id, source_commit, note } (lib/dora-source.js
+ * parseMarks); casa pelo run e pelo código que a promoção assinada cita.
  */
-function applySimulated(deployments, marks) {
-  const excluded = deployments
-    .filter((d) => marks.has(Number(d.id)))
-    .map((d) => ({ id: d.id, sha: d.sha, reason: `simulated (${marks.get(Number(d.id)).note})` }));
-  return { deployments: deployments.filter((d) => !marks.has(Number(d.id))), excluded };
+function applySimulated(deploys, marks) {
+  const markOf = (d) => [...marks.values()].find((m) => m.run_id === d.run_id && m.source_commit === d.source_commit);
+  const excluded = deploys.filter(markOf).map((d) => ({ id: d.commit, sha: d.source_commit, reason: `simulated (${markOf(d).note})` }));
+  return { deploys: deploys.filter((d) => !markOf(d)), excluded };
 }
 
 function median(values) {
@@ -93,8 +85,8 @@ function classify(metric, value) {
   }
 }
 
-function computeDora({ deployments, firstCommitBySha = {}, now = new Date(), windowDays = 30 }) {
-  const events = deployments
+function computeDora({ deploys, firstCommitBySha = {}, now = new Date(), windowDays = 30 }) {
+  const events = deploys
     .map(outcome)
     .filter(Boolean)
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -155,7 +147,7 @@ function computeDora({ deployments, firstCommitBySha = {}, now = new Date(), win
       failure: failures.length,
       rollback: failures.filter((e) => e.rollback).length,
       inconsistent: failures.filter((e) => e.inconsistent).length,
-      open_incident: openFailure ? { since: openFailure.at, deployment_id: openFailure.id } : null,
+      open_incident: openFailure ? { since: openFailure.at, promotion: openFailure.id } : null,
     },
     metrics: {
       deployment_frequency: {
@@ -198,14 +190,24 @@ function fmt(v, suffix = '') {
   return v === null || v === undefined ? 'sem dados' : `${v}${suffix}`;
 }
 
+/** O que ficou fora da conta por não ter assinatura aceita ou desfecho medido. */
+function sourceLines({ ignored = [], no_outcome: noOutcome = [] }) {
+  const byReason = new Map();
+  for (const x of ignored) byReason.set(x.reason, (byReason.get(x.reason) || 0) + 1);
+  return [
+    ignored.length ? `Commits de \`env/sandbox\` fora do cálculo, sem assinatura da chave atual do release: ${[...byReason].map(([r, n]) => `${n} (${r})`).join(', ')}.` : '',
+    noOutcome.length ? `Promoções sem desfecho medido, fora do cálculo: ${noOutcome.map((x) => `\`${x.commit.slice(0, 7)}\` (run ${x.run_id}: ${x.reason})`).join(', ')}.` : '',
+  ];
+}
+
 function renderDoraMarkdown(d, { runs } = {}) {
   const m = d.metrics;
   const lines = [
     '# Métricas DORA (sandbox)',
     '',
     `> Gerado automaticamente por \`scripts/dora.js\` em ${d.generated_at}. Janela: últimos ${d.window_days} dias.`,
-    '> Fonte: GitHub Deployments do ambiente `sandbox` (um por deploy, status success/failure; rollback = failure)',
-    '> e runs do GitHub Actions. Não edite à mão.',
+    '> Fonte: promoções assinadas pela chave do release em `env/sandbox` (uma por deploy) e o artefato do run que cada',
+    '> uma cita. A API de Deployments não entra na conta: só exibição. Não edite à mão.',
     '',
     '| Métrica | Valor | Classe | Como é calculada |',
     '|---|---|---|---|',
@@ -218,12 +220,13 @@ function renderDoraMarkdown(d, { runs } = {}) {
     `Deploys na janela: ${d.totals.deployments} (success ${d.totals.success}, failure ${d.totals.failure}, dos quais rollback ${d.totals.rollback} e inconsistentes ${d.totals.inconsistent || 0}).`,
     d.totals.inconsistent ? 'Inconsistente = o G9 diz que passou, mas a taxa de erro medida (artefato do run) passou do limite: conta como falha.' : '',
     d.excluded && d.excluded.length
-      ? `Fora do cálculo (deploys de teste, \`policy/data/dora-simulated.json\`): ${d.excluded.map((x) => `${x.id} (\`${String(x.sha).slice(0, 7)}\`, ${x.reason})`).join(', ')}.`
+      ? `Fora do cálculo (deploys de teste, \`policy/data/dora-simulated.json\`): ${d.excluded.map((x) => `\`${String(x.id).slice(0, 7)}\` (\`${String(x.sha).slice(0, 7)}\`, ${x.reason})`).join(', ')}.`
       : '',
+    ...(d.source ? sourceLines(d.source) : []),
     m.time_to_restore.failures_without_restored_at
       ? `${m.time_to_restore.failures_without_restored_at} falha(s) sem \`restored_at\` (registradas antes da medição pelo Argo Rollouts, ou sem rollback confirmado) ficam fora do tempo de restauração.`
       : '',
-    d.totals.open_incident ? `**Incidente aberto** desde ${d.totals.open_incident.since} (deployment ${d.totals.open_incident.deployment_id}): falta um deploy success para fechar o tempo até a correção.` : 'Nenhum incidente aberto.',
+    d.totals.open_incident ? `**Incidente aberto** desde ${d.totals.open_incident.since} (promoção \`${d.totals.open_incident.promotion.slice(0, 7)}\`): falta um deploy success para fechar o tempo até a correção.` : 'Nenhum incidente aberto.',
     '',
     '## Classificação',
     '',
@@ -238,11 +241,11 @@ function renderDoraMarkdown(d, { runs } = {}) {
     '',
     '## Deploys',
     '',
-    '| Início | Fim | Deployment | Commit | Desfecho | Restaurado em |',
+    '| Início | Fim | Promoção | Commit | Desfecho | Restaurado em |',
     '|---|---|---|---|---|---|',
     ...[...d.events]
       .reverse()
-      .map((e) => `| ${e.started_at || ''} | ${e.at} | ${e.id} | \`${String(e.sha).slice(0, 7)}\` | ${e.state}${e.rollback ? ' (rollback)' : ''}${e.inconsistent ? ' (inconsistente)' : ''} | ${e.restored_at || ''} |`),
+      .map((e) => `| ${e.started_at || ''} | ${e.at} | \`${String(e.id).slice(0, 7)}\` | \`${String(e.sha).slice(0, 7)}\` | ${e.state}${e.rollback ? ' (rollback)' : ''}${e.inconsistent ? ' (inconsistente)' : ''} | ${e.restored_at || ''} |`),
   ];
   if (runs) {
     lines.push(

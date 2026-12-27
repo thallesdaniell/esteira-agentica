@@ -1,15 +1,16 @@
 'use strict';
 
 /**
- * Fonte do DORA (correção 13 da Entrega 1, revalidação 12).
+ * Fonte do DORA (correções 13 e 14 da Entrega 1, revalidações 12 e 13).
  *
- * O branch learning-data aceita fast-forward de qualquer um com escrita: um commit que
- * mude um campo dele mudava a métrica. Agora ele é CACHE. A medição e o desfecho de cada
- * deploy vêm do artefato gates-report-deploy do run que fez o deploy, que só o próprio run
- * escreve: o run é achado pelo run_url do GitHub Deployment, precisa ser do release.yml ou
- * do e2e-cluster.yml na main deste repositório, e os bytes baixados precisam ter o digest
- * que a API declara. Os deploys de teste (simulated) vêm de policy/data/dora-simulated.json,
- * no perímetro da main (só entra com o ok do dono). Cache diferente da fonte = erro com a entrada que divergiu.
+ * A lista de deploys são as promoções assinadas de env/sandbox (lib/promotions.js). O desfecho,
+ * a medição e os horários de cada uma vêm do artefato gates-report-deploy do run que o
+ * promotion.json assinado cita, que só o próprio run escreve: precisa ser o release.yml da main
+ * no source_commit da promoção, e os bytes baixados precisam ter o digest que a API declara.
+ * Um run avulso do e2e-cluster (canary, incident) não é citado por promoção nenhuma e não conta,
+ * e a API de Deployments não é lida. O learning-data é CACHE: diferente da fonte = erro com a
+ * entrada que divergiu. Os deploys de teste (simulated) vêm de policy/data/dora-simulated.json,
+ * no perímetro da main (só entra com o ok do dono).
  */
 
 const crypto = require('node:crypto');
@@ -20,33 +21,18 @@ const { spawnSync } = require('node:child_process');
 const { reconcile } = require('./learning');
 
 const ARTIFACT = 'gates-report-deploy';
-const WORKFLOWS = ['.github/workflows/release.yml', '.github/workflows/e2e-cluster.yml'];
-const EVENTS = ['push', 'workflow_dispatch'];
-const TERMINAL = ['success', 'failure', 'error'];
+const WORKFLOW = '.github/workflows/release.yml';
 const MARKS_FILE = 'policy/data/dora-simulated.json';
 const DAY = 86400000;
 
-/** último status terminal do GitHub Deployment (null = deploy sem desfecho, fora do DORA) */
-function terminal(deployment) {
-  return (deployment.statuses || [])
-    .filter((s) => TERMINAL.includes(s.state))
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-    .pop() || null;
-}
-
-function runIdOf(deployment, repo) {
-  const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)$/.exec(deployment.run_url || '');
-  if (!m || m[1].toLowerCase() !== repo.toLowerCase()) throw new Error(`deployment ${deployment.id}: run_url ${JSON.stringify(deployment.run_url)} não é um run de ${repo}`);
-  return Number(m[2]);
-}
-
-/** motivo para não confiar no run, ou null */
-function untrusted(run, repo) {
+/** motivo para não confiar no run citado pela promoção, ou null */
+function untrusted(run, promotion, repo) {
   const head = run.head_repository && run.head_repository.full_name;
   if (!head || head.toLowerCase() !== repo.toLowerCase()) return `veio do repositório ${head}`;
-  if (!WORKFLOWS.includes(run.path)) return `é do workflow ${run.path}`;
-  if (!EVENTS.includes(run.event)) return `veio do evento ${run.event}`;
+  if (run.path !== WORKFLOW) return `é do workflow ${run.path}`;
+  if (run.event !== 'push') return `veio do evento ${run.event}`;
   if (run.head_branch !== 'main') return `rodou no branch ${run.head_branch}, não na main`;
+  if (run.head_sha !== promotion.source_commit) return `rodou no commit ${run.head_sha}, não no source_commit ${promotion.source_commit}`;
   return null;
 }
 
@@ -69,46 +55,64 @@ function zipJson(buf, name) {
 /** desfecho declarado: uma linha inconsistent guarda o original em reported_status */
 const declared = (r) => (r.status === 'inconsistent' ? r.reported_status : r.status);
 
+/** o registro do deploy num artefato: deploy.json ou, nos anteriores à correção 13, G9.json */
+function deployOf(buf) {
+  const d = zipJson(buf, 'deploy.json');
+  if (d) {
+    return { run_id: d.run_id, run_attempt: d.run_attempt, deploy_commit: d.deploy_commit, source_commit: d.source_commit, deployment_id: d.deployment_id ?? null, status: declared(d), measured_value: d.measured_value ?? null, started_at: d.started_at || d.date, finished_at: d.date, aborted_at: d.aborted_at || null, restored_at: d.restored_at || null };
+  }
+  const g = zipJson(buf, 'G9.json');
+  if (!g) return null;
+  const c = g.context || {};
+  return { run_id: c.run_id, run_attempt: c.run_attempt, deploy_commit: c.deploy_commit, source_commit: c.source_commit, deployment_id: null, status: ['pass', 'warn'].includes(g.status) ? 'success' : 'rollback', measured_value: g.measured ? g.measured.value : null, started_at: g.started_at, finished_at: g.finished_at, aborted_at: null, restored_at: null };
+}
+
 /**
- * Lê a fonte de um deploy com desfecho. artifacts: os gates-report-deploy desse run.
- * Devolve { run_id, status, measured_value, verified } ou lança dizendo o deployment.
+ * Lê o deploy de uma promoção assinada. run: o run que ela cita; artifacts: os
+ * gates-report-deploy dele. Devolve { ...promoção, status, measured_value, horários, verified,
+ * attempts } ou, sem desfecho medido, { ...promoção, status: null, reason }. Lança dizendo a
+ * promoção se a fonte não for confiável.
+ *
+ * Uma promoção é UM deploy. Com mais de uma tentativa do e2e no run, a que falhou vale: um
+ * re-run verde não apaga o rollback.
  */
-async function readSource(deployment, { repo, run, artifacts, download, windowDays, now = new Date() }) {
-  const runId = runIdOf(deployment, repo);
-  const fail = (msg) => { throw new Error(`deployment ${deployment.id} (run ${runId}): ${msg}`); };
-  if (!run || run.id !== runId) fail('run não encontrado na API');
-  const why = untrusted(run, repo);
+async function readSource(promotion, { repo, run, artifacts, download, windowDays, now = new Date() }) {
+  const fail = (msg) => { throw new Error(`promoção ${promotion.commit.slice(0, 12)} (run ${promotion.run_id}): ${msg}`); };
+  if (!run || run.id !== promotion.run_id) fail('run não encontrado na API');
+  const why = untrusted(run, promotion, repo);
   if (why) fail(`o run ${why}`);
-  const last = terminal(deployment);
+  const base = { ...promotion, deployment_id: null, measured_value: null, started_at: promotion.committed_at, finished_at: run.updated_at, aborted_at: null, restored_at: null, attempts: [] };
+  const green = run.status === 'completed' && run.conclusion === 'success';
 
-  if (artifacts.length === 0) {
-    // até a correção 13 o primeiro deploy (sem canary, sem G9) não publicava artefato
-    if (last.state === 'success' && /^primeiro deploy: /.test(last.description || '')) return { run_id: runId, status: 'success', measured_value: null, verified: true };
-    fail(`sem artefato ${ARTIFACT}${run.status === 'completed' ? '' : ' (run ainda em andamento: rode o DORA depois)'}`);
-  }
   const live = artifacts.filter((a) => !a.expired);
-  if (live.length === 0) {
-    if (Date.parse(last.created_at) >= now.getTime() - windowDays * DAY) fail(`artefato ${ARTIFACT} expirado dentro da janela do DORA`);
-    return { run_id: runId, status: last.state === 'success' ? 'success' : 'rollback', measured_value: null, verified: false };
+  if (live.length < artifacts.length) {
+    if (Date.parse(promotion.committed_at) >= now.getTime() - windowDays * DAY) fail(`artefato ${ARTIFACT} expirado dentro da janela do DORA`);
+    if (live.length === 0) return { ...base, status: green ? 'success' : 'rollback', finished_at: promotion.committed_at, verified: false };
   }
 
-  const found = [];
+  const attempts = [];
   for (const a of live) {
     const buf = await download(a);
     const got = `sha256:${crypto.createHash('sha256').update(buf).digest('hex')}`;
     if (got !== a.digest) fail(`artefato ${a.id} com digest ${got}, a API declara ${a.digest}`);
-    const deploy = zipJson(buf, 'deploy.json');
-    const g9 = deploy ? null : zipJson(buf, 'G9.json');
-    if (deploy) found.push({ id: deploy.deployment_id, run_id: deploy.run_id, status: declared(deploy), measured_value: deploy.measured_value });
-    // artefatos anteriores à correção 13: só o G9.json, sem o deployment_id
-    else if (g9) found.push({ id: null, run_id: g9.context && g9.context.run_id, status: ['pass', 'warn'].includes(g9.status) ? 'success' : 'rollback', measured_value: g9.measured ? g9.measured.value : null });
+    const d = deployOf(buf);
+    if (!d) continue; // o e2e parou antes de medir (ex.: o cluster não subiu)
+    if (Number(d.run_id) !== promotion.run_id) fail(`o artefato ${a.id} diz que é do run ${d.run_id}`);
+    if (d.deploy_commit !== promotion.commit) continue; // re-run completo: outra promoção do mesmo run
+    if (d.source_commit !== promotion.source_commit) fail(`o artefato ${a.id} diz source_commit ${d.source_commit}`);
+    for (const k of ['started_at', 'finished_at']) if (!Number.isFinite(Date.parse(d[k]))) fail(`o artefato ${a.id} não tem ${k}`);
+    attempts.push(d);
   }
-  const mine = found.filter((f) => Number(f.id) === Number(deployment.id));
-  const pick = mine.length ? mine : found.length === 1 && found[0].id === null ? found : [];
-  if (pick.length !== 1) fail(`nenhum artefato ${ARTIFACT} é deste deploy (ou há mais de um)`);
-  if (Number(pick[0].run_id) !== runId) fail(`o artefato diz que é do run ${pick[0].run_id}`);
-  if ((pick[0].status === 'success') !== (last.state === 'success')) fail(`o GitHub Deployment diz ${last.state} e o artefato do run diz ${pick[0].status}`);
-  return { run_id: runId, status: pick[0].status, measured_value: pick[0].measured_value ?? null, verified: true };
+  if (attempts.length === 0) {
+    // até a correção 13 o primeiro deploy (sem canary, sem G9) não publicava artefato
+    if (green && artifacts.length === 0 && promotion.first) return { ...base, status: 'success', verified: true };
+    if (green) fail(`sem registro deste deploy no artefato ${ARTIFACT}`);
+    return { ...base, status: null, reason: run.status === 'completed' ? `o run terminou em ${run.conclusion} sem medir o deploy` : 'run em andamento' };
+  }
+  attempts.sort((x, y) => x.run_attempt - y.run_attempt);
+  const pick = attempts.find((x) => x.status !== 'success') || attempts[0];
+  const { deployment_id, status, measured_value, started_at, finished_at, aborted_at, restored_at } = pick;
+  return { ...base, deployment_id, status, measured_value, started_at, finished_at, aborted_at, restored_at, attempts, verified: true };
 }
 
 /** Deploys de teste aprovados pelo dono: Map deployment_id -> entrada de policy/data/dora-simulated.json. */
@@ -127,46 +131,60 @@ function parseMarks(text) {
 }
 
 /**
- * Confere o cache (linhas kind=deploy do learning-data) contra a fonte: medição, desfecho e
- * run contra o artefato; simulated contra marks (parseMarks). Devolve as divergências.
+ * Confere o cache (linhas kind=deploy do learning-data) contra a fonte. simulated: toda linha
+ * contra marks (parseMarks). Medição, desfecho e run: as linhas dos runs que as promoções
+ * citam. Linhas de outros runs (e2e avulso, promoções de chave revogada) não entram em conta
+ * nenhuma. Devolve as divergências.
  */
-function compareLearning(sources, records, marks) {
+function compareLearning(deploys, records, marks) {
   const errors = [];
+  const rows = records.filter((r) => r.kind === 'deploy');
   for (const [id, m] of marks) {
-    const s = sources.get(id);
-    if (!s) errors.push(`deployment ${id} (run ${m.run_id}): está em ${MARKS_FILE} e não existe como deploy com desfecho no GitHub`);
-    else if (s.run_id !== m.run_id) errors.push(`deployment ${id} (run ${s.run_id}): run_id ${m.run_id} em ${MARKS_FILE}`);
+    const mine = rows.filter((r) => Number(r.deployment_id) === id);
+    if (!mine.length) errors.push(`deployment ${id} (run ${m.run_id}): está em ${MARKS_FILE} e não está no learning-data`);
+    for (const r of mine) if (r.run_id !== m.run_id) errors.push(`deployment ${id} (run ${r.run_id}): run_id ${m.run_id} em ${MARKS_FILE}`);
   }
+  const cited = new Set(deploys.map((d) => d.run_id));
+  const byCommit = new Map(deploys.map((d) => [d.commit, d]));
   const seen = new Set();
-  for (const r of records) {
-    if (r.kind !== 'deploy' || !r.deployment_id) continue;
-    const id = Number(r.deployment_id);
-    const s = sources.get(id);
-    if (!s) {
-      errors.push(`deployment ${id} (run ${r.run_id}): está no learning-data e não existe como deploy com desfecho no GitHub`);
+  for (const r of rows) {
+    const simulated = r.simulated ?? false;
+    const marked = marks.has(Number(r.deployment_id));
+    if (simulated !== marked) errors.push(`deployment ${r.deployment_id} (run ${r.run_id}): simulated ${JSON.stringify(simulated)} no learning-data, ${marked} na fonte (${MARKS_FILE})`);
+    if (!cited.has(r.run_id)) continue;
+    const d = byCommit.get(r.deploy_commit);
+    const where = `run ${r.run_id}, tentativa ${r.run_attempt}`;
+    if (!d || d.run_id !== r.run_id) {
+      errors.push(`${where}: deploy_commit ${r.deploy_commit} no learning-data não é promoção assinada desse run`);
       continue;
     }
-    seen.add(id);
-    const simulated = r.simulated ?? false;
-    if (simulated !== marks.has(id)) errors.push(`deployment ${id} (run ${s.run_id}): simulated ${JSON.stringify(simulated)} no learning-data, ${marks.has(id)} na fonte (${MARKS_FILE})`);
-    if (!s.verified) continue;
-    const cache = { run_id: r.run_id, status: declared(r), measured_value: r.measured_value ?? null };
+    if (d.verified === false) continue;
+    const source = d.attempts.length ? d.attempts.find((x) => x.run_attempt === r.run_attempt) : d.status && d;
+    if (!source) {
+      errors.push(`promoção ${d.commit.slice(0, 12)} (${where}): está no learning-data e não na fonte`);
+      continue;
+    }
+    seen.add(`${d.commit}/${d.attempts.length ? r.run_attempt : ''}`);
+    const cache = { status: declared(r), measured_value: r.measured_value ?? null };
     for (const k of Object.keys(cache)) {
-      if (cache[k] !== s[k]) errors.push(`deployment ${id} (run ${s.run_id}): ${k} ${cache[k]} no learning-data, ${s[k]} na fonte`);
+      if (cache[k] !== source[k]) errors.push(`promoção ${d.commit.slice(0, 12)} (${where}): ${k} ${cache[k]} no learning-data, ${source[k]} na fonte`);
     }
   }
-  for (const [id, s] of sources) if (s.verified && !seen.has(id)) errors.push(`deployment ${id} (run ${s.run_id}): ausente no learning-data`);
+  for (const d of deploys) {
+    if (!d.status || d.verified === false) continue;
+    for (const n of d.attempts.length ? d.attempts.map((x) => x.run_attempt) : ['']) {
+      if (!seen.has(`${d.commit}/${n}`)) errors.push(`promoção ${d.commit.slice(0, 12)} (run ${d.run_id}${n && `, tentativa ${n}`}): ausente no learning-data`);
+    }
+  }
   return errors;
 }
 
 /** Deploy success com medição (da fonte) acima do limite do G9 conta como falha. */
-function applySource(deployments, sources, { maxErrorRate } = {}) {
-  return deployments.map((d) => {
-    const s = sources.get(d.id);
-    if (!s) return d;
-    const r = reconcile({ kind: 'deploy', gate: 'G9', status: s.status, measured_value: s.measured_value }, { maxErrorRate });
+function applyLimit(deploys, { maxErrorRate } = {}) {
+  return deploys.map((d) => {
+    const r = reconcile({ kind: 'deploy', gate: 'G9', status: d.status, measured_value: d.measured_value }, { maxErrorRate });
     return r.status === 'inconsistent' ? { ...d, inconsistent: true, inconsistency: r.inconsistency } : d;
   });
 }
 
-module.exports = { ARTIFACT, MARKS_FILE, parseMarks, terminal, runIdOf, readSource, compareLearning, applySource };
+module.exports = { ARTIFACT, MARKS_FILE, parseMarks, readSource, compareLearning, applyLimit };

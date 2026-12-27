@@ -42,7 +42,7 @@ permissions:
   issues: write
   pull-requests: write
   actions: read
-  deployments: write   # GitHub Deployment (registro DORA) no e2e
+  deployments: write   # GitHub Deployment (só exibição, correção 14) no e2e
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
@@ -230,8 +230,9 @@ jobs:
         with:
           name: ${{ needs.g10.outputs.report_artifact }}
           path: reports/g10
-      - name: Perímetro da máquina (árvore protegida = gates.lock = GATES_LOCK_DIGEST ou GATES_LOCK_APPROVED)
-        # correção 11: o release repete a checagem do G7 antes do promote
+      - name: Perímetro da máquina (árvore protegida = gates.lock = GATES_LOCK_DIGEST)
+        # correção 11: o release repete a checagem do G7 antes do promote. Correção 14: sem --pr, só
+        # GATES_LOCK_DIGEST aprova; GATES_LOCK_APPROVED só entra na mensagem do que o dono faz
         env:
           GATES_LOCK_DIGEST: ${{ vars.GATES_LOCK_DIGEST }}
           GATES_LOCK_APPROVED: ${{ vars.GATES_LOCK_APPROVED }}
@@ -273,6 +274,7 @@ jobs:
       target_ref: ${{ needs.promote.outputs.deploy_sha }}
       base_ref: ${{ needs.promote.outputs.base_sha }}
       record: true
+      environment: sandbox   # GitHub Deployment do deploy de verdade (só exibição, correção 14)
       # correção 9: identidade do canary = SHA deste release (do CI, nunca da imagem)
       expected_commit: ${{ github.sha }}
 

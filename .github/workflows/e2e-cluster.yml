@@ -44,7 +44,7 @@ on:
         type: string
         default: '0.6'
       record:
-        description: registrar GitHub Deployment e learning-data
+        description: registrar GitHub Deployment (environment e2e, fora do DORA) e learning-data
         type: boolean
         default: true
       g10_skip_g7:
@@ -70,6 +70,11 @@ on:
       record:
         type: boolean
         default: true
+      # correção 14: environment do GitHub Deployment (só exibição). Só o release passa sandbox; o
+      # workflow_dispatch não tem este input, então um run avulso registra em e2e
+      environment:
+        type: string
+        default: e2e
       # correção 9: SHA do release (github.sha de quem chamou); o canary precisa
       # responder esse commit antes do passo de 100% (scripts/identity.js)
       expected_commit:
@@ -87,7 +92,7 @@ on:
 
 permissions:
   contents: write     # branches incident/<run> e e2e-unsigned/<run> (descartável) e learning-data
-  deployments: write  # registro do deploy (DORA)
+  deployments: write  # GitHub Deployment (só exibição; o DORA lê as promoções assinadas)
   packages: read      # imagePullSecret do GHCR
   actions: read
 
@@ -156,6 +161,7 @@ jobs:
           BASE_REF: ${{ inputs.base_ref }}
           EXPECT_COMMIT: ${{ inputs.expected_commit }}
           FAULT_RATE: ${{ inputs.fault_rate || '0.6' }}
+          DEPLOYMENT_ENVIRONMENT: ${{ inputs.environment || 'e2e' }}
           RECORD: ${{ (inputs.record && contains(fromJSON('["canary","incident"]'), inputs.scenario || 'smoke')) && '1' || '0' }}
         run: scripts/e2e.sh
       - uses: actions/upload-artifact@v7

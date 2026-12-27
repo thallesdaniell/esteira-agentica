@@ -21,7 +21,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write      # push só no branch dora
-      deployments: read
       actions: read
       pull-requests: read
     env:
@@ -37,9 +36,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          # fonte: artefato gates-report-deploy de cada run; o learning-data é cache conferido contra ela
-          git fetch --quiet origin +refs/heads/learning-data:refs/remotes/origin/learning-data
-          node scripts/dora.js --window 30 --out "$RUNNER_TEMP/dora" --learning-ref origin/learning-data
+          # fonte (correção 14): promoções assinadas de env/sandbox + artefato gates-report-deploy do run que
+          # cada uma cita; a API de Deployments não é lida. O learning-data é cache conferido contra ela
+          git fetch --quiet origin +refs/heads/env/sandbox:refs/remotes/origin/env/sandbox +refs/heads/learning-data:refs/remotes/origin/learning-data
+          node scripts/dora.js --window 30 --out "$RUNNER_TEMP/dora" --env-ref origin/env/sandbox --learning-ref origin/learning-data
           cat "$RUNNER_TEMP/dora/dora.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
