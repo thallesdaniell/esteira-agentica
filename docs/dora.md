@@ -1,6 +1,6 @@
 # Métricas DORA (sandbox)
 
-> Gerado automaticamente por `scripts/dora.js` em 2026-12-27T21:04:20.802Z. Janela: últimos 30 dias.
+> Gerado automaticamente por `scripts/dora.js` em 2026-12-28T20:06:53.836Z. Janela: últimos 30 dias.
 > Fonte: promoções assinadas pela chave do release em `env/sandbox` (uma por deploy), os passos do job deploy e o
 > artefato do run que cada uma cita. A API de Deployments não entra na conta: só exibição. Não edite à mão.
 
@@ -8,7 +8,7 @@
 
 | Métrica | Valor (real) | Classe | Como é calculada |
 |---|---|---|---|
-| Frequência de deploy | 10/dia · 70/semana | amostra pequena (10 deploys em 1 dia) | deploys reais com sucesso ÷ dias observados (1 dia(s): do primeiro deploy real até agora, mín. 1, máx. 30) |
+| Frequência de deploy | 5.422/dia · 37.95/semana | amostra pequena (10 deploys em 1 dia) | deploys reais com sucesso ÷ dias observados (1.84 dia(s): do primeiro deploy real até agora, mín. 1, máx. 30) |
 | Lead time para mudanças | 0.46 h (mediana de 10) | amostra pequena (10 deploys em 1 dia) | primeiro commit do PR → deploy success |
 | Taxa de falha em mudanças | 0% | amostra pequena (10 deploys em 1 dia) | promoções com falha a partir da aplicação da imagem nova (passo do job deploy, canary abortado ou rollback), em qualquer tentativa ÷ total de promoções com desfecho |
 | Tempo de restauração (DORA) | sem dados (mediana de 0) | sem dados | início do deploy real com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
@@ -122,7 +122,7 @@ GitHub Deployments em failure na janela sem falha correspondente numa promoção
 
 | Workflow | Runs na janela | Sucesso | Mediana de duração |
 |---|---|---|---|
-| dora | 38 | 38 | 0.7 min |
+| dora | 39 | 39 | 0.7 min |
 | e2e-cluster | 64 | 55 | 3.1 min |
 | events-deploy | 2 | 2 | 0.6 min |
 | loadgen-image | 15 | 10 | 0.5 min |

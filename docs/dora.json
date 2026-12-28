@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-27T21:04:20.802Z",
+  "generated_at": "2026-12-28T20:06:53.836Z",
   "window_days": 30,
   "sample": {
     "real_deploys": 10,
-    "observed_days": 1,
+    "observed_days": 1.84,
     "small": true,
     "label": "amostra pequena (10 deploys em 1 dia)",
     "min_days": 14,
@@ -19,9 +19,9 @@
   },
   "metrics": {
     "deployment_frequency": {
-      "per_day": 10,
-      "per_week": 70,
-      "observed_days": 1,
+      "per_day": 5.422,
+      "per_week": 37.95,
+      "observed_days": 1.84,
       "class": "amostra pequena (10 deploys em 1 dia)",
       "band": "elite"
     },
@@ -826,8 +826,8 @@
   "pipeline": [
     {
       "workflow": "dora",
-      "total": 38,
-      "success": 38,
+      "total": 39,
+      "success": 39,
       "median_minutes": 0.7
     },
     {
