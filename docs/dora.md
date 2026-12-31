@@ -1,16 +1,16 @@
 # Métricas DORA (sandbox)
 
-> Gerado automaticamente por `scripts/dora.js` em 2026-12-30T17:05:17.055Z. Janela: últimos 30 dias.
+> Gerado automaticamente por `scripts/dora.js` em 2026-12-31T17:17:45.956Z. Janela: últimos 30 dias.
 > Fonte: promoções assinadas pela chave do release em `env/sandbox` (uma por deploy), os passos do job deploy e o
 > artefato do run que cada uma cita. A API de Deployments não entra na conta: só exibição. Não edite à mão.
 
-**Amostra pequena (10 deploys em 3 dias)**: com menos de 14 dias observados ou menos de 10 deploys reais a classificação não é mostrada ([regra](#amostra-pequena)).
+**Amostra pequena (10 deploys em 4 dias)**: com menos de 14 dias observados ou menos de 10 deploys reais a classificação não é mostrada ([regra](#amostra-pequena)).
 
 | Métrica | Valor (real) | Classe | Como é calculada |
 |---|---|---|---|
-| Frequência de deploy | 2.689/dia · 18.83/semana | amostra pequena (10 deploys em 3 dias) | deploys reais com sucesso ÷ dias observados (3.72 dia(s): do primeiro deploy real até agora, mín. 1, máx. 30) |
-| Lead time para mudanças | 0.46 h (mediana de 10) | amostra pequena (10 deploys em 3 dias) | primeiro commit do PR → deploy success |
-| Taxa de falha em mudanças | 0% | amostra pequena (10 deploys em 3 dias) | promoções com falha a partir da aplicação da imagem nova (passo do job deploy, canary abortado ou rollback), em qualquer tentativa ÷ total de promoções com desfecho |
+| Frequência de deploy | 2.116/dia · 14.81/semana | amostra pequena (10 deploys em 4 dias) | deploys reais com sucesso ÷ dias observados (4.73 dia(s): do primeiro deploy real até agora, mín. 1, máx. 30) |
+| Lead time para mudanças | 0.46 h (mediana de 10) | amostra pequena (10 deploys em 4 dias) | primeiro commit do PR → deploy success |
+| Taxa de falha em mudanças | 0% | amostra pequena (10 deploys em 4 dias) | promoções com falha a partir da aplicação da imagem nova (passo do job deploy, canary abortado ou rollback), em qualquer tentativa ÷ total de promoções com desfecho |
 | Tempo de restauração (DORA) | sem dados (mediana de 0) | sem dados | início do deploy real com falha → rollback concluído (`restored_at`, registrado pelo Argo Rollouts) |
 | Tempo até a correção | sem dados (mediana de 0) | não classificado | início do deploy real com falha → próximo deploy success |
 
@@ -122,7 +122,7 @@ GitHub Deployments em failure na janela sem falha correspondente numa promoção
 
 | Workflow | Runs na janela | Sucesso | Mediana de duração |
 |---|---|---|---|
-| dora | 41 | 41 | 0.7 min |
+| dora | 42 | 42 | 0.7 min |
 | e2e-cluster | 64 | 55 | 3.1 min |
 | events-deploy | 2 | 2 | 0.6 min |
 | loadgen-image | 15 | 10 | 0.5 min |
